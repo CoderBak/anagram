@@ -6,6 +6,7 @@
 // under the lens chosen in "How it counts" (lib/stats/lens.ts): the totals Anagram kept, or,
 // counted another way, the paragraphs it kept. The colours are the chips' own
 // (lib/render/scale.ts). Every chart has its numbers beside it in text.
+import { showPageModal } from "../../lib/ui/modal";
 import { browser } from "#imports";
 import "../../lib/ui/basecoat-vega.cdn.min.css";
 import { followSystemTheme } from "../../lib/ui/theme";
@@ -24,7 +25,7 @@ import { DEFAULT_LENS, headlineOf, isDefaultLens, needsParagraphs, sharesUnder, 
 import { buildExport, exportCsvFiles, exportJson, exportPlaceLinks, preview, type ExportFile } from "../../lib/stats/export";
 import { zip } from "../../lib/stats/zip";
 import { hmac } from "../../lib/stats/hash";
-import { layerTable, presetHint, presetLabel, warningsOf } from "../../lib/stats/ui";
+import { layerTable, presetHint, presetLabel, recordingMenu, recordingOptions, warningsOf } from "../../lib/stats/ui";
 import { clearStatistics, readStatsConfig, saveStatsConfig, statsSecret } from "../../lib/stats/settings";
 import { formatShare as percent, formatWords as words } from "../../lib/stats/format";
 
@@ -479,7 +480,7 @@ function coverage(total: Tally): void {
   $("scoringDetails").hidden = viewed === 0;
   $("coverageLine").textContent = viewed > 0 ? t("statsCoverageLine", quantity(total.scored), amount(viewed), percent(total.scored / viewed)) : "";
   const parts: [number, MessageKey][] = [
-    [total.short, "statsCovShort"], [total.language, "statsCovLanguage"], [total.unavailable, "statsCovUnavailable"], [total.removed, "statsCovRemoved"],
+    [total.short, "statsCovShort"], [total.excluded ?? 0, "statsCovExcluded"], [total.language, "statsCovLanguage"], [total.unavailable, "statsCovUnavailable"], [total.removed, "statsCovRemoved"],
   ];
   $("coverageList").replaceChildren(...parts.filter(([n]) => n > 0).map(([n, key]) =>
     el("li", undefined, t(key, amount(n)))));
@@ -951,10 +952,12 @@ async function render(): Promise<void> {
 {
   // One menu of presets, and what the chosen one keeps: not every preset's at once.
   const select = $<HTMLSelectElement>("turnOnPreset");
-  for (const p of PRESET_IDS) select.add(new Option(presetLabel(p), p));
+  recordingMenu(select, "daily", t("statsDailyChoice"));
   const warn = (): void => {
     const config2 = presetConfig(select.value as Preset);
-    $("turnOnHint").textContent = presetHint(select.value as Preset);
+    const hint = $("turnOnHint");
+    hint.hidden = select.value === "daily";
+    hint.textContent = presetHint(select.value as Preset);
     $("turnOnWarn").replaceChildren(...warningsOf(config2).map((key) => el("p", "warn", t(key))));
   };
   select.addEventListener("change", warn);
@@ -1076,7 +1079,7 @@ function sizeText(bytes: number): string {
 function openExport(): void {
   if (!shown || !config) return;
   const cap = config.on ? config.layers : presetConfig("fullText").layers;
-  exportPreset.replaceChildren(...[...PRESET_IDS, "custom" as const].map((p) => new Option(presetLabel(p), p)));
+  exportPreset.replaceChildren(...recordingOptions(), new Option(presetLabel("custom"), "custom"));
   const recorded = config.on ? config : presetConfig("daily");
   const start = { layers: { ...recorded.layers }, hashed: [...recorded.hashed] };
   // Saving quotations in the profile and putting them in a downloadable file are separate choices.
@@ -1090,8 +1093,7 @@ function openExport(): void {
   if (siteFilter !== null) exportScope.add(new Option(t("statsFilterSite", siteFilter || t("statsLocalFiles")), "site"));
   exportScope.value = siteFilter === null ? "all" : "site";
   $("exportScopeField").hidden = siteFilter === null;
-  exportDialog.showModal();
-  exportPreset.focus();
+  showPageModal(exportDialog);
   void refreshPreview();
 }
 exportScope.addEventListener("change", () => void refreshPreview());
@@ -1146,7 +1148,7 @@ function save(name: string, type: string, data: string | Uint8Array): void {
 // ---- clear --------------------------------------------------------------------------------------
 
 const clearDialog = $<HTMLDialogElement>("clearDialog");
-$("clear").addEventListener("click", () => { closeMore(); clearDialog.showModal(); $("clearCancel").focus(); });
+$("clear").addEventListener("click", () => { closeMore(); showPageModal(clearDialog); });
 $("clearCancel").addEventListener("click", () => clearDialog.close());
 $("clearConfirm").addEventListener("click", () => {
   void clearStatistics(store).then(() => { clearDialog.close(); previousRange = null; period = { kind: "days", days: 7 }; return render(); });

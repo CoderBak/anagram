@@ -44,6 +44,20 @@ async function onboarding(context) {
   return page;
 }
 
+async function expectedModelRevision(setup) {
+  if (browserOnly) {
+    const response = await fetch("https://huggingface.co/api/models/CoderBak/anagram-detectors/revision/default");
+    assert.ok(response.ok, `Anonymous default model lookup returned HTTP ${response.status}`);
+    return (await response.json()).sha;
+  }
+  // Pregranting Native Messaging can take setup straight to the installer. Without
+  // an explicit model choice its command uses the pin shipped in the signed archive.
+  const selected = await setup.evaluate(async () => (await chrome.storage.local.get("nativeSetupRelease")).nativeSetupRelease);
+  if (selected) return selected.revision;
+  const pin = JSON.parse(await readFile(join(home, ".anagram", "app", "detector-release.json"), "utf8"));
+  return pin.revision;
+}
+
 async function waitForModel(page, allowDownload) {
   let lastProgress = "";
   const deadline = Date.now() + 15 * 60000;
@@ -84,15 +98,13 @@ try {
   if (mode === "command") {
     await setup.locator("#install-preview").click();
     const command = await setup.locator("#install-cmd").innerText();
-    const { version } = JSON.parse(await readFile(join(original, "manifest.json"), "utf8"));
+    const { version } = JSON.parse(await readFile(new URL("../native-release.json", import.meta.url), "utf8"));
     const digest = createHash("sha256").update(await readFile(join(original, "installer-source", "install.sh"))).digest("hex");
     assert.ok(command.includes(`https://github.com/CoderBak/anagram/releases/download/v${version}/install.sh`) && command.includes(digest));
     assert.ok(command.includes(`ANAGRAM_EXTENSION_ID='${new URL(setup.url()).hostname}'`));
     await writeFile(join(root, "setup-command"), command + "\n", { flag: "wx", mode: 0o600 });
   } else {
-    const response = await fetch("https://huggingface.co/api/models/CoderBak/anagram-detectors/revision/default");
-    assert.ok(response.ok, `Anonymous default model lookup returned HTTP ${response.status}`);
-    const ref = (await response.json()).sha;
+    const ref = await expectedModelRevision(setup);
     assert.match(ref, /^[a-f0-9]{40}$/);
     const installed = await waitForModel(setup, true);
     const health = await setup.evaluate(() => chrome.runtime.sendMessage({ action: "getBackendStatus", probe: true }));

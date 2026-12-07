@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BUCKET_LABELS, CALIBRATION, CONTRACT_LIMITS, CONTRACT_VERSION, SUPPORTED_LANGUAGES } from "../../lib/contract";
-import { MAX_BLOCKS, MAX_ID_CHARS, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MAX_TEXT_CHARS, MAX_TOKEN_CHARS, MAX_TOKEN_TEXTS } from "../../lib/webengine/protocol";
+import { MAX_BLOCKS, MAX_FITTED_TEXT_CHARS, MAX_ID_CHARS, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MAX_TEXT_CHARS, MAX_TOKEN_CHARS, MAX_TOKEN_TEXTS } from "../../lib/webengine/protocol";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const contract = JSON.parse(readFileSync(join(ROOT, "anagramd", "contract.json"), "utf8"));
@@ -25,7 +25,7 @@ describe("the engine contract", () => {
   });
 
   it("limits a request alike in the in-browser engine", () => {
-    expect({ blocks: MAX_BLOCKS, text_chars: MAX_TEXT_CHARS, token_texts: MAX_TOKEN_TEXTS, token_chars: MAX_TOKEN_CHARS, id_chars: MAX_ID_CHARS })
+    expect({ blocks: MAX_BLOCKS, text_chars: MAX_TEXT_CHARS, fitted_text_chars: MAX_FITTED_TEXT_CHARS, token_texts: MAX_TOKEN_TEXTS, token_chars: MAX_TOKEN_CHARS, id_chars: MAX_ID_CHARS })
       .toEqual(contract.limits);
   });
 

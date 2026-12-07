@@ -1,43 +1,75 @@
-// lib/ui/siteAccess.ts — the site-access row the setup page and Settings share: what is
-// granted, "Allow all sites" and "Remove access". Anagram installs able to read no site at all;
-// withdrawing leaves the per-site rules alone, they are settings, not access.
+// The website permission is shared by Settings and setup. The browser owns its state.
 import { browser } from "#imports";
 import { t, tn } from "../i18n";
 import { ALL_SITES } from "../access/patterns";
 import { accessSummary, requestAccess, withdrawAccess } from "../access/grant";
+import { switchInput } from "./switchInput";
 import "./rows.css";
 
-/** Append the row to `host` (a `.rows` container). `hint` is the setup page's: with nothing
- *  granted the row is the button and how else to switch Anagram on, not "No sites". */
 export function mountSiteAccess(host: HTMLElement, { hint = false }: { hint?: boolean } = {}): void {
   const row = document.createElement("div"); row.className = "row"; row.id = "site-access";
-  const state = document.createElement("span"); state.className = "row-label"; state.id = "accessState";
-  const body = document.createElement("div"); body.className = "row-body";
-  const hintText = document.createElement("span"); hintText.className = "hint"; hintText.textContent = t("accessHint");
-  const allow = document.createElement("button"); allow.type = "button"; allow.id = "accessAll";
-  allow.className = "btn"; allow.dataset.size = "sm"; allow.textContent = t("accessAllowAll");
-  const withdraw = document.createElement("button"); withdraw.type = "button"; withdraw.id = "accessWithdraw";
-  withdraw.className = "btn"; withdraw.dataset.variant = "outline"; withdraw.dataset.size = "sm"; withdraw.textContent = t("accessWithdraw");
-  if (!hint) allow.dataset.variant = "outline";
-  body.append(allow, ...(hint ? [hintText] : []), withdraw);
-  row.append(state, body);
-  host.append(row);
+  const toggle = switchInput("accessAll");
+  toggle.disabled = true;
+  const label = document.createElement("label"); label.htmlFor = toggle.id; label.textContent = t("accessAllowAll");
+  const body = document.createElement("div"); body.className = "row-body"; body.append(toggle);
+  const note = document.createElement("p"); note.className = "row-note"; note.id = "accessHint";
+  note.hidden = true; note.textContent = t("accessHint");
+  const error = document.createElement("p"); error.className = "row-error"; error.hidden = true; error.setAttribute("role", "alert");
+  row.append(label, body, note, error);
 
-  async function render(): Promise<void> {
-    const { all, sites } = await accessSummary();
-    const none = !all && sites.length === 0;
-    state.textContent = all ? t("accessAllowed") : sites.length > 0 ? tn("accessSites", sites.length) : t("accessNone");
-    state.hidden = hint && none;
-    row.classList.toggle("lead", hint && none);
-    hintText.hidden = !hint || all;
-    allow.hidden = all;
-    withdraw.hidden = none;
+  // With the global switch off, readers can still see and remove individually granted sites.
+  const individual = document.createElement("div"); individual.className = "row"; individual.hidden = true;
+  const count = document.createElement("span"); count.className = "row-label";
+  const actions = document.createElement("div"); actions.className = "row-body";
+  const remove = document.createElement("button"); remove.type = "button"; remove.className = "btn";
+  remove.dataset.variant = "outline"; remove.dataset.size = "sm"; remove.textContent = t("accessWithdraw");
+  actions.append(remove); individual.append(count, actions);
+  host.append(row, individual);
+
+  let revision = 0;
+  let busy = false;
+  let granted = false;
+  let sites: string[] = [];
+  async function refresh(): Promise<void> {
+    const current = ++revision;
+    const summary = await accessSummary();
+    if (current !== revision) return;
+    granted = toggle.checked = summary.all;
+    sites = summary.sites;
+    toggle.disabled = remove.disabled = busy;
+    individual.hidden = granted || !sites.length;
+    count.textContent = tn("accessSites", sites.length);
+    note.hidden = !hint || granted;
+    if (note.hidden) toggle.removeAttribute("aria-describedby");
+    else toggle.setAttribute("aria-describedby", note.id);
   }
-  // The request has to be the first thing the click does: the browsers honour it only as
-  // part of the user's gesture. Taking access back needs no gesture.
-  allow.addEventListener("click", () => { void requestAccess(ALL_SITES).then(render); });
-  withdraw.addEventListener("click", () => { void withdrawAccess().then(render); });
-  browser.permissions.onAdded.addListener(() => void render());
-  browser.permissions.onRemoved.addListener(() => void render());
-  void render();
+
+  async function confirm(change: Promise<boolean>, removing: boolean): Promise<void> {
+    busy = toggle.disabled = remove.disabled = true;
+    error.hidden = true;
+    toggle.checked = granted;
+    try {
+      const accepted = await change;
+      if (!accepted && removing) {
+        error.textContent = t("accessRemoveFailed");
+        error.hidden = false;
+      }
+    } catch {
+      error.textContent = t("optSaveFailed");
+      error.hidden = false;
+    } finally {
+      busy = false;
+      await refresh();
+    }
+  }
+  toggle.addEventListener("change", () => {
+    const adding = toggle.checked;
+    // Request directly in the gesture, before awaiting or reading any settings.
+    const change = adding ? requestAccess(ALL_SITES) : withdrawAccess(ALL_SITES);
+    void confirm(change, !adding);
+  });
+  remove.addEventListener("click", () => void confirm(withdrawAccess(sites), true));
+  browser.permissions.onAdded.addListener(() => void refresh());
+  browser.permissions.onRemoved.addListener(() => void refresh());
+  void refresh();
 }

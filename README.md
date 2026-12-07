@@ -22,8 +22,8 @@ underline follows each sentence’s label.
    and choose that folder.
 4. The setup page opens with three numbered steps, each ticked off once it is done. First
    choose a detector if several are available. Setup preselects the recommended model and shows its download size.
-   On an Apple Silicon Mac or a Linux PC with an NVIDIA graphics card, choose **In-browser engine**
-   or **Local engine**. The local engine's install command sets up a private Python runtime,
+   Setup prefers the in-browser engine on a compatible GPU. On supported CPU-only desktops,
+   choose the in-browser engine or the local engine. The local engine's install command sets up a private Python runtime,
    registers the extension and downloads the model files. You can switch engines in Settings.
 5. Then where it reads (**Allow all sites**, or one site at a time from the toolbar menu),
    and pinning Anagram to the toolbar. Without a grant, **Analyze this page** in the toolbar
@@ -41,8 +41,9 @@ Safari runtime verification is pending.
 
 ## Use
 
-A paragraph’s chip shows its dominant label. Hover or focus the chip to see the share of
-text in each class and the individual sentence labels. The score adds the AI-generated
+A paragraph’s chip shows its dominant label. Hover or activate a passage mark to see the share of
+text in each class. Tab to a mark, move between marks with the up and down arrows,
+and press Enter or Space to inspect it. Escape returns to the mark. Colored underlines show the labeled text. The score adds the AI-generated
 share and half the AI-assisted share. Human is green, AI-assisted is amber and
 AI-generated is crimson.
 
@@ -72,7 +73,7 @@ work it ships or adapts keeps its own licences, listed in
 Models are published in [CoderBak/anagram-detectors](https://huggingface.co/CoderBak/anagram-detectors).
 Setup reads the recommended detector from the Hugging Face `default` branch. Settings → Engine → Check for models lists dated branches and tags, for example
 `2026-11-14-400m-research`. Choose a release to download it. Each engine verifies its files and runs locally.
-The detector was inspired by Pangram 4. Its reading card shows sentence-level authorship labels.
+The detector was inspired by Pangram 4. Its reading card shows the share of text in each authorship class.
 The initial release reads English passages of at least 50 words and reports the shares labeled human,
 AI-assisted and AI-generated.
 

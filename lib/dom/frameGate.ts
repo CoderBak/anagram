@@ -28,9 +28,31 @@ export function holdsText(least: number): boolean {
     const text = t.nodeValue ?? "";
     for (let i = 0; i < text.length; i++) {
       const c = text.charCodeAt(i);
-      if (c > 32 && c !== 160) n++;
+      if (c > 32 && c !== 160 && ++n >= least) return true;
     }
-    if (n >= least) return true;
+  }
+  return false;
+}
+
+/** The top-page bootstrap checks at most 256 nodes. A complex page goes straight to the
+ * reader. Short forms and canvas-only apps keep this observer until readable text arrives. */
+export function needsTopReader(least: number): boolean {
+  if (document.contentType !== "text/html" || location.hostname === "docs.google.com") return true;
+  if (!document.body) return false;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  let chars = 0, nodes = 0;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (++nodes === 256) return true;
+    if (n.nodeType === Node.ELEMENT_NODE) {
+      if ((n as Element).matches("iframe,frame,object,embed,textarea,[contenteditable],.textLayer")) return true;
+    } else if (!UNREAD.has(n.parentElement?.localName ?? "")) {
+      const text = n.nodeValue ?? "";
+      if (text.length > 4096) return true;
+      for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        if (c > 32 && c !== 160 && ++chars >= least) return true;
+      }
+    }
   }
   return false;
 }

@@ -1,9 +1,9 @@
 // lib/capture/scheduler.ts — 3-lane priority queue + epoch/generation guard.
 //
 // Lanes: viewport > near > background. Units are micro-batched up to a per-lane char
-// budget with a bounded fan-out (maxInFlight). Dedup is by UNIT IDENTITY — a unit is
-// never in flight twice — NOT by text: distinct paragraphs sharing the same text each
-// need their own badge (text-level dedup lives in the orchestrator's send()). A unit
+// budget with a bounded fan-out (maxInFlight). A live passage can have one active revision and one
+// waiting revision. Updates replace that waiting revision. Distinct paragraphs sharing
+// the same text still need their own badges (send() shares their model work). A unit
 // already queued in a LOWER lane is upgraded when enqueued for a higher one (the idle
 // prefetch never pulls anything down); requeue() follows the reader both ways, so a
 // paragraph that was on screen for a moment of a fast scroll goes back behind the one
@@ -35,6 +35,8 @@ export interface Scheduler {
   enqueue(unit: Unit, lane: Lane): void;
   /** Queue a unit in exactly `lane`, moving it down as well as up. One in flight stays. */
   requeue(unit: Unit, lane: Lane): void;
+  /** Release an invalidated unit still waiting for a scoring turn. */
+  withdraw(unit: Unit): void;
   bumpEpoch(): number; // SPA route change / teardown
   stop(): void;
   /** Units currently queued (any lane) or in flight. */
@@ -49,6 +51,8 @@ const LANE_RANK: Record<Lane, number> = { viewport: 0, near: 1, background: 2 };
 const DEFAULT_BUDGET = 800;
 /** A background lane held with no end in sight is looked at again this often. */
 const HOLD_LOOK_MS = 30_000;
+
+type PassageKey = Node | string;
 
 interface Pending {
   unit: Unit;
@@ -79,14 +83,47 @@ export function createScheduler<V>(opts: {
     return (typeof budget === "function" ? budget() : budget) || DEFAULT_BUDGET;
   };
 
-  const queues: Record<Lane, Pending[]> = {
-    viewport: [],
-    near: [],
-    background: [],
+  // Insertion order gives FIFO within each lane. A passage moving lanes or leaving the
+  // document can be removed by key, even behind thousands of other passages.
+  const queues: Record<Lane, Map<PassageKey, Pending>> = {
+    viewport: new Map(),
+    near: new Map(),
+    background: new Map(),
   };
+  const queuedLane = new Map<PassageKey, Lane>();
+  const active = new Map<PassageKey, Unit>();
+  const latest = new Map<PassageKey, { unit: Unit; lane: Lane }>();
+  const keys = new WeakMap<Unit, PassageKey>();
+
+  function keyFor(unit: Unit): PassageKey {
+    const known = keys.get(unit);
+    if (known !== undefined) return known;
+    let key: PassageKey = unit.id;
+    if (!unit.textFixed && unit.parts.length === 1) {
+      const { nodes, container } = unit.parts[0]!;
+      const first = nodes[0];
+      if (first) {
+        key = first;
+        if (container.localName === "p" && container.firstChild === first) {
+          key = container;
+          // Some chat renderers replace the whole paragraph on every edit. A wrapper
+          // containing just this paragraph can identify it without guessing a list index.
+          const parent = container.parentElement;
+          if (parent?.matches("[data-message-id], [data-message-author-role]") &&
+              !container.previousElementSibling && !container.nextElementSibling) {
+            key = parent;
+          }
+        }
+      }
+    }
+    // A renderer may already have detached these nodes when the batch settles.
+    keys.set(unit, key);
+    return key;
+  }
 
   let currentEpoch = 0;
   let inFlight = 0;
+  let inFlightUnits = 0;
   let inFlightBackground = 0;
   let pumpScheduled = false;
   let paused = false;
@@ -94,23 +131,36 @@ export function createScheduler<V>(opts: {
   let wake: ReturnType<typeof setTimeout> | null = null;
   let wakeAt = Infinity;
 
-  // id → lane it is queued in (for upgrade); in-flight ids are separate.
-  const queuedLane = new Map<string, Lane>();
-  const inFlightIds = new Set<string>();
-
   function place(unit: Unit, lane: Lane, down: boolean): void {
-    if (inFlightIds.has(unit.id)) return;
-    const existing = queuedLane.get(unit.id);
-    if (existing !== undefined) {
-      if (existing === lane || (!down && LANE_RANK[lane] > LANE_RANK[existing])) return;
-      // Pull it out of the lane it waits in and push it onto the other one.
-      const q = queues[existing];
-      const i = q.findIndex((p) => p.unit.id === unit.id);
-      if (i >= 0) q.splice(i, 1);
+    const key = keyFor(unit);
+    const running = active.get(key);
+    if (running) {
+      if (running.id === unit.id) return;
+      const waiting = latest.get(key);
+      if (waiting?.unit.id === unit.id && !down && LANE_RANK[lane] >= LANE_RANK[waiting.lane]) return;
+      latest.set(key, { unit, lane });
+      return;
     }
-    queuedLane.set(unit.id, lane);
-    queues[lane].push({ unit, epoch: currentEpoch });
+    const existing = queuedLane.get(key);
+    if (existing !== undefined) {
+      const waiting = queues[existing].get(key)!;
+      if (waiting.unit.id === unit.id && (existing === lane || (!down && LANE_RANK[lane] > LANE_RANK[existing]))) return;
+      if (existing !== lane) queues[existing].delete(key);
+    }
+    queuedLane.set(key, lane);
+    queues[lane].set(key, { unit, epoch: currentEpoch });
     schedulePump();
+  }
+
+  function withdraw(unit: Unit): void {
+    const key = keys.get(unit);
+    if (key === undefined) return;
+    const lane = queuedLane.get(key);
+    if (lane && queues[lane].get(key)?.unit === unit) {
+      queues[lane].delete(key);
+      queuedLane.delete(key);
+    }
+    if (latest.get(key)?.unit === unit) latest.delete(key);
   }
 
   const enqueue = (unit: Unit, lane: Lane): void => place(unit, lane, false);
@@ -130,7 +180,7 @@ export function createScheduler<V>(opts: {
     let held = -1;
     for (const lane of LANES) {
       const q = queues[lane];
-      if (q.length === 0) continue;
+      if (q.size === 0) continue;
       if (lane !== "background") {
         if (held < 0) held = opts.foregroundDelay?.() ?? 0;
         if (held > 0) {
@@ -149,14 +199,15 @@ export function createScheduler<V>(opts: {
       const budget = budgetFor(lane);
       const batch: Pending[] = [];
       let chars = 0;
-      while (q.length > 0) {
-        const next = q[0]!;
+      for (const [key, next] of q) {
         // A unit costs what is sent for it: all of a long one's windows, up to the cap.
         // One that outweighs the budget alone still goes — in a batch of its own when it
         // leads the queue, and closing the batch in front of it when it does not.
         const len = Math.min(next.unit.text.length, MAX_READ_CHARS);
         if (batch.length > 0 && chars + len > budget) break;
-        batch.push(q.shift()!);
+        batch.push(next);
+        q.delete(key);
+        queuedLane.delete(key);
         chars += len;
         if (chars >= budget) break;
       }
@@ -188,11 +239,9 @@ export function createScheduler<V>(opts: {
 
   function dispatch(lane: Lane, batch: Pending[]): void {
     inFlight++;
+    inFlightUnits += batch.length;
     if (lane === "background") inFlightBackground++;
-    for (const p of batch) {
-      queuedLane.delete(p.unit.id);
-      inFlightIds.add(p.unit.id);
-    }
+    for (const { unit } of batch) active.set(keyFor(unit), unit);
     // pickBatch never makes an empty batch.
     const batchEpoch = batch[0]!.epoch;
 
@@ -208,8 +257,23 @@ export function createScheduler<V>(opts: {
       })
       .finally(() => {
         inFlight--;
+        inFlightUnits -= batch.length;
         if (lane === "background") inFlightBackground--;
-        for (const p of batch) inFlightIds.delete(p.unit.id);
+        if (batchEpoch === currentEpoch) {
+          for (const { unit } of batch) {
+            const key = keyFor(unit);
+            active.delete(key);
+            const waiting = latest.get(key);
+            if (!waiting) continue;
+            latest.delete(key);
+            // The message wrapper can survive its paragraph. Its old score can finish
+            // before the mutation observer has withdrawn that paragraph's waiting text.
+            const nodes = waiting.unit.parts[0]?.nodes;
+            if (nodes?.[0]?.isConnected && nodes[nodes.length - 1]?.isConnected) {
+              place(waiting.unit, waiting.lane, true);
+            }
+          }
+        }
         schedulePump();
         // Only now is the batch fully released — a pendingCount() check inside render()
         // still saw these ids in flight, which is how the idle prefetch stalled after
@@ -220,14 +284,15 @@ export function createScheduler<V>(opts: {
 
   function bumpEpoch(): number {
     currentEpoch++;
-    for (const lane of LANES) queues[lane].length = 0;
+    for (const lane of LANES) queues[lane].clear();
     queuedLane.clear();
+    active.clear();
+    latest.clear();
     return currentEpoch;
   }
 
   function stop(): void {
     bumpEpoch();
-    inFlightIds.clear();
     paused = false;
     if (wake !== null) clearTimeout(wake);
     wake = null;
@@ -235,7 +300,7 @@ export function createScheduler<V>(opts: {
   }
 
   function pendingCount(): number {
-    return queuedLane.size + inFlightIds.size;
+    return queuedLane.size + inFlightUnits + latest.size;
   }
 
   function pause(): void {
@@ -248,5 +313,5 @@ export function createScheduler<V>(opts: {
     schedulePump();
   }
 
-  return { enqueue, requeue, bumpEpoch, stop, pendingCount, pause, resume };
+  return { enqueue, requeue, withdraw, bumpEpoch, stop, pendingCount, pause, resume };
 }

@@ -3,12 +3,24 @@ import { defaultRelease, detectorRevisionUrl, type SetupCatalog, type ReleaseRef
 import { requestComponent, type ComponentReply } from "../backend/nativeClient";
 import { t } from "../i18n";
 import { browser } from "#imports";
+import type { Engine } from "../backend/engineChoice";
+import { reportedMemoryGiB } from "../webengine/qwenMemory";
 import { formatSize } from "./size";
 
 async function catalog<T>(ref?: ReleaseRef): Promise<T> {
   const reply = await browser.runtime.sendMessage({ action: "detectorCatalog", ref });
   if (!reply?.ok) throw new Error("Catalog unavailable");
   return reply.value as T;
+}
+
+/** Keep the release date and variant available when comparing versions in the picker. */
+function modelLabel(ref: ReleaseRef): string {
+  const match = /^(\d{4}-\d{2}-\d{2})-([\d.]+[mb])(?:-(.+))?$/.exec(ref.release);
+  if (!match) return ref.release;
+  const [, date, size, variant] = match;
+  const family = ref.revision === defaultRelease.revision ? "Ettin" :
+    (variant ?? "").replace(/^qwen(\d[\d.]*)/i, "Qwen $1").replace(/(?:^|[_-])research$/, "").replace(/[_-]/g, " ");
+  return [family, size!.toUpperCase()].filter(Boolean).join(" ") + " · " + date;
 }
 
 function modelFilesLink(): HTMLAnchorElement {
@@ -54,6 +66,7 @@ export function mountDetectorPicker(host: HTMLElement) {
   let active: ReleaseRef = defaultRelease,
     refs: ReleaseRef[] = [active],
     resolved: DetectorRelease | null = null;
+  let engine: Engine | null = null;
   let busy = false,
     loading = false,
     connected = false,
@@ -65,8 +78,8 @@ export function mountDetectorPicker(host: HTMLElement) {
         (r) =>
           new Option(
             refs.some((x) => x.release === r.release && x.revision !== r.revision)
-              ? r.release + " (" + r.revision.slice(0, 7) + ")"
-              : r.release,
+              ? modelLabel(r) + " (" + r.revision.slice(0, 7) + ")"
+              : modelLabel(r),
             key(r),
           ),
       ),
@@ -81,7 +94,7 @@ export function mountDetectorPicker(host: HTMLElement) {
     const selected = refs.find(r => key(r) === select.value) ?? active;
     files.href = detectorRevisionUrl(selected.revision);
     currentName.hidden = !single;
-    currentName.textContent = selected.release;
+    currentName.textContent = modelLabel(selected);
     install.hidden = !resolved || key(resolved) === key(active);
     install.disabled = !connected || busy || loading;
     if (resolved)
@@ -99,7 +112,15 @@ export function mountDetectorPicker(host: HTMLElement) {
     if (!ref || key(ref) === key(active)) return;
     try {
       const release = await catalog<DetectorRelease>(ref);
-      if (current === generation) resolved = release;
+      if (current === generation) {
+        const memory = reportedMemoryGiB();
+        const minimum = engine === "inbrowser" ? release.minBrowserMemoryGiB : undefined;
+        if (minimum && memory !== undefined && memory < minimum) note.textContent = t("detectorNeedsMemory");
+        else {
+          resolved = release;
+          if (minimum && memory === undefined) note.textContent = t("modelMemoryHint", String(minimum));
+        }
+      }
     } catch {
       if (current === generation) note.textContent = t("detectorIncompatible");
     }
@@ -140,7 +161,8 @@ export function mountDetectorPicker(host: HTMLElement) {
       paint();
     }
   });
-  function update(reply: ComponentReply) {
+  function update(reply: ComponentReply, currentEngine = engine) {
+    engine = currentEngine;
     connected = reply.kind === "ok";
     if (reply.kind === "ok") {
       const s = reply.snapshot;
@@ -231,8 +253,8 @@ export function mountSetupDetector(host: HTMLElement, changed: (pin: DetectorRel
     const unique = new Map([[first.revision, first as ReleaseRef]]);
     for (const ref of result?.choices ?? []) if (!unique.has(ref.revision)) unique.set(ref.revision, ref);
     choices = [...unique.values()];
-    select.replaceChildren(trigger, ...choices.map(ref => new Option(
-      ref.revision === recommended?.revision ? t("setupRecommendedModel", ref.release) : ref.release,
+    select.replaceChildren(...(CSS.supports("appearance", "base-select") ? [trigger] : []), ...choices.map(ref => new Option(
+      ref.revision === recommended?.revision ? t("setupRecommendedModel", modelLabel(ref)) : modelLabel(ref),
       ref.revision,
     )));
     note.textContent = !recommended ? t("setupDefaultUnavailable")

@@ -21,7 +21,7 @@ Settings can switch the model independently of the component version.
 | `models.select {release}` | Install a dated release pinned to its commit and file hashes |
 | `models.download`, `models.pause`, `models.delete {confirm}` | Prepare, pause or remove model files |
 | `engine.stop`, `engine.resume`, `engine.settings {idle_unload_s}` | Persistent stop/resume and idle unloading |
-| `component.update {version?}`, `component.uninstall {confirm}` | Maintenance through the trusted helper; an update names the extension's release |
+| `component.update {version?}`, `component.uninstall {confirm}` | Maintenance through the trusted helper; an update names the compatible native release |
 
 Requests never carry paths, commands or URLs. Validation failures are `422`; host
 failures are `500 internal_error`.

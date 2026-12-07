@@ -80,8 +80,7 @@ reader hands it; the document's bytes are copied into it and nowhere else.
 | `lib/access/patterns.ts` | `http://*/*` | the same, for plain http |
 | `lib/pdf/navigation.ts` | `http://*/*` | filters main-frame response observations used to recognize a PDF; does not initiate a request |
 | `lib/pdf/navigation.ts` | `https://*/*` | the corresponding HTTPS response-observation filter |
-| `lib/docs.ts` | `https://docs.google.com/document/d/` | builds the address of the document the tab is on |
-| `lib/docsOverlay.ts` | `https://docs.google.com/document/d/` | the same address, for the same-origin read above |
+| `lib/docs.ts` | `https://docs.google.com/document/` | builds the address of the document the tab is on |
 | `lib/ui/installationCommand.ts` | `https://github.com/CoderBak/anagram/releases/download/v$` | builds the version-pinned install command the user runs once, which runs the installer only with the SHA-256 the extension was built with; the extension does not fetch it |
 | `lib/ui/sourceCode.ts` | `https://github.com/CoderBak/anagram/tree/v$` | the "Source code" link in the Settings and setup footers, to the running version's release tag; opened only when clicked |
 | `lib/ui/basecoat-vega.cdn.min.css` | `http://www.w3.org/2000/svg` | the SVG namespace inside data-URI icons; a name, not an address |
@@ -143,9 +142,7 @@ reader hands it; the document's bytes are copied into it and nowhere else.
 
 ### `chrome.storage.local`
 
-Nothing is written to `storage.sync` or `storage.managed`. `storage.session` holds one key,
-`statsIds`, only while statistics keep tabs and windows: the random ids the worker gives them
-for the browser session (lib/stats/tabs.ts). It dies with the browser session.
+Nothing is written to `storage.sync` or `storage.managed`. Browser-session storage holds tab and PDF navigation state and, in memory-only cache mode, up to 2,048 scores keyed with a profile-specific HMAC. The session cache uses 512 buckets of up to 6 KiB each and packs sentence labels into two bits apiece. Normal tabs can reuse these scores after a worker restart. Private and pasted text stay in the worker’s own memory. Closing the browser clears session storage.
 
 | Key | What it holds |
 | --- | --- |
@@ -160,9 +157,10 @@ for the browser session (lib/stats/tabs.ts). It dies with the browser session.
 | `pdfStructure` | whether the reader's paragraphs come from the vendored Zotero document-worker (default) or from its own geometric reflow; no control in the UI |
 | `pdfReadAhead` | whether the reader also reads the pages it has not drawn, in the background, paced by how fast the engine is (default on; Settings, PDFs) |
 | `debug` | verbose logging |
-| `cacheMode` | memory only (default) or persistent scores for up to 30 days |
-| `scoreCacheSecret` | random 256-bit key used to identify verdicts on disk, stored separately from the score database |
+| `cacheMode` | browser session (default) or persistent scores for up to 30 days |
+| `scoreCacheSecret` | random 256-bit key used to identify session and persistent verdicts, stored separately from the score entries |
 | `displayMode` | mark everything, or only flagged paragraphs |
+| `detectorFlagFrom` | AI-assisted or AI-generated threshold for three-class detectors; inherits the earlier flag preference until changed |
 | `flagFrom` | the word paragraphs are flagged from: lightly edited, heavily edited (default) or AI-generated |
 | `underlineScope` | underlines on the flagged paragraphs (default) or on every paragraph read |
 | `statsConfig` | what the reading statistics keep: off (default), or a layer for each dimension and how long each part is kept ([statistics.md](statistics.md)) |
@@ -199,8 +197,12 @@ is a file the user saves.
 
 - `sessionStorage` key `anagram-docs-return` in a Google Docs tab: the editor address, so
   "Back to editor" returns to the exact view. It dies with the tab.
-- `sessionStorage` key `anagram-reader-source` in a PDF reader tab: the address of the PDF
-  that tab opened, so a refresh or Back reads it again from its source. It dies with the tab.
+- Each open PDF reader history entry holds the selected file or a snapshot of the delivered
+  PDF and its verified source address, if any. Refresh can reopen it offline. When Back
+  restores an entry whose file the browser discarded, the reader can reload a verified
+  source or ask for the local file again.
+  The browser manages the entry and may retain it for session restore. Older readers kept
+  the most recent source address under the session storage key `anagram-reader-source`.
 - The packaged PDF.js viewer uses `localStorage` keys `pdfjs.history` (up to 20 document
   fingerprints with view state, no text or password) and `pdfjs.preferences`. These are
   not erased by "Clear cached verdicts".

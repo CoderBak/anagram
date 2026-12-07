@@ -43,7 +43,7 @@ export function vendorPdfViewer(root) {
   replace('<div id="viewerContainer" tabindex="0">', '<div id="viewerContainer" tabindex="0" role="main">');
   replace('href="locale/locale.json"', 'href="/vendor/pdfjs/web/locale/locale.json"');
   replace('href="viewer.css"', 'href="/vendor/pdfjs/web/viewer.css"');
-  replace('</head>', '  <link rel="stylesheet" href="/pages/fonts.css" />\n  </head>');
+  replace('</head>', '  <link rel="stylesheet" href="/pages/fonts.css" />\n    <link rel="stylesheet" href="/pages/buttons.css" />\n  </head>');
   replace('<script src="../build/pdf.mjs" type="module"></script>', '<!-- Engine and viewer initialization are owned by main.ts. -->');
   replace('<script src="viewer.mjs" type="module"></script>', '<script src="./main.ts" type="module"></script>');
   // WXT normalizes interactive input children out of buttons; retain their upstream hidden intent.
@@ -64,7 +64,7 @@ export function vendorPdfViewer(root) {
       <section id="drop" aria-labelledby="dropLabel" hidden>
         <div class="drop-heading">
           <h1 id="dropLabel"></h1>
-          <button id="choose" type="button" aria-describedby="dropNote"></button>
+          <button id="choose" class="btn" type="button" aria-describedby="dropNote"></button>
         </div>
         <p id="dropNote"></p>
         <input id="file" type="file" accept="application/pdf,.pdf" hidden />

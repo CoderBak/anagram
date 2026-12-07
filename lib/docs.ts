@@ -21,9 +21,10 @@ export interface DocsPage {
   kind: DocsKind;
   /** The document id (the /d/<id>/ path segment). */
   id: string;
+  account?: string;
 }
 
-const DOC_PATH_RE = /^\/document\/(?:u\/\d+\/)?d\/([\w-]+)\/(edit|view|preview|mobilebasic)\b/;
+const DOC_PATH_RE = /^\/document\/(?:u\/(\d+)\/)?d\/([\w-]+)\/(edit|view|preview|mobilebasic)\b/;
 
 /** sessionStorage key holding the editor URL to return to (same-origin, same tab). */
 export const DOCS_RETURN_KEY = "anagram-docs-return";
@@ -36,23 +37,26 @@ export function detectDocsPage(loc: Location | URL): DocsPage | null {
   if (loc.hostname !== "docs.google.com") return null;
   const m = loc.pathname.match(DOC_PATH_RE);
   if (!m) return null;
-  const [, id, view] = m;
-  return { kind: view === "mobilebasic" ? "reading" : "editor", id: id! };
+  const [, account, id, view] = m;
+  return { kind: view === "mobilebasic" ? "reading" : "editor", id: id!, account };
 }
 
 /**
  * The static-HTML reading view of a document. Forwards the editor's `tab` param
  * (multi-tab docs) and carries the reading-mode marker fragment.
  */
-export function readingViewUrl(id: string, tab?: string | null): string {
-  const q = tab ? `?tab=${encodeURIComponent(tab)}` : "";
-  return `https://docs.google.com/document/d/${id}/mobilebasic${q}#${READING_MARKER}`;
+export function documentViewUrl(doc: Pick<DocsPage, "account" | "id">, view: "mobilebasic" | "edit", tab?: string | null): string {
+  const account = doc.account ? `u/${doc.account}/` : "";
+  const query = tab ? `?tab=${encodeURIComponent(tab)}` : "";
+  return `https://docs.google.com/document/${account}d/${doc.id}/${view}${query}`;
 }
 
-/** The editor tab to return to when there is no saved editor URL. */
-export function editorUrl(id: string, tab?: string | null): string {
-  const q = tab ? `?tab=${encodeURIComponent(tab)}` : "";
-  return `https://docs.google.com/document/d/${id}/edit${q}`;
+export function readingViewUrl(doc: DocsPage, tab?: string | null): string {
+  return documentViewUrl(doc, "mobilebasic", tab) + "#" + READING_MARKER;
+}
+
+export function editorUrl(doc: DocsPage, tab?: string | null): string {
+  return documentViewUrl(doc, "edit", tab);
 }
 
 /** The `tab` param of the current URL, if any (Docs tabbed documents). */

@@ -1,22 +1,5 @@
-// lib/device.ts — which engine this device is offered, from what the browser tells a page.
-//
-// One extension carries both engines. The setup page decides, before anything downloads:
-//
-//   Apple Silicon Mac                    choice: native MLX scores a paragraph in 43 ms at
-//                                        ~1.8 GB, the browser in 92 ms at up to 2.5 GB
-//   Linux with an NVIDIA GPU             choice: native PyTorch CUDA
-//   Intel Mac                            in the browser, automatically: install.sh has no
-//                                        Intel macOS runtime
-//   anything else                        in the browser, automatically: native ONNX on the
-//                                        processor measured slower than the browser's WASM.
-//                                        Windows with an NVIDIA GPU too: PyPI has no CUDA
-//                                        build of Torch for Windows, so the local engine would
-//                                        run on the processor there, and the browser's engine
-//                                        runs on the graphics card (the user's decision of
-//                                        2026-10-05: offer nothing that was never run)
-//
-// and the in-browser engine only where the device can afford it (affordable() below). The
-// function is pure; lib/ui/deviceInputs.ts reads its inputs in a page.
+// Engine selection for local detection. Use the browser GPU where it fits; on a
+// supported desktop with CPU inference, offer both the browser and native runtimes.
 import { pinnedFiles, type ModelTier } from "./webengine/pin";
 
 /** What a page can learn about the device without asking the person. */
@@ -50,18 +33,12 @@ export interface DeviceInputs {
 
 export type Offer = "choice" | "auto-inbrowser" | "terminal-only" | "cannot-run";
 export type Machine = "apple-silicon" | "intel-mac" | "nvidia" | "other";
-export type Reason =
-  /** choice */
-  | "apple-silicon" | "nvidia"
-  /** auto-inbrowser: no GPU the local engine can use here (none, not NVIDIA, or NVIDIA on
-   *  Windows, where it has no CUDA), an Intel Mac, a system with no installer */
-  | "intel-mac" | "no-local-gpu" | "no-installer"
-  /** the in-browser engine does not fit; terminal-only where the local engine installs */
-  | "memory" | "disk" | "browser" | "webgpu";
+export type Reason = "cpu" | "webgpu" | "intel-mac" | "no-installer" | "memory" | "model-memory" | "disk" | "browser";
 
 export interface Decision {
   offer: Offer;
   reason: Reason;
+  suggestedMemoryGiB?: number;
   os: Os;
   machine: Machine;
   /** The path the in-browser engine is expected to take here, or null where it cannot run. */
@@ -132,11 +109,6 @@ function machineOf(i: DeviceInputs, os: Os): Machine {
   return "other";
 }
 
-/** Where the local engine runs on an NVIDIA GPU: Linux, where install.sh adds Torch's CUDA build. */
-function cuda(os: Os, machine: Machine): boolean {
-  return os === "linux" && machine === "nvidia";
-}
-
 /** Where the local engine installs: Apple Silicon macOS, x64 Windows, glibc Linux (x86_64 or
  *  arm64). A Mac whose kind nobody could tell is given the benefit of the doubt: the
  *  installer itself says so on an Intel one. */
@@ -162,28 +134,27 @@ export function affordable(i: DeviceInputs, modelBytes = TIERS[0].bytes): { tier
 }
 
 /** Which engines this device is offered, and why. */
-export function decide(i: DeviceInputs, modelBytes = TIERS[0].bytes): Decision {
+export function decide(i: DeviceInputs, modelBytes = TIERS[0].bytes, minBrowserMemoryGiB?: number): Decision {
   const os = osOf(i);
   const machine = machineOf(i, os);
   const native = nativeInstalls(os, machine, i);
   const base = { os, machine, native, tight: false, tier: null, path: null, fallback: null };
   if (i.webRuntime === false || (i.browser === "safari" && os !== "mac")) return { ...base, offer: native ? "terminal-only" : "cannot-run", reason: "browser" };
   if (i.browser === "safari" && !i.gpu) return { ...base, offer: native ? "terminal-only" : "cannot-run", reason: "webgpu" };
+  if (minBrowserMemoryGiB && i.deviceMemory !== undefined && i.deviceMemory < minBrowserMemoryGiB)
+    return { ...base, offer: "cannot-run", reason: "model-memory" };
   const fits = affordable(i, modelBytes);
   if (!fits.tier) {
-    // Nothing is downloaded where the model does not fit, and nothing is ever scored
-    // anywhere else; where the local engine installs, it is what is left.
-    const choiceDevice = native && (machine === "apple-silicon" || cuda(os, machine));
-    return { ...base, offer: choiceDevice ? "terminal-only" : "cannot-run", reason: fits.short ?? "memory" };
+    // A browser quota can be smaller than the disk space available to a native installer.
+    return { ...base, offer: native && fits.short === "disk" ? "terminal-only" : "cannot-run", reason: fits.short ?? "memory" };
   }
   if (i.browser === "safari" && i.gpu?.fits !== true) {
     return { ...base, offer: native ? "terminal-only" : "cannot-run", reason: "webgpu" };
   }
   // FP16 runs on the graphics card only; FP32 there when the adapter can bind it, else on the processor.
   const path: "webgpu" | "cpu" = (i.gpu && i.gpu.fits !== false) ? "webgpu" : "cpu";
-  const inBrowser = { ...base, path, tight: fits.tight, tier: fits.tier.id, fallback: i.browser === "safari" ? null : fits.fallback };
-  if (native && machine === "apple-silicon") return { ...inBrowser, offer: "choice", reason: "apple-silicon" };
-  if (native && cuda(os, machine)) return { ...inBrowser, offer: "choice", reason: "nvidia" };
-  const reason = machine === "intel-mac" ? "intel-mac" : os === "windows" || os === "linux" ? "no-local-gpu" : "no-installer";
+  const inBrowser = { ...base, ...(minBrowserMemoryGiB && i.deviceMemory === undefined ? {suggestedMemoryGiB: minBrowserMemoryGiB} : {}), path, tight: fits.tight, tier: fits.tier.id, fallback: i.browser === "safari" ? null : fits.fallback };
+  if (native && path === "cpu") return { ...inBrowser, offer: "choice", reason: "cpu" };
+  const reason = !native ? (machine === "intel-mac" ? "intel-mac" : "no-installer") : "webgpu";
   return { ...inBrowser, offer: "auto-inbrowser", reason };
 }

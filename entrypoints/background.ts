@@ -196,7 +196,7 @@ export default defineBackground(() => {
   // What the log is recorded under: noted when the worker starts and when any of it changes.
   const noteContext = (): void => void noteStatsContext({ store: statsStore, model: statsModel, engine: statsEngine }).catch(() => undefined);
   noteContext();
-  for (const item of [settings.statsConfig, settings.flagFrom, settings.displayMode, settings.underlineScope, settings.showHighlights, cacheModeStorage, settings.pdfReadAhead, settings.autoOpenPdfs, settings.siteOverrides, settings.enabled]) {
+  for (const item of [settings.statsConfig, settings.flagFrom, settings.detectorFlagFrom, settings.displayMode, settings.underlineScope, settings.showHighlights, cacheModeStorage, settings.pdfReadAhead, settings.autoOpenPdfs, settings.siteOverrides, settings.enabled]) {
     item.watch(noteContext);
   }
 
@@ -402,10 +402,10 @@ export default defineBackground(() => {
         await pdfNavigation.pass(sender.tab!.id!,msg.url); return {ok:true} satisfies PdfPassOnceReply;
       }
       case ACTIONS.PDF_REOPEN: {
-        // Only a reader showing that very source, with its ticket already spent, asks again.
+        // A reload during transfer must also match the ticketed reader issued to this tab.
         const shown=new URL(sender.url!).searchParams;
-        if(shown.has("ticket") || safePdfSource(shown.get("src") ?? "")?.href!==msg.url)return {ok:false,error:"forbidden"} satisfies PdfReopenResult;
-        return handoff.reopen(sender.tab!.id!,msg.url);
+        if(safePdfSource(shown.get("src") ?? "")?.href!==msg.url)return {ok:false,error:"forbidden"} satisfies PdfReopenResult;
+        return handoff.reopen(sender.tab!.id!,msg.url,shown.has("ticket") ? sender.url : undefined);
       }
       case ACTIONS.SET_CACHE_MODE:
         try {

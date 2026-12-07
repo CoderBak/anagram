@@ -20,7 +20,7 @@ export type SetupStage =
   | { stage: "loading" }
   | { stage: "ready"; device: "gpu" | "cpu" | null }
   | { stage: "stopped" }
-  | { stage: "error" };
+  | { stage: "error"; reason?: "memory" };
 
 /** Whole percent, rounded down: 100% only once every byte is there. */
 export function percentOf(received: number, total: number): number {
@@ -53,6 +53,7 @@ export function setupStage(s: ComponentSnapshot): SetupStage {
     return { stage: "downloading", received: s.download.bytes_received, total, retrying: !!s.download.detail && !mirror, mirror };
   }
   if (status === "paused" || s.state === "paused") return { stage: "paused", received, total };
+  if (s.error?.code === "detector_memory" && (status === "failed" || s.state === "error")) return { stage: "error", reason: "memory" };
   if (status === "failed") return { stage: "failed", received, total, failure: failureKind(s.download.error) };
   switch (s.state) {
     case "needs_models": return { stage: "needed" };
@@ -79,6 +80,7 @@ export function engineSetup(s: ComponentSnapshot): EngineSetup | null {
     case "failed": return { state: "failed", percent: percentOf(stage.received, stage.total), failure: stage.failure };
     case "loading": return { state: "loading", percent: 100 };
     case "error": {
+      if (stage.reason === "memory") return {state: "error", problem: "memory", percent: percentOf(s.download.bytes_received, s.download.total_bytes)};
       const problem = s.error ? START_PROBLEM[s.error.code] : undefined;
       return problem ? { state: "error", percent: 100, problem } : null;
     }

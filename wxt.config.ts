@@ -1,3 +1,5 @@
+import { pageComponents } from "./scripts/pageComponents";
+import nativeRelease from "./native-release.json";
 import { defineConfig } from "wxt";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -38,7 +40,10 @@ const installerSources = (["sh", "ps1"] as const).map(ext => {
   const contents = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   return { ext, name, contents, digest: createHash("sha256").update(bytes).digest("hex") };
 });
-const INSTALLERS = Object.fromEntries(installerSources.map(({ ext, digest }) => [ext, digest]));
+for (const installer of installerSources) {
+  if (installer.digest !== nativeRelease.installers[installer.ext])
+    throw new Error(`The bundled ${installer.name} differs from the pinned native v${nativeRelease.version} installer`);
+}
 const EN_MESSAGES = fileURLToPath(new URL("./public/_locales/en/messages.json", import.meta.url));
 const EN_MESSAGES_ID = "\0anagram:en-messages";
 
@@ -192,8 +197,9 @@ export default defineConfig({
   },
   // A dev build is never shipped, and WXT's reloader pulls in code no shipping build has.
   vite: ({ command }) => ({
+    css: { postcss: { plugins: [pageComponents()] } },
     // The test build reads a stand-in device (lib/ui/deviceInputs.ts); the shipping one has no such code.
-    define: { "import.meta.env.ANAGRAM_TEST_BUILD": JSON.stringify(TEST_GRANT_ALL ? "1" : ""), "import.meta.env.ANAGRAM_INSTALLERS": JSON.stringify(INSTALLERS) },
+    define: { "import.meta.env.ANAGRAM_TEST_BUILD": JSON.stringify(TEST_GRANT_ALL ? "1" : ""), "import.meta.env.ANAGRAM_INSTALLERS": JSON.stringify(nativeRelease.installers) },
     // WXT's own context announces every content script to the page it runs in, with the
     // extension's id (lib/quietContext.ts).
     resolve: { alias: { "wxt/utils/content-script-context": QUIET_CONTEXT } },

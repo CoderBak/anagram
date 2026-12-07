@@ -4,8 +4,7 @@
 // the install command and the component's lifecycle) or the in-browser engine's
 // (./inBrowserEngine.ts, its download). Before one is chosen the device decides
 // (lib/device.ts): the in-browser engine's download starts by itself where there is no
-// choice; two cards offer both where the local engine is clearly better, the in-browser one
-// highlighted, and nothing downloads until one is picked; the local engine alone where the
+// choice; two cards offer both on supported CPU-only desktops, and nothing downloads until one is picked; the local engine alone where the
 // browser cannot run the model; a plain message where the device cannot afford it. Picking
 // the local engine asks the browser for Native Messaging first, in the click; a refusal
 // comes back to the choice with a line saying so.
@@ -76,19 +75,26 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
   // ---- the choice -----------------------------------------------------------------------
   const choice = element("div", undefined, "engine-choice"); choice.hidden = true;
   const cards = element("div", undefined, "engine-choice-cards");
-  const oneClick = element("section", undefined, "engine-choice-card"); oneClick.dataset.engine = "inbrowser"; oneClick.dataset.recommended = "";
+  const oneClick = element("section", undefined, "engine-choice-card"); oneClick.dataset.engine = "inbrowser";
   const oneClickTitle = element("h3", t("engineTitle"));
   oneClickTitle.id = "engine-choice-inbrowser";
-  const recommendation = element("span", t("engineRecommended"), "engine-recommendation");
-  const oneClickHead = element("div", undefined, "engine-choice-head"); oneClickHead.append(oneClickTitle, recommendation);
   const oneClickTight = element("p", t("engineTight"), "engine-note"); oneClickTight.hidden = true;
   const oneClickButton = button("engineOneClickButton", undefined, formatSize(detectorBytes(defaultRelease)));
   oneClickButton.id = "engine-pick-inbrowser";
   oneClickButton.setAttribute("aria-describedby", "engine-choice-inbrowser");
   oneClick.setAttribute("aria-labelledby", oneClickTitle.id);
   const oneClickRow = element("div", undefined, "engine-choice-row");
-  oneClickRow.append(oneClickHead, oneClickButton);
-  oneClick.append(oneClickRow, element("p", t("engineOneClickWhat")), oneClickTight);
+  const size = element("span", "", "download-size");
+  size.id = "setup-download-size";
+  const download = element("div", undefined, "download-action");
+  download.append(size, oneClickButton);
+  oneClickRow.append(oneClickTitle, settings ? oneClickButton : download);
+  if (!settings) {
+    oneClickButton.setAttribute("aria-describedby", oneClickTitle.id + " " + size.id);
+  }
+  oneClick.append(oneClickRow);
+  if (settings) oneClick.append(element("p", t("engineOneClickWhat")));
+  oneClick.append(oneClickTight);
   const terminal = element("section", undefined, "engine-choice-card"); terminal.dataset.engine = "native";
   const terminalTitle = element("h3", t("componentTitle")); terminalTitle.id = "engine-choice-native";
   const terminalWhat = element("p");
@@ -121,7 +127,12 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
 
   const modelRow = element("div", undefined, "setup-model");
   modelRow.hidden = true;
-  panelHost.before(modelRow, choice, cannot);
+  if (settings) panelHost.before(modelRow, choice, cannot);
+  else {
+    const modelOptions = element("details", undefined, "breakdown setup-options");
+    modelOptions.append(element("summary", t("setupModelOptions")), modelRow);
+    panelHost.before(choice, cannot, modelOptions);
+  }
   panelHost.after(tight, switchError);
   const safariNote = element("p", t("safariEngineTabNote"), "engine-note");
   safariNote.hidden = true;
@@ -141,10 +152,11 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
   let inputs: ReturnType<typeof readDeviceInputs> | undefined;
   const device = async (): Promise<Decision> => {
     inputs ??= readDeviceInputs();
-    return decision = decide(await inputs, detectorBytes(selected ?? defaultRelease));
+    return decision = decide(await inputs, detectorBytes(selected ?? defaultRelease), selected?.minBrowserMemoryGiB);
   };
   const loadModels = mountSetupDetector(modelRow, pin => {
     selected = pin;
+    decision = null;
     paintBusy();
     if (pin) void device().then(d => { if (!engine && selected === pin) showChoice(d); });
   });
@@ -191,22 +203,29 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
     panelHost.replaceChildren(); panelHost.hidden = true;
     tight.hidden = switchError.hidden = true;
     if (d.offer === "cannot-run") {
+      const modelOptions = modelRow.closest("details");
+      if (d.reason === "model-memory" && modelOptions) modelOptions.open = true;
       setTitle("engineCannotTitle");
-      cannot.textContent = t(d.reason === "browser" ? "safariBrowserRequired" : d.reason === "webgpu" ? "safariWebGpuRequired" : "engineCannotRun");
+      cannot.textContent = t(d.reason === "model-memory" ? "detectorNeedsMemory" : d.reason === "browser" ? "safariBrowserRequired" : d.reason === "webgpu" ? "safariWebGpuRequired" : "engineCannotRun");
       cannot.hidden = false; choice.hidden = true;
     } else {
       // Where the model does not fit but the local engine installs: one way to run it.
-      setTitle(d.offer === "terminal-only" ? "componentTitle" : d.offer === "auto-inbrowser" ? "engineTitle" : "engineChooseTitle");
+      setTitle(d.offer === "terminal-only" ? "componentTitle" : d.offer === "auto-inbrowser" ? (settings ? "engineTitle" : "onbStartTitle") : "engineChooseTitle");
       cannot.hidden = true; choice.hidden = false;
       oneClick.hidden = d.offer === "terminal-only";
       terminal.hidden = d.offer === "auto-inbrowser";
       // The lighter model says so where it is offered; FP32 on 4 GB says the computer may slow down.
       const bytes = detectorBytes(selected ?? defaultRelease);
-      oneClickButton.textContent = t("engineOneClickButton", formatSize(bytes));
-      oneClickTight.textContent = t("engineTight");
-      oneClickTight.hidden = !d.tight;
+      size.textContent = formatSize(bytes);
+      oneClickButton.textContent = settings ? t("engineOneClickButton", size.textContent) : t("onbDownload");
+      oneClickTitle.textContent = t(settings ? "engineTitle" : "onbOnDevice");
+      if (!settings && d.offer === "auto-inbrowser") oneClickButton.dataset.variant = "outline";
+      else delete oneClickButton.dataset.variant;
+      oneClickTight.textContent = d.suggestedMemoryGiB ? t("modelMemoryHint", String(d.suggestedMemoryGiB)) : t("engineTight");
+      oneClickTight.hidden = !d.tight && !d.suggestedMemoryGiB;
       source.href = nativePanel.installerSourceUrl(d.os === "windows");
-      terminalInstructions.textContent = t(d.os === "windows" ? "engineTerminalWhatWindows" : "engineTerminalWhat");
+      terminalInstructions.textContent = d.reason === "cpu" ? t("engineCpuChoice", d.os === "windows" ? "PowerShell" : "Terminal")
+        : t(d.os === "windows" ? "engineTerminalWhatWindows" : "engineTerminalWhat");
       if (d.offer === "terminal-only") { delete terminalButton.dataset.variant; } else terminalButton.dataset.variant = "outline";
     }
     options.onUpdate?.(null, null);
@@ -222,7 +241,9 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
     source.textContent = t("componentStarting");
     try {
       // The model tier this device gets goes with the pick: the engine starts on it.
+      const pin = selected;
       const d = decision ?? await device().catch(() => null);
+      if (!engine && (selected !== pin || !selected || d?.offer === "cannot-run" || d?.offer === "terminal-only")) return;
       const reply = await chooseEngine("inbrowser", setup, d?.tier ? { tier: d.tier, fallback: d.fallback !== null } : undefined, engine ? undefined : selected ?? undefined);
       if (!reply.ok) { issue.textContent = t("engineSwitchFailed"); issue.hidden = false; return; }
       show("inbrowser");
@@ -291,7 +312,7 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
     const catalog = await loadModels();
     selected = catalog.pin;
     const d = await device();
-    if (d.offer === "auto-inbrowser" && !catalog.multiple) { await pickInBrowser("auto"); if (engine) return; }
+    if (d.offer === "auto-inbrowser" && !d.suggestedMemoryGiB && !catalog.multiple) { await pickInBrowser("auto"); if (engine) return; }
     showChoice(d);
   }
   void start();

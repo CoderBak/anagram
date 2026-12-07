@@ -1,3 +1,6 @@
+import type {Prepared} from "../fitted/filter";
+import type {ScoreResult} from "../contract";
+import {fittedRelease} from "../fitted/release";
 import { labeledCharacterBucket } from "../detectorFormat";
 import type { Tokenizer } from "./tokenizer";
 import type { DetectorMeta, Crf } from "../detectorFormat";
@@ -7,21 +10,34 @@ export interface Heads {
   segment: Float32Array;
   mixed: Float32Array;
 }
+// The checkpoint uses Python str.isspace(), which also includes NEL and the
+// ASCII information separators. Every member of this set fits in one UTF-16 unit.
+const space = String.raw`[\p{White_Space}\u001c-\u001f]`;
+const detectorWhitespace = new RegExp(space, "u");
+// Try the leading padding only at the start of a whitespace run. Retrying at
+// every space in an indented paste makes the no-dash case quadratic.
+const spacedDash = new RegExp(`(?:(?<!${space})${space}+)?([—–])${space}*`, "gu");
+export function trimDetectorWhitespace(text: string): string {
+  let start = 0, end = text.length;
+  while (start < end && detectorWhitespace.test(text[start]!)) start++;
+  while (end > start && detectorWhitespace.test(text[end - 1]!)) end--;
+  return text.slice(start, end);
+}
+
 export function normalizeDetector(s: string): string {
-  return s
+  const normalized = s
     .normalize("NFC")
     .replace(/[‘’‚′]/gu, "'")
     .replace(/[“”„″]/gu, '"')
-    .replace(/\s*—\s*/gu, " -- ")
     .replace(/(?<=[\p{L}\p{N}_])–(?=[\p{L}\p{N}_])/gu, "-")
-    .replace(/\s*–\s*/gu, " - ")
+    .replace(spacedDash, (_, dash) => dash === "—" ? " -- " : " - ")
     .replace(/…/gu, "...")
     .replace(/[\u00a0\u2009\u202f]/gu, " ")
     .replace(/[\u200b-\u200d\ufeff]/gu, "")
-    .replace(/[ \t]+\n/g, "\n")
+    .replace(/(?<![ \t])[ \t]+\n/g, "\n")
     .replace(/[ \t]{2,}/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .replace(/\n{3,}/g, "\n\n");
+  return trimDetectorWhitespace(normalized);
 }
 const maxIndex = (v: ArrayLike<number>) => (v[1]! > v[0]! ? (v[2]! > v[1]! ? 2 : 1) : v[2]! > v[0]! ? 2 : 0);
 /** The release's word count. Eligibility checks can stop at the minimum. */
@@ -37,24 +53,15 @@ export function enoughDetectorWords(text: string, minimum: number): boolean {
   return detectorWordCount(text, minimum) === minimum;
 }
 
-export async function detectorScore(
-  raw: string,
+async function decodePassage(
+  text: string,
   tok: Pick<Tokenizer, "clsId" | "sepId" | "encodeWithOffsets">,
   meta: Pick<DetectorMeta, "min_words" | "window" | "stride" | "architecture" | "document_fraction_basis">,
   crf: Crf,
   run: (ids: number[]) => Promise<Heads>,
+  visit?: (unit: number, bucket: number) => void,
 ) {
-  if (!enoughDetectorWords(raw, meta.min_words))
-    return {
-      bucket: 0,
-      probs: [1 / 3, 1 / 3, 1 / 3],
-      score: 0,
-      tokens: 0,
-      truncated: false,
-      insufficient: true,
-    };
-  const text = normalizeDetector(raw),
-    { ids, offsets } = tok.encodeWithOffsets(text);
+  const {ids, offsets} = tok.encodeWithOffsets(text);
   const n = ids.length,
     last = Math.max(0, n - meta.window);
   const features = new Float64Array(n * 6),
@@ -122,16 +129,16 @@ export async function detectorScore(
   const ends: { offset: number; hasText: boolean }[] = [];
   let units = 0,
     scalars = 0;
-  for (const m of text.matchAll(/[.!?…]+["'”’)\]]*(?=\s|$)|\n\s*\n/gu)) {
+  for (const m of text.matchAll(/[.!?…]+["'”’)\]]*(?=[\p{White_Space}\u001c-\u001f]|$)|\n[\p{White_Space}\u001c-\u001f]*\n/gu)) {
     const end = m.index + m[0].length;
     const span = text.slice(units, end);
     scalars += Array.from(span).length;
     units = end;
-    ends.push({ offset: scalars, hasText: !!span.trim() });
+    ends.push({ offset: scalars, hasText: !!trimDetectorWhitespace(span) });
   }
   const sentenceStarts: number[] = [];
   let start = 0;
-  ends.push({ offset: Infinity, hasText: !!text.slice(units).trim() });
+  ends.push({ offset: Infinity, hasText: !!trimDetectorWhitespace(text.slice(units)) });
   for (const end of ends) {
     let i = start;
     const votes = [0, 0, 0];
@@ -175,15 +182,90 @@ export async function detectorScore(
   const countsByLabel = [0, 0, 0];
   const allChars = meta.document_fraction_basis === "all_labeled_characters";
   let tokenIndex = 0, position = 0, total = 0;
+  let unit = 0;
   for (const character of text) {
     while (tokenIndex + 1 < n && offsets[tokenIndex + 1]![0] <= position) tokenIndex++;
-    if (allChars || !/[\p{White_Space}\u001c-\u001f]/u.test(character)) {
+    if (allChars || !detectorWhitespace.test(character)) {
       countsByLabel[labels[tokenIndex]!]!++;
       total++;
     }
+    visit?.(unit, labels[tokenIndex]!);
+    unit += character.length;
     position++;
   }
   const probs = countsByLabel.map(v => v / Math.max(1, total));
   const bucket = allChars ? labeledCharacterBucket(countsByLabel, total) : maxIndex(probs);
   return { documentFractionBasis: meta.document_fraction_basis, sentenceLabels:sentenceStarts.map(start=>labels[start]!), bucket, probs, score: probs[2]! + probs[1]! / 2, tokens: n, truncated: false };
+}
+
+export async function detectorScore(
+  raw: string,
+  tok: Parameters<typeof decodePassage>[1],
+  meta: Parameters<typeof decodePassage>[2] & Pick<DetectorMeta, "release_id">,
+  crf: Crf,
+  run: Parameters<typeof decodePassage>[4],
+  prepared?: Prepared,
+): Promise<Omit<ScoreResult, "id">> {
+  const empty = {
+    bucket: 0,
+    probs: [1 / 3, 1 / 3, 1 / 3],
+    score: 0,
+    tokens: 0,
+    truncated: false,
+    insufficient: true,
+  };
+  if (!prepared && !fittedRelease(meta.release_id))
+    return enoughDetectorWords(raw, meta.min_words)
+      ? decodePassage(normalizeDetector(raw), tok, meta, crf, run)
+      : empty;
+  const { passages, info } =
+    prepared ?? (await import("../fitted/filter")).prepareFitted(raw);
+  if (!passages.length) return { ...empty, preprocessing: info };
+  const counts = [0, 0, 0],
+    sentenceLabels: number[] = [];
+  const sourceRanges: NonNullable<ScoreResult["sourceRanges"]> = [];
+  const evidence = new Uint8Array(raw.length);
+  let tokens = 0;
+  for (const view of passages) {
+    const part = await decodePassage(
+      view.text,
+      tok,
+      meta,
+      crf,
+      run,
+      (unit, bucket) => {
+        counts[bucket]!++;
+        for (
+          let i = view.starts[unit]!, end = view.ends[unit]!;
+          i >= 0 && i < end;
+          i++
+        )
+          evidence[i]! |= 1 << bucket;
+      },
+    );
+    sentenceLabels.push(...part.sentenceLabels);
+    tokens += part.tokens;
+  }
+  for (let a = 0; a < evidence.length; ) {
+    const bits = evidence[a]!;
+    let b = a + 1;
+    while (b < evidence.length && evidence[b] === bits) b++;
+    if (bits === 1 || bits === 2 || bits === 4)
+      sourceRanges.push([a, b, bits === 1 ? 0 : bits === 2 ? 1 : 2]);
+    a = b;
+  }
+  const labeledChars = counts.reduce((a, b) => a + b),
+    probs = counts.map((n) => n / labeledChars);
+  return {
+    preprocessing: info,
+    labeledChars,
+    sourceRanges,
+    sentenceLabels,
+    documentFractionBasis: "all_labeled_characters",
+    bucket: labeledCharacterBucket(counts, labeledChars),
+    probs,
+    score: probs[2]! + probs[1]! / 2,
+    tokens,
+    truncated: false,
+  };
 }

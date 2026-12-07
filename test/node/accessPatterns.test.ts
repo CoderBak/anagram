@@ -100,6 +100,11 @@ describe("the summary the pages show", () => {
     });
   });
 
+  it("requires coverage of both HTTP and HTTPS for the all-sites switch", () => {
+    expect(summarize(["https://*/*"])).toEqual({ all: false, sites: ["https://*/*"] });
+    expect(summarize(["*://*/*"])).toEqual({ all: true, sites: [] });
+  });
+
   it("treats <all_urls> as all sites, whoever granted it", () => {
     expect(isAllSitesPattern("<all_urls>")).toBe(true);
     expect(summarize(["<all_urls>"]).all).toBe(true);

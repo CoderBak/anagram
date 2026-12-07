@@ -55,7 +55,7 @@ export function isAllSitesPattern(pattern: string): boolean {
  */
 export function browsingOrigins(origins: readonly string[] | undefined): string[] {
   return [...new Set((origins ?? []).flatMap((origin) =>
-    origin === "<all_urls>" ? ALL_SITES : /^(?:https?|\*):\/\//.test(origin) ? [origin] : [],
+    (origin === "<all_urls>" || origin === "*://*/*") ? ALL_SITES : /^(?:https?|\*):\/\//.test(origin) ? [origin] : [],
   ))];
 }
 
@@ -63,15 +63,16 @@ export function browsingOrigins(origins: readonly string[] | undefined): string[
 export interface AccessSummary {
   /** Every http(s) site — the one-click grant. */
   all: boolean;
-  /** The individually granted origin patterns (empty when `all`, which covers them). */
+  /** The individually granted origin patterns. */
   sites: string[];
 }
 
 export function summarize(origins: readonly string[] | undefined): AccessSummary {
   const granted = browsingOrigins(origins);
+  const all = ALL_SITES.every((pattern) => granted.includes(pattern));
   return {
-    all: granted.some(isAllSitesPattern),
-    sites: granted.filter((o) => !isAllSitesPattern(o)),
+    all,
+    sites: all ? granted.filter((o) => !isAllSitesPattern(o)) : granted,
   };
 }
 

@@ -195,12 +195,12 @@ describe("worker message schema and roles",()=>{
     const status=parseWorkerMessage({action:ACTIONS.GET_PDF_STATUS,tabId:7})!;
     expect(permitsMessage("popup",status,sender())).toBe(true);expect(permitsMessage("content",status,sender())).toBe(false);
   });
-  it("lets only a frame below the top ask for the content script, and with nothing more than the asking",()=>{
+  it("lets only a content frame ask for its own reader, and with nothing more than the asking",()=>{
     const read=parseWorkerMessage({action:ACTIONS.READ_FRAME})!;
     expect(read).not.toBeNull();
     expect(parseWorkerMessage({action:ACTIONS.READ_FRAME,tabId:7})).toBeNull();
     expect(permitsMessage("content",read,sender(3))).toBe(true);
-    expect(permitsMessage("content",read,sender(0))).toBe(false);
+    expect(permitsMessage("content",read,sender(0))).toBe(true);
     for(const role of ["reader","popup","options","onboarding","paste","stats"] as const)expect(permitsMessage(role,read,sender(3))).toBe(false);
   });
   it("rejects subframe badge writes and PDF announcements that differ from the sender",()=>{

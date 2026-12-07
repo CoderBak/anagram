@@ -198,6 +198,7 @@ def prepare_home(python: Path, home: Path, kit: Path, lid: Path) -> None:
     (home / ".native-component.json").write_text(json.dumps(
         {"schema_version": 1, "host": "dev.coderbak.anagram", "home": str(home)}))
     for name in APP_FILES:
+        (home / "app" / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(DAEMON / name, home / "app" / name)
 
     def link(source: Path, target: Path) -> None:

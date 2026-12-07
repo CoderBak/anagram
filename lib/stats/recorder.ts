@@ -1,3 +1,4 @@
+import {unsuitableProse} from "../fitted/release";
 // lib/stats/recorder.ts — the page's half of the reading log: what of a page was on screen and
 // for how long, by every rule a lens can ask for, and how the person moved through it, at the
 // layers the reader chose (lib/stats/config.ts). The worker keeps it (lib/stats/worker.ts).
@@ -309,6 +310,7 @@ export function createRecorder(host: RecorderHost): Recorder {
     if (t.short) return { status: "short", why: "short" };
     const r = t.result;
     if (!r || r.degraded) return { status: "pending", why: null };
+    if (unsuitableProse(r)) return {status:"excluded",why:"excluded"};
     if (r.insufficient) return {status:"short",why:"short"};
     if (r.unsupported) return { status: "language", why: "language" };
     return { status: "scored", why: null };

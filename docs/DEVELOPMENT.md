@@ -51,12 +51,10 @@ Work on `dev`; `main` holds the published README only.
 ## Engines
 
 One extension carries both engines; the person's choice (`storage.local` `engine`) decides
-at run time, and `engineTransport()` (`lib/backend/engines.ts`) is the one in use. Before
-anything is chosen the setup page decides (`lib/device.ts`, `lib/ui/engineCard.ts`): the
-choice on Apple Silicon and on Linux beside an NVIDIA GPU, the in-browser engine by itself elsewhere
-(Windows beside an NVIDIA GPU included: PyPI's Windows Torch has no CUDA),
-nothing where the model does
-not fit (the local engine alone where it installs). Dated detectors run in FP32. Ettin uses FP32 weights. Qwen3.5 loads its BF16 weights one layer at a time and rounds backbone activations to the trained precision. The setup checks available memory and disk space
+at run time, and `engineTransport()` (`lib/backend/engines.ts`) is the one in use. Setup prefers the in-browser engine when the hardware WebGPU adapter can run the detector.
+Supported CPU-only desktops offer both the browser and the local CPU engine.
+A shortfall in browser storage leaves the local installer available on supported platforms.
+Setup shows a low-memory notice at 4 GB and declines the download below the memory floor. Dated detectors run in FP32. Ettin uses FP32 weights. Qwen3.5 loads its BF16 weights one layer at a time and rounds backbone activations to the trained precision. The setup checks available memory and disk space
 against that tier (`TIERS`, `affordable()`). Native Messaging is optional and asked for when the local engine is picked; where
 it is granted and nothing was chosen (an update from 0.7.0, which required it) the local
 engine is the one in use. The test build requires it, so the fake-host suites drive the
@@ -215,6 +213,8 @@ on real test computers.
 
 ## Release
 
+Browser-only releases keep the compatible version and both installer hashes in `native-release.json`. Verify the published targets with `python3 scripts/verify-release.py --check-native-pin <browser-zip>` before publishing a browser-only build. For a release that updates the native host, update the pin and hashes together.
+
 `npm run bump <version>` rewrites the version in package files, `anagramd/pyproject.toml`
 and `uv.lock`. `npm run release` builds both browser ZIPs, the component archive and
 installers under `dist/` and runs `scripts/verify-release.py` on the ZIPs: a local check,
@@ -325,15 +325,11 @@ asks for, `dist/anagram-source-<version>.zip` (HEAD without `test/`, with its BU
     <strong> is a mail candidate, so no change can be ruled out cheaply), the consent-banner
     lookup (about 0.13 ms a walk) and placing chips, whose computed-style reads force a style
     recalculation the next frame would make anyway.
-  - The content script is 242 KB, parsed and compiled at every load of a granted page's top
-    frame: ~11.5 ms (V8's preparse 6 ms; content scripts get no code cache), ~17 ms over a plain
-    browser on a page with nothing to read. V8's explicit compile hint
-    (`//# allFunctionsCalledOnLoad`) made it 16 ms. The frames below the top run a 6 KB stub
-    instead (`entrypoints/frame.content.ts`), which has the worker inject the content script
-    (`readFrame`, `scripting.executeScript` into that document) once the frame is large enough
-    and holds text. A top frame with nothing to read still pays it: told apart at
-    document_end, Google Docs' canvas and pages whose text comes later or sits in shadow roots
-    would be passed over.
+  - Granted pages start with a small bootstrap (`entrypoints/top.content.ts`). Blank apps and
+    canvas-only pages defer the full reader until they gain text, an editor or an embedded
+    reading surface. Google Docs and shadow roots can wake it directly. The initial check
+    inspects at most 256 nodes. Child frames keep their separate size and text gate in
+    `entrypoints/frame.content.ts`. Toolbar and context-menu actions can load the reader immediately.
 - Hostile pages and documents (fuzzing of 2026-10-04: `test/unit.mjs` "pages built to break the
   reader", `test/pw/hostile-pages.spec.mjs`, `test/node/pdfStructuredProps.test.ts`, and the
   hostile-input cases in `test/native_host.py`). The limits are where they apply:

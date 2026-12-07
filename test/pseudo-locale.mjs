@@ -34,7 +34,7 @@ import { TEST_PDF, pdfChips, readerRead } from "./pdf-fixture.mjs";
 import { deviceBuild } from "./test-build.mjs";
 import { DEVICES } from "./pw/devices.mjs";
 import { scriptDevice, scriptEngine } from "./webengine/scripted-engine.mjs";
-import { NO_MODEL_HOSTS, cancelAutoSetup } from "./webengine/model-server.mjs";
+import { NO_MODEL_HOSTS } from "./webengine/model-server.mjs";
 import { presetConfig, seedStats, statsVisit, statsWeek } from "./stats-fixture.mjs";
 
 requireBuild();
@@ -225,9 +225,12 @@ function layoutFaults(scope) {
     if (!scrolled && (r.left < -1 || r.right > W + 1)) faults.push(`${describe(el)}: sticks out of the window at the side`);
     if (!scrolled && fixed && (r.top < -1 || r.bottom > H + 1)) faults.push(`${describe(el)}: sticks out of the window at the top or bottom`);
   }
-  // A fixed layer (a pinned card) lies over the page on purpose.
+  // Pinned cards and the desktop date picker open over the underlying page.
   const layer = (el) => {
-    for (let a = el; a; a = up(a)) if (getComputedStyle(a).position === "fixed") return a;
+    for (let a = el; a; a = up(a)) {
+      const position = getComputedStyle(a).position;
+      if (position === "fixed" || (position === "absolute" && a.matches("details.more[open] > .menu"))) return a;
+    }
     return null;
   };
   const labelled = (a, b) => a instanceof HTMLLabelElement && (a.control === b || a.contains(b));
@@ -312,8 +315,7 @@ async function pages(context, extId, fixture, lang) {
   await page.goto(url("paste.html"), { waitUntil: "load" });
   await page.fill("#text", PARA("Library"));
   await page.click("#analyze");
-  await page.locator("#scoreToggle").waitFor();
-  await page.click("#scoreToggle");
+  await page.locator("#legend").waitFor();
   for (const size of VIEWPORTS) {
     await page.setViewportSize(size);
     await check(page, lang, "text analysis, score breakdown");
@@ -373,7 +375,8 @@ async function statsPages(context, sw, extId, lang) {
     await page.setViewportSize(size);
     await page.goto(url("stats.html"), { waitUntil: "load" });
     await page.locator("#offCard:not([hidden])").waitFor({ timeout: 10000 }).catch(() => {});
-    await page.selectOption("#turnOnPreset", "fullText").catch(() => {});
+    await page.selectOption("#turnOnPreset", "research-options");
+    await page.selectOption("#turnOnPreset", "fullText");
     await check(page, lang, "statistics, off");
   }
   const full = await presetConfig("full");
@@ -430,13 +433,13 @@ async function enginePages(context, extId, lang) {
   };
   const up = (page, selector) => page.waitForFunction((s) => { const el = document.querySelector(s); return !!el && el.getClientRects().length > 0; }, selector, { timeout: 15000 })
     .then(() => true, () => false);
-  const faces = [["apple-silicon", "#engine-pick-inbrowser", "the choice of engines"], ["linux-2gb", ".engine-cannot", "a device that cannot run the model"]];
+  const faces = [["linux-cpu", "#engine-pick-inbrowser", "the choice of engines"], ["linux-2gb", ".engine-cannot", "a device that cannot run the model"]];
   for (const size of VIEWPORTS) {
     for (const [device, selector, what] of faces) {
       const page = await open("onboarding.html", size, async (p) => { await scriptEngine(p, "needed", { engine: null }); await scriptDevice(p, DEVICES[device]); });
       if (await up(page, selector)) await check(page, lang, `setup page, ${what}`);
       else record(`${lang}: setup page, ${what} at ${size.width} px`, false, "it never showed");
-      if (device === "apple-silicon") {
+      if (device === "linux-cpu") {
         await page.evaluate(() => { chrome.permissions.request = async () => false; });
         await page.click("#engine-pick-native").catch(() => {});
         if (await up(page, ".engine-choice .engine-error")) await check(page, lang, "setup page, the local engine refused");
@@ -525,8 +528,7 @@ async function inBrowserPages(context, extId, lang) {
 }
 
 async function runInBrowser(lang, launch) {
-  // On a device with no choice a fresh profile starts the model's download by itself: Hugging
-  // Face resolves to nothing here.
+  // Each engine state is scripted into a fresh profile. Block model hosts throughout.
   const { context, sw, extId } = await launchExtension({ ...launch, args: [...(launch.args ?? []), NO_MODEL_HOSTS] });
   context.setDefaultTimeout(15000);
   context.on("page", (page) => page.on("pageerror", (error) => record(`${lang}: ${page.url()}`, false, error.message)));
@@ -539,7 +541,6 @@ async function runInBrowser(lang, launch) {
       return;
     }
     await waitForRegistration(sw);
-    await cancelAutoSetup(context, extId);
     await inBrowserPages(context, extId, lang);
     await seedLeftover(context, extId);
     await enginePages(context, extId, lang);
@@ -570,7 +571,7 @@ async function run(lang, launch) {
 }
 
 const built = pseudoBuild();
-// A device with no choice: the in-browser engine sets up from install.
+// CPU-only Linux offers both engines. The fixture selects one for each setup state.
 const INBROWSER = deviceBuild("linux-cpu", DEVICES["linux-cpu"]);
 const builtInBrowser = pseudoBuild(INBROWSER, { siteOnly: false });
 try {

@@ -3,20 +3,15 @@
 // Nothing here asks the person anything or leaves the machine: the browser's own answers
 // about its platform, its graphics adapter and its storage. A page reads them (the setup
 // page, Settings, the popup); the background has no WebGL to ask.
+import { requestGpuAdapter, type AdapterSource } from "../gpuAdapter";
 import { browser } from "#imports";
 import type { PublicPath } from "wxt/browser";
 import { TIERS, type DeviceInputs } from "../device";
 import { storedModelBytes } from "../webengine/autoSetup";
 import { safariBridge } from "../backend/safariBridge";
 
-interface GpuAdapterLike {
-  limits: { maxStorageBufferBindingSize: number; maxBufferSize: number };
-  features?: { has(name: string): boolean };
-  info?: { vendor?: string; architecture?: string; description?: string; isFallbackAdapter?: boolean };
-  isFallbackAdapter?: boolean;
-}
 interface NavigatorExtras {
-  gpu?: { requestAdapter(options?: unknown): Promise<GpuAdapterLike | null> };
+  gpu?: AdapterSource;
   userAgentData?: { getHighEntropyValues(hints: string[]): Promise<{ platform?: string; architecture?: string }> };
   deviceMemory?: number;
 }
@@ -29,7 +24,7 @@ function within<T>(promise: Promise<T> | undefined, ms: number): Promise<T | und
 
 /** The hardware WebGPU adapter's names, null when there is none (or only a software one). */
 async function adapter(nav: NavigatorExtras): Promise<DeviceInputs["gpu"]> {
-  const found = await within(nav.gpu?.requestAdapter({ powerPreference: "high-performance" }), 3000);
+  const found = await within(nav.gpu && requestGpuAdapter(nav.gpu), 3000);
   if (!found || (found.info?.isFallbackAdapter ?? found.isFallbackAdapter) === true) return null;
   const { vendor, architecture, description } = found.info ?? {};
   const holds = (bytes: number): boolean => found.limits.maxStorageBufferBindingSize >= bytes && found.limits.maxBufferSize >= bytes;

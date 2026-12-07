@@ -25,7 +25,7 @@
 // fails, and the "Open as page" button in the bar for users who want a real tab.
 import type { DOMPurify as Purifier } from "dompurify";
 import { loadPurify } from "./lazy";
-import { currentTabParam } from "./docs";
+import { currentTabParam, documentViewUrl, type DocsPage } from "./docs";
 import { messageLocale, t } from "./i18n";
 import { MARK_ATTR } from "./types";
 import { highlightSheets } from "./render/highlight";
@@ -36,9 +36,7 @@ export const DOCS_OVERLAY_ID = "anagram-docs-overlay";
 /** How the static view is fetched. Injected by tests, which have no Google Doc. */
 export type DocsFetch = (url: string) => Promise<Response>;
 
-export interface DocsOverlayOptions {
-  /** Document id (the /d/<id>/ path segment). */
-  id: string;
+export interface DocsOverlayOptions extends Pick<DocsPage, "id" | "account"> {
   /** Called after the overlay is dismissed (restore the FAB action). */
   onClose?: () => void;
   /** "Open as page" pressed — caller runs the classic navigation flow. */
@@ -172,12 +170,6 @@ function overlaySheet(): CSSStyleSheet {
   return _sheet;
 }
 
-/** The mobilebasic URL for a doc (+tab); fetched same-origin with cookies. */
-function mobilebasicUrl(id: string, tab: string | null): string {
-  const q = tab ? `?tab=${encodeURIComponent(tab)}` : "";
-  return `https://docs.google.com/document/d/${id}/mobilebasic${q}`;
-}
-
 /**
  * DOMPurify, in place. Its defaults already drop scripts, event handlers, javascript:
  * URLs, iframes/objects/embeds and the other active vectors; on top of that we forbid
@@ -205,13 +197,13 @@ const sameOriginFetch: DocsFetch = (url) => fetch(url, { credentials: "same-orig
  * first one was, and a test can drive the whole step with a fetcher of its own.
  */
 export async function loadDocsContent(
-  id: string,
+  doc: Pick<DocsPage, "id" | "account">,
   tab: string | null,
   doFetch: DocsFetch = sameOriginFetch,
 ): Promise<DocsContent | null> {
   let html: string;
   try {
-    const resp = await doFetch(mobilebasicUrl(id, tab));
+    const resp = await doFetch(documentViewUrl(doc, "mobilebasic", tab));
     // A login/consent redirect means we cannot read the static view here.
     if (!resp.ok || new URL(resp.url).hostname !== "docs.google.com") return null;
     html = await resp.text();
@@ -298,7 +290,7 @@ export function createDocsOverlay(opts: DocsOverlayOptions): DocsOverlay {
     snapshot.setAttribute("aria-busy", "true");
     if (notice) notice.textContent = tab !== readerTab ? t("actionLoadingDocument") : "";
     try {
-      const fresh = await loadDocsContent(opts.id, tab, opts.fetch);
+      const fresh = await loadDocsContent(opts, tab, opts.fetch);
       if (request !== readRequest || snapshot !== paper || !paper.isConnected) return false;
       if (!fresh) {
         if (tabPicker && readerTab) tabPicker.value = readerTab;
@@ -341,7 +333,7 @@ export function createDocsOverlay(opts: DocsOverlayOptions): DocsOverlay {
     // Docs can switch tabs without reloading the editor, even while a request is pending.
     do {
       tab = currentTabParam(location);
-      doc = await loadDocsContent(opts.id, tab, opts.fetch);
+      doc = await loadDocsContent(opts, tab, opts.fetch);
     } while (tab !== currentTabParam(location));
     if (!doc) return false;
 

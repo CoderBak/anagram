@@ -97,8 +97,6 @@ test("the minimum length (50 words) refuses 49 words without waking the idle eng
   await analyze(page, TEXT);
   expect(nativeHost.requests().some((r) => r.op === "score")).toBe(true);
   expect(nativeHost.state().component.state, "The first score wakes an idle model with no cached identity").toBe("ready");
-  await expect(page.locator("#legend")).toBeHidden();
-  await page.getByText("Score breakdown", { exact: true }).click();
   await expect(page.locator("#legend")).toBeVisible();
   const shares = await page.locator("#legend .n").allTextContents();
   const readout = await page.locator("#score").getAttribute("aria-label");
@@ -214,7 +212,6 @@ test("the text is read paragraph by paragraph, as a page is: a chip after each, 
     expect(label).toMatch(/^(Human|Lightly edited|Heavily edited|AI-generated), (0\.\d\d|1\.0|\.\d\d), Human \d+%/);
   }
   // The bar's shares add up to the whole text read.
-  await page.getByText("Score breakdown", { exact: true }).click();
   const shares = await page.locator("#legend .n").allInnerTexts();
   expect(shares.reduce((n, s) => n + Number(s.replace("%", "")), 0)).toBeGreaterThanOrEqual(99);
   // Underlined: the flagged ones only (Heavily edited and up, the default).

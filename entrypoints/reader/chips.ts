@@ -151,6 +151,12 @@ export function placeChip(viewer: Viewer, unit: Unit, host: HTMLElement): boolea
   const place = places.find(({ at, compact }) => free(at, compact ? compactWidth + 4 : width, compact ? compactHeight : height));
   if (!place) return false;
   const x = place.at;
+  // Use the space around the mark for its pointer target wherever it clears the PDF text.
+  // Leave a pixel on both edges for fractional placement and PDF zoom.
+  host.style.setProperty("--passage-target-block", free(x, place.compact ? compactWidth : width, 26) ? "26px" : "1lh");
+  // An unavailable verdict normally spells out its status. Keep it inside the
+  // gap between columns even when an existing pending chip changes to that word.
+  host.toggleAttribute("data-compact-status", place.compact || !free(x, 7 + font * 7.5, height));
   // A host placed again (a zoom, a page drawn anew) may have been the square alone last time.
   if (place.compact) host.dataset.compact = "";
   else delete host.dataset.compact;

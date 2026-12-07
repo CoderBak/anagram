@@ -1,4 +1,24 @@
 {
+  "engineCpuChoice": {
+    "message": "Run on your CPU with a one-time $1 install.",
+    "description": "CPU-only setup. $1 is the name of the terminal application (Terminal or PowerShell)."
+  },
+  "inspectPassage": {
+    "message": "Inspect passage: $1",
+    "description": "Accessible name of the keyboard control for a passage, $1 is its verdict and score."
+  },
+  "passageKeys": {
+    "message": "Use the up and down arrows to move between passage marks.",
+    "description": "Screen-reader instructions for navigating between passage marks."
+  },
+  "passageVerdict": {
+    "message": "Passage verdict",
+    "description": "Accessible name of the passage detail card."
+  },
+  "passageScoreFormula": {
+    "message": "Score = AI-generated share + ½ AI-assisted share.",
+    "description": "Compact explanation of the three-class character-share score."
+  },
   "localeTag": {
     "message": "en",
     "description": "BCP 47 tag of THIS message file. Read back through t() so the UI can set <html lang> and the shadow roots' lang without guessing what the browser resolved."
@@ -83,9 +103,9 @@
     "message": "Paragraphs analyzed together",
     "description": "Card row label: how many paragraphs this one verdict covers."
   },
-  "cardWords": {
-    "message": "Words",
-    "description": "Card row label: word count of the unit."
+  "cardPassDetails": {
+    "message": "Scoring passes",
+    "description": "Optional technical details for long passages checked in several passes."
   },
   "cardWindows": {
     "message": "Read in $1 passes",
@@ -124,7 +144,7 @@
     "description": "Card action: copy the paragraph's text."
   },
   "cardFootUnavailable": {
-    "message": "Anagram will try again when the local engine is running.",
+    "message": "Choose Rescan in the toolbar.",
     "description": "Chip card footnote when the local engine is down."
   },
   "cardFootUnsupported": {
@@ -162,10 +182,6 @@
   "selTooShort": {
     "message": "Too short to judge",
     "description": "Selection card verdict below the evidence floor."
-  },
-  "selWordsSelected": {
-    "message": "Words selected",
-    "description": "Selection card row label."
   },
   "selNeeded": {
     "message": "Minimum word count",
@@ -228,7 +244,7 @@
     "description": "Triage panel heading with nothing flagged."
   },
   "panelTitleCount": {
-    "message": "Flagged passages ($1/$2)",
+    "message": "$1 flagged, $2 checked",
     "description": "Triage panel heading. $1 = flagged count, $2 = passages read (given a verdict)."
   },
   "panelCopyReport": {
@@ -395,9 +411,17 @@
     "message": "This file could not be read as a PDF.",
     "description": "Reader notice."
   },
+  "readerFetchRetry": {
+    "message": "Couldn’t load this PDF. Refresh to retry, or choose the file.",
+    "description": "Reader notice when a refreshed PDF transfer can be retried."
+  },
   "readerFetchFailed": {
     "message": "This PDF could not be loaded. Drop the file here instead.",
     "description": "Reader notice when the fetch failed."
+  },
+  "readerChooseAgain": {
+    "message": "Choose $1 again to continue reading.",
+    "description": "PDF reader recovery when the browser discarded a local file. $1 is the selected filename."
   },
   "readerReloadRequired": {
     "message": "This tab no longer holds the PDF data. Open the original and choose Anagram again, or choose a local file.",
@@ -431,9 +455,9 @@
     "message": "Anagram: results and controls for this document",
     "description": "Tooltip of the Anagram button in the PDF reader's toolbar, which opens the extension's toolbar menu."
   },
-  "scoreBreakdown": {
-    "message": "Score breakdown",
-    "description": "Opens the distribution of paragraph verdicts."
+  "popupPassageCounts": {
+    "message": "Passages by verdict",
+    "description": "Accessible name for the counts of checked passages in the toolbar."
   },
   "statsCoverageDetails": {
     "message": "Scoring details",
@@ -485,11 +509,11 @@
   },
   "pasteWords_one": {
     "message": "$1 word",
-    "description": "Analyze text page: the length of the text typed or opened (singular)."
+    "description": "Word count of the passage, selection or pasted text (singular)."
   },
   "pasteWords_other": {
     "message": "$1 words",
-    "description": "Analyze text page: the length of the text typed or opened (plural)."
+    "description": "Word count of the passage, selection or pasted text (plural)."
   },
   "pasteFileFailed": {
     "message": "Open a UTF-8 text file (.txt).",
@@ -535,12 +559,8 @@
     "message": "Choose how Anagram runs",
     "description": "Setup page and Settings: the engine card's title while no engine is chosen yet, above the two ways to run the model."
   },
-  "engineRecommended": {
-    "message": "Recommended",
-    "description": "Setup page: badge on the in-browser engine's card."
-  },
   "engineOneClickWhat": {
-    "message": "Anagram saves the model in this browser profile. You can analyze text without running a command.",
+    "message": "Checks text privately in this browser.",
     "description": "Where the browser engine stores the model and how to start using it."
   },
   "engineOneClickButton": {
@@ -574,6 +594,14 @@
   "engineCannotTitle": {
     "message": "Anagram can't run here",
     "description": "Setup page: the engine card's title on a device that cannot run the model."
+  },
+  "modelMemoryHint": {
+    "message": "This model is recommended for devices with at least $1 GB of memory.",
+    "description": "Model-specific setup guidance when the browser does not report memory."
+  },
+  "detectorNeedsMemory": {
+    "message": "Choose a smaller model. This one needs more memory.",
+    "description": "Setup and toolbar message when the selected detector exceeds the in-browser memory budget."
   },
   "engineCannotRun": {
     "message": "Insufficient memory or disk space for the model.",
@@ -1095,10 +1123,6 @@
     "message": "Websites",
     "description": "Heading of the site access and rules settings panel."
   },
-  "accessNone": {
-    "message": "No sites",
-    "description": "Site access state."
-  },
   "accessSites_one": {
     "message": "$1 site",
     "description": "Site access state (singular)."
@@ -1109,7 +1133,11 @@
   },
   "accessAllowAll": {
     "message": "Allow all sites",
-    "description": "Button that requests access to every site."
+    "description": "Switch for browser access to all websites."
+  },
+  "accessRemoveFailed": {
+    "message": "Couldn’t remove website access. Try again.",
+    "description": "Settings and setup error when the browser keeps a website permission after removal."
   },
   "accessWithdraw": {
     "message": "Remove access",
@@ -1128,7 +1156,7 @@
     "description": "Settings, Site access: the comment site is granted. $1 = its host name."
   },
   "optEnabled": {
-    "message": "Run on granted sites by default",
+    "message": "Auto-scan allowed sites",
     "description": "Switch: analyze granted sites unless a rule says otherwise."
   },
   "optColSite": {
@@ -1204,12 +1232,40 @@
     "description": "Ready status followed by the processor used (GPU or CPU) in Settings."
   },
   "onbWhere": {
-    "message": "Automatic site access (optional)",
+    "message": "Site access (optional)",
     "description": "Setup page: heading of the permissions block, first on the page."
   },
-  "onbScoreLine": {
-    "message": "Hover over a score to see its sentence labels.",
-    "description": "Setup page, under the four words and the coloured scale."
+  "onbStatsHint": {
+    "message": "Save daily totals on this device.",
+    "description": "Description beside the first-run link to reading statistics."
+  },
+  "onbMarksTitle": {
+    "message": "Passage marks",
+    "description": "Heading for the examples of passage marks."
+  },
+  "onbStartTitle": {
+    "message": "Set up Anagram",
+    "description": "Heading for first-time detector setup."
+  },
+  "onbOnDevice": {
+    "message": "Scan in this browser",
+    "description": "Name of the browser download option."
+  },
+  "onbDownload": {
+    "message": "Download",
+    "description": "Setup download action. File size is displayed alongside."
+  },
+  "setupModelOptions": {
+    "message": "Model options",
+    "description": "Disclosure for choosing a different detector release."
+  },
+  "statsDailyChoice": {
+    "message": "Daily counts & verdicts",
+    "description": "Default recording choice on the statistics page."
+  },
+  "statsRecordingOptions": {
+    "message": "What to save",
+    "description": "Accessible label for the recording level menu."
   },
   "onbModelNotice": {
     "message": "English passages of 50 words or more.",
@@ -1218,10 +1274,6 @@
   "accessHint": {
     "message": "To enable one site, open Anagram from the toolbar while visiting that site.",
     "description": "Setup page: beside Allow all sites."
-  },
-  "accessAllowed": {
-    "message": "All sites allowed",
-    "description": "Setup page and Settings: all-sites access is granted."
   },
   "optReadAhead": {
     "message": "Read whole PDFs in the background",
@@ -1236,7 +1288,7 @@
     "description": "Shown only while the in-browser engine's model downloads."
   },
   "engineBackgroundDownload": {
-    "message": "You can close this page while the browser downloads the model.",
+    "message": "You can close this tab. Keep the browser open until the download finishes.",
     "description": "On the setup and settings pages during a model download. The browser must stay open."
   },
   "optEngine": {
@@ -1332,7 +1384,7 @@
     "description": "Toolbar menu: the page did not carry out the requested action (jump, document action)."
   },
   "optFlagFrom": {
-    "message": "Flag paragraphs",
+    "message": "Flag",
     "description": "Label of the minimum verdict to flag."
   },
   "optFlagLight": {
@@ -1384,15 +1436,11 @@
     "description": "Statistics page: its title and heading."
   },
   "statsOffTitle": {
-    "message": "Recording is off",
+    "message": "Reading history is off",
     "description": "Statistics page, while nothing is recorded: the heading of the card that explains the levels."
   },
-  "optStatsLevel": {
-    "message": "Record",
-    "description": "Settings, Statistics: label of the level choice (Off, Daily totals, …); also the choice's accessible name on the statistics page."
-  },
   "statsTurnOn": {
-    "message": "Turn on",
+    "message": "Start saving",
     "description": "Statistics page, while off: button that starts recording at the level chosen beside it."
   },
   "statsPagesWarning": {
@@ -2196,7 +2244,7 @@
     "description": "Explanation of recording being off; previously saved statistics are not deleted."
   },
   "statsPreset_daily": {
-    "message": "Daily totals",
+    "message": "Daily summary",
     "description": "Settings and the statistics page: a choice of what the statistics keep (daily)."
   },
   "statsPresetHint_daily": {
@@ -2212,7 +2260,7 @@
     "description": "What the choice 'Daily totals and sites' keeps."
   },
   "statsPreset_pages": {
-    "message": "Every page",
+    "message": "Reading history",
     "description": "Settings and the statistics page: a choice of what the statistics keep (pages)."
   },
   "statsPresetHint_pages": {
@@ -2324,7 +2372,7 @@
     "description": "Statistics page: label of the last day of a chosen range."
   },
   "statsLens": {
-    "message": "Counting rules",
+    "message": "Advanced counting rules",
     "description": "Statistics page: the panel that sets what counts as read and how shares are worked out."
   },
   "statsLensRead": {
@@ -2500,7 +2548,7 @@
     "description": "Statistics page: a replay's title. $1 is when, $2 the page."
   },
   "statsExportFields": {
-    "message": "Recorded fields",
+    "message": "Advanced export fields",
     "description": "Export dialog: the table of every kind of thing in the file."
   },
   "statsExportLink": {
@@ -2731,6 +2779,10 @@
     "message": "AI-assisted",
     "description": "Authorship result label."
   },
+  "coverageRetainedProse": {"message":" Only the retained prose was assessed.", "description":"Coverage note when unsupported or duplicate passages were excluded."},
+  "statsCovExcluded": {"message":"Unsuitable prose: $1", "description":"Word count excluded by the detector’s prose filter."},
+  "panelCovExcluded": {"message":"$1 unsuitable for scoring", "description":"Number of reading units excluded by the prose filter."},
+  "bandInapplicable": {"message":"No suitable prose","description":"Shown when the detector excludes a passage because it contains unsuitable or repetitive material."},
   "bandShort": {
     "message": "Too short",
     "description": "Authorship result label."
@@ -2790,10 +2842,6 @@
   "detectorSentences": {
     "message": "Sentence labels",
     "description": "Expandable ordered sentence-level authorship readout."
-  },
-  "detectorPass": {
-    "message": "Pass $1",
-    "description": "Identifies the scoring pass for sentence labels when a long paragraph is read in overlapping passes."
   },
   "reportLegacyEstimate": {
     "message": "Class probabilities are weighted by passage length. The score averages class ratings from 0 (human) to 1 (AI-generated) using these probabilities.",
@@ -2870,5 +2918,25 @@
   "detectorFiles": {
     "message": "View on Hugging Face",
     "description": "Link to the selected detector revision on Hugging Face."
+  },
+  "statsResearchOptions": {
+    "message": "Research options",
+    "description": "Group label for detailed reading and research presets."
+  },
+  "selectionMarkedText": {
+    "message": "Show marked text",
+    "description": "Expand a mixed selection to inspect its original words and their sentence marks."
+  },
+  "optFlagLegacyLight": {
+    "message": "Lightly edited or higher",
+    "description": "Flag threshold on the legacy four-class detector."
+  },
+  "optFlagLegacyHeavy": {
+    "message": "Heavily edited or higher",
+    "description": "Flag threshold on the legacy four-class detector."
+  },
+  "componentManualUpdate": {
+    "message": "Use the install command to update this engine.",
+    "description": "Shown when an older engine cannot update to a specific version."
   }
 }

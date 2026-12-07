@@ -108,6 +108,7 @@ def main():
         (home / ".native-component.json").write_text(json.dumps(
             {"schema_version": 1, "host": "dev.coderbak.anagram", "home": str(home)}))
         for name in json.loads((DAEMON.parent / "scripts/native-files.json").read_text()):
+            (home / "app" / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(DAEMON / name, home / "app" / name)
         def stage_file(source, target):
             try:

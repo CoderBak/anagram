@@ -18,3 +18,10 @@ export function flagLevel(from: FlagFrom): number {
 export function flagFromOf(value: unknown): FlagFrom {
   return value === "light" || value === "heavy" || value === "ai" ? value : DEFAULT_FLAG_FROM;
 }
+
+/** Older installs have a single threshold. Heavy and AI both map to the AI class
+ * on the three-class detector until the reader chooses a separate threshold. */
+export function detectorThreshold(legacy: FlagFrom, override: unknown): "light" | "ai" {
+  if (override === "light" || override === "ai") return override;
+  return legacy === "light" ? "light" : "ai";
+}

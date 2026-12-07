@@ -103,12 +103,15 @@ signature. Those requests carry normal download metadata and never page text.
 
 - **Settings** in `chrome.storage.local`: switches, per-site rules, marking style, scope,
   cache mode. Nothing is synced.
-- **The score cache** uses memory by default. If you select **Keep 30 days**, Anagram saves
+- **The score cache** uses browser-session memory by default so normal tabs can reuse verdicts after the background worker stops. Closing the browser clears them. Private and pasted passages stay in worker memory. If you select **Keep 30 days**, Anagram saves
   verdicts in IndexedDB under identifiers made with a random key stored separately in this
   browser profile. Matching a known passage and site to a stored verdict requires that key.
   The cache holds up to 20 000 verdicts. **Clear cached verdicts** in Settings empties it.
   Private windows and **Analyze text** always use memory for scores. Leaving the Analyze
   text page clears the editor and its results.
+- **An open PDF** is kept with its tab history entry so refresh and Back can restore it.
+  The browser may retain the selected file reference or PDF bytes for session restore.
+  Password-protected PDFs prompt for the password again.
 - **PDF viewer state** (`pdfjs.history`, `pdfjs.preferences`) in the extension's local
   storage: page, zoom and layout for recent documents. No text or password.
 - **The local engine** under `~/.anagram` (macOS/Linux) or `%LOCALAPPDATA%\Anagram`

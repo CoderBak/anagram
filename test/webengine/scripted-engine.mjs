@@ -52,6 +52,11 @@ export const STATES = {
   loading: snapshot({ state: "loading", download: done, runtime: runtime(null), storage: { models_bytes: TOTAL } }),
   ready_gpu: snapshot({ state: "ready", download: done, runtime: runtime("webgpu:fp32"), storage: { models_bytes: TOTAL + 300 } }),
   ready_cpu: snapshot({ state: "ready", download: done, runtime: runtime("wasm:fp32", "wasm:fp32"), storage: { models_bytes: TOTAL + 300 } }),
+  detector_memory: snapshot({
+    state: "error", download: done,
+    settings: {idle_unload_s: 300, release: "2026-11-28-0.8b-qwen3.5_research", revision: "b".repeat(40)},
+    error: {code: "detector_memory", message: "This detector needs more memory to run on the CPU. Choose a smaller detector."},
+  }),
   load_failed: snapshot({ state: "error", download: done, runtime: { ...runtime(null), state: "error", error: "WebGPU device lost" }, storage: { models_bytes: TOTAL }, error: { code: "not_ready", message: "WebGPU device lost" } }),
   // The lighter model failed here and the full one does not fit: nothing can run.
   cannot_run: snapshot({ state: "error", runtime: runtime(null), error: { code: "cannot_run", message: "This device cannot run the model: the lighter version failed and the full one does not fit" } }),
@@ -70,7 +75,7 @@ function failureOf(message) {
 
 /** The engine's error codes that say the model did not start, as the background tells the
  *  toolbar menu (lib/backend/engineSetup.ts START_PROBLEM). */
-const START_PROBLEM = { not_ready: "load", cannot_run: "device", webgpu_unavailable: "device" };
+const START_PROBLEM = { detector_memory: "memory", not_ready: "load", cannot_run: "device", webgpu_unavailable: "device" };
 
 export function backendFor(name, { crashed = false, engine = "inbrowser" } = {}) {
   const s = STATES[name];

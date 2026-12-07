@@ -1,6 +1,7 @@
 import { checkDetector, checkBackbone } from "./detectorFormat";
+import { minimumModelMemoryGiB, qwenCpuWeightBytes } from "./webengine/qwenMemory";
 import initial from "../anagramd/detector-release.json";
-export type DetectorRelease = typeof initial;
+export type DetectorRelease = typeof initial & { minBrowserMemoryGiB?: number };
 export const defaultRelease = initial;
 export const detectorRepo = initial.repository;
 const root = `https://huggingface.co/${detectorRepo}`;
@@ -28,6 +29,7 @@ export function validRelease(r: unknown): r is DetectorRelease {
   return (
     p.repository === detectorRepo &&
     p.schema_version === 1 &&
+    (p.minBrowserMemoryGiB === undefined || (Number.isSafeInteger(p.minBrowserMemoryGiB) && p.minBrowserMemoryGiB > 0 && p.minBrowserMemoryGiB <= 128)) &&
     releaseName(p.release) &&
     typeof p.revision === "string" &&
     commit.test(p.revision) &&
@@ -187,7 +189,8 @@ export async function resolveDetectorRelease(
       return { path, size_bytes: item.size as number, sha256 };
     }),
   );
-  const pin = { ...initial, ...ref, files };
+  const pin = { ...initial, ...ref, files, ...(config.model_type === "qwen3_5_text" ?
+    {minBrowserMemoryGiB: Math.max(4, minimumModelMemoryGiB(qwenCpuWeightBytes(config.layer_types)))} : {}) };
   if (!validRelease(pin)) throw new Error("Invalid release files");
   return pin;
 }

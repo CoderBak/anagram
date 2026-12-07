@@ -5,5 +5,5 @@
 .engine-summary > .engine-bar-row:has(.pbar:not([hidden])) { flex-basis: 100%; }
 .engine-summary > .engine-bar-row:not(:has(.pbar:not([hidden]), button:not([hidden]))) { display: none; }
 .component-settings .engine-source { margin-inline-start:.5ch; }
-.component-settings .engine-note { font-size:12.5px; }
+.component-settings .engine-note { font-size:0.78125rem; }
 .component-settings .engine-where { color:var(--foreground); }

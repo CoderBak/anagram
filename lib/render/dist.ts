@@ -4,8 +4,10 @@
 // line of its own (unsureNote), not a shading on the scale.
 import type { ScoreResult } from "../contract";
 import type { UnitVerdict } from "../capture/windows";
-import { t } from "../i18n";
-import { DETECTOR_BANDS, resultBands, resultLevel, bandLabel, BUCKET_BANDS } from "./band";
+import { t, tn } from "../i18n";
+import { DETECTOR_BANDS, resultBands, resultLevel, band, bandLabel, BUCKET_BANDS, isNoVerdict, type Band } from "./band";
+import { windowScores, type WindowReadout } from "./coverage";
+import { formatScore } from "./score";
 import { verdictConfidence } from "./confidence";
 import { bandColorRules, levelOf, nearestOtherLevel, scaleGradient } from "./scale";
 
@@ -23,7 +25,7 @@ export function unsureNote(verdict: UnitVerdict): string {
   return verdictConfidence(verdict) < UNSURE_BELOW ? t("cardUnsure", bandLabel(BUCKET_BANDS[nearestOtherLevel(verdict.result.score)]!)) : "";
 }
 
-/** Contiguous sentences with the same decoder label share one numbered range in the card. */
+/** Contiguous sentences with the same decoder label share one numbered range in plain-text readouts. */
 export function sentenceReadout(labels:readonly number[]): string {
   const runs:string[]=[];
   for(let start=0; start<labels.length;) {
@@ -36,23 +38,50 @@ export function sentenceReadout(labels:readonly number[]): string {
   return runs.join(", ");
 }
 
-export function sentenceDetailsHtml(verdict:UnitVerdict):string {
-  const lines=verdict.windows.flatMap((w,i)=>{
-    const labels=w.result.sentenceLabels;
-    if(!labels?.length) return [];
-    const prefix=verdict.windows.length>1 ? `<strong>${t("detectorPass",i+1)}</strong> ` : "";
-    return [`<p>${prefix}${sentenceReadout(labels)}</p>`];
+/** Show the exact words only when the decoder assigned different labels within the passage. */
+export function appendMarkedText(card: HTMLElement, text: string, verdict: UnitVerdict, onPopulate?: () => void): void {
+  const spans = verdict.stretches;
+  if (verdict.result.probs.length !== 3 || !spans.some(s => s.result.bucket !== spans[0]!.result.bucket)) return;
+  const detail = document.createElement("details");
+  detail.className = "excerpt";
+  const summary = document.createElement("summary");
+  summary.textContent = t("selectionMarkedText");
+  detail.append(summary);
+  detail.addEventListener("toggle", () => {
+    if (!detail.open || detail.childElementCount > 1) return;
+    const excerpt = document.createElement("p");
+    let end = 0;
+    for (const span of spans) {
+      excerpt.append(text.slice(end, span.start));
+      const mark = document.createElement("span");
+      mark.className = `b${resultLevel(span.result)}`;
+      mark.title = bandLabel(band(span.result));
+      mark.textContent = text.slice(span.start, span.end);
+      excerpt.append(mark);
+      end = span.end;
+    }
+    excerpt.append(text.slice(end));
+    detail.append(excerpt);
+    onPopulate?.();
   });
-  return lines.length ? `<details class="sentence-labels"><summary><span>${t("detectorSentences")}</span></summary><div>${lines.join("")}</div></details>` : "";
+  card.append(detail);
 }
 
-/** A dot in the word's colour. */
-export function swatchHtml(r: ScoreResult): string {
-  return `<span class="sw b${resultLevel(r)}"></span>`;
+/** One header for passage and selection cards. A status without a verdict has no score slot. */
+export function cardHeading(b: Band, words: number, action: string, result?: ScoreResult, label = bandLabel(b)): string {
+  const scored = result && !isNoVerdict(b);
+  const dot = scored ? `<span class="sw b${resultLevel(result)}" aria-hidden="true"></span>` : "";
+  const number = scored ? `<span class="big" title="${t(result.probs.length === 3 ? "passageScoreFormula" : "cardScaleTitle")}">${formatScore(result.score)}</span>` : "";
+  return `<div class="head"><div class="rating"><span class="verdict band-${b}">${dot}${label}</span>${number}</div>` +
+    `<div class="card-tools"><span class="word-count">${tn("pasteWords", words)}</span>${action}</div></div>`;
+}
+
+export function cardRow(label: string, value: string, cls = ""): string {
+  return `<div class="row${cls}"><span class="k">${label}</span><span class="v">${value}</span></div>`;
 }
 
 /** The readout's markup; placeMarkers puts the score's marker on its scale once it is in. */
-export function distributionHtml(r: ScoreResult): string {
+export function distributionHtml(r: ScoreResult, read: WindowReadout | null, paragraphs = 1): string {
   // The scale repeats what the number and the rows below it say, so it is not read out.
   const scale =
     `<div class="scale" aria-hidden="true"><span class="track"></span>` +
@@ -66,7 +95,16 @@ export function distributionHtml(r: ScoreResult): string {
       );
     })
     .join("");
-  return `<div class="dist">${r.probs.length===3 ? "" : scale}<div class="drows">${rows}</div></div>`;
+  const passes = read
+    ? cardRow(t("cardWindows", read.count), windowScores(read), " wins") +
+      (read.cutShort ? cardRow(t("cardWindowsCut"), t("cardOfCount", read.cutShort, read.count)) : "") +
+      (read.skipped ? cardRow(t("cardWindowsSkipped"), t("cardOfCount", read.skipped, read.count)) : "") +
+      `<div class="foot">${t("coverageAveraged", read.count).trim()}</div>`
+    : "";
+  return `<div class="dist">${r.probs.length === 3 ? "" : scale}<div class="drows">${rows}</div></div>` +
+    (r.probs.length === 3 ? `<div class="foot">${t("passageScoreFormula")}</div>` : "") +
+    (paragraphs > 1 ? cardRow(t("cardPartsTogether"), String(paragraphs)) : "") +
+    (passes ? `<details class="pass-details"><summary>${t("cardPassDetails")}</summary>${passes}</details>` : "");
 }
 
 /**
@@ -81,6 +119,11 @@ export function placeMarkers(root: ParentNode): void {
 
 /** Shared styles (light + dark) for the readout. Hosts using it set .pg-dark on themselves. */
 export const DIST_CSS = `
+${bandColorRules(".excerpt span", ":host(.pg-dark)")}
+.excerpt { margin: .35em 0 0; }
+.excerpt summary { cursor: pointer; }
+.excerpt p { max-height: min(12em, 32vh); overflow: auto; margin: .4em 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.excerpt span { text-decoration: underline var(--c) 2px; text-underline-offset: 2px; }
 ${bandColorRules(".sw", ":host(.pg-dark)")}
 ${bandColorRules(".dist .ddot", ":host(.pg-dark)")}
 .sw {
@@ -92,7 +135,15 @@ ${bandColorRules(".dist .ddot", ":host(.pg-dark)")}
   vertical-align: middle;
   background: var(--c);
 }
-.dist { margin: 2px 0 7px; }
+.card .head, .rating, .card-tools { display: flex; align-items: center; }
+.card .head { flex-wrap: wrap; gap: 0 8px; }
+.rating { align-items: baseline; flex-wrap: wrap; gap: 0 5px; min-width: 0; }
+.card-tools { margin-inline-start: auto; gap: 3px; max-width: 100%; }
+.word-count { color: #63636c; font-size: 11px; font-variant-numeric: tabular-nums; }
+:host(.pg-dark) .word-count { color: #a1a4ad; }
+.pass-details { margin: 3px 0; }
+.pass-details > summary { cursor: pointer; padding-block: 3px; color: inherit; font-size: 11px; }
+.dist { margin-block: 2px; }
 .dist .scale { position: relative; height: 10px; margin: 6px 0 2px; }
 .dist .track {
   position: absolute;
@@ -118,39 +169,16 @@ ${bandColorRules(".dist .ddot", ":host(.pg-dark)")}
   color: #737373;
 }
 .dist .drows {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  column-gap: 7px;
-  row-gap: 2px;
-  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   font-size: 11px;
   line-height: 1.45;
   color: #52525b;
 }
-.dist .drow { display: contents; }
-.sentence-labels { margin: 6px 0 2px; }
-.sentence-labels summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  list-style: none;
-  cursor: pointer;
-  color: #52525b;
-  font-weight: 500;
-}
-.sentence-labels summary::-webkit-details-marker { display: none; }
-.sentence-labels summary::before {
-  content: "";
-  flex: none;
-  width: .65em;
-  border-block-start: .4em solid currentColor;
-  clip-path: polygon(0 20%, 12% 0, 50% 62%, 88% 0, 100% 20%, 50% 100%);
-}
-.sentence-labels:not([open]) summary::before { rotate: -90deg; }
-.sentence-labels summary > span { text-box: trim-both cap alphabetic; }
-.sentence-labels summary:hover { color: #18181b; }
-.sentence-labels > div { max-height: 9em; overflow: auto; }
-.sentence-labels p { margin: 4px 0; color: #52525b; }
+.dist .ends + .drows { margin-top: 4px; }
+.dist .drow { display: inline-flex; align-items: baseline; gap: 3px; max-width: 100%; }
+.dist .dk { overflow-wrap: anywhere; }
 .dist .ddot { width: 6.5px; height: 6.5px; border-radius: 50%; align-self: center; background: var(--c); }
 .dist .dv { font-variant-numeric: tabular-nums; text-align: right; color: #18181b; font-weight: 500; }
 :host(.pg-dark) .dist .track { background: ${scaleGradient(true)}; }
@@ -158,8 +186,6 @@ ${bandColorRules(".dist .ddot", ":host(.pg-dark)")}
 :host(.pg-dark) .dist .ends { color: #9a9da6; }
 :host(.pg-dark) .dist .drows { color: #a1a4ad; }
 :host(.pg-dark) .dist .dv { color: #f1f2f4; }
-:host(.pg-dark) .sentence-labels summary, :host(.pg-dark) .sentence-labels p { color: #a1a4ad; }
-:host(.pg-dark) .sentence-labels summary:hover { color: #f1f2f4; }
 @media (forced-colors: active) {
   .sw, .dist .ddot, .dist .track, .dist .marker { forced-color-adjust: none; }
 }

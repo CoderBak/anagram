@@ -10,7 +10,7 @@ header.hdr {
 header.hdr img { width: 20px; height: 20px; border-radius: 5px; }
 header.hdr h1 {
   flex: 1 0 auto;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -21,24 +21,24 @@ header.hdr #gear {
 header.hdr #gear:hover { color: var(--foreground); }
 
 main { padding: 0 12px 8px; }
-.grp { padding: 8px 0; }
+.grp { padding: 5px 0; }
 .grp .field { min-height: 28px; }
-.grp .field > label { font-size: 13px; font-weight: 450; color: var(--foreground); }
-#siteRuleNote { margin: 4px 0 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.grp .field > label { font-size: 0.8125rem; font-weight: 450; color: var(--foreground); }
+#siteRuleNote { margin: 4px 0 0; color: var(--muted-foreground); font-size: 0.75rem; line-height: 1.45; overflow-wrap: anywhere; }
 
 .act { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
 .act > :is(.status, .report, .keepopen) { flex: 0 0 100%; min-width: 0; }
 .act:has(> .keepopen:not([hidden])) > .status { flex: 1 1 128px; }
 .act:has(> .status[hidden]):has(> .report[hidden]):has(> .keepopen[hidden]):not(:has(.page-actions > :not([hidden]))) { display: none; }
-.status { font-size: 13px; line-height: 1.45; margin: 0; color: var(--foreground); }
+.status { font-size: 0.8125rem; line-height: 1.45; margin: 0; color: var(--foreground); }
 .status.down { color: var(--destructive); font-weight: 500; }
-.keepopen { margin: 0; font-size: 12px; line-height: 1.45; color: var(--muted-foreground); }
+.keepopen { margin: 0; font-size: 0.75rem; line-height: 1.45; color: var(--muted-foreground); }
 
 .page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
 .page-actions:not(:has(> :not([hidden]))) { display: none; }
 .page-actions > .btn { font-size: .75rem; }
 
-/* Page report: flagged list, then collapsible score breakdown. */
+/* Page report: flagged list, then counts by verdict. */
 .report { margin: 0; }
 .report[hidden] { display: none; }
 .report-heading {
@@ -54,19 +54,19 @@ main { padding: 0 12px 8px; }
   min-height: 26px;
   padding: 2px 7px;
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 .report-heading #action:hover { color: var(--foreground); }
 .report h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.4;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.report-lead { margin: 0; font-size: 13.5px; line-height: 1.45; font-weight: 500; overflow-wrap: anywhere; }
-.report-coverage { margin: 6px 0 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.report-lead { margin: 0; font-size: 0.84375rem; line-height: 1.45; font-weight: 500; overflow-wrap: anywhere; }
+.report-coverage { margin: 6px 0 0; color: var(--muted-foreground); font-size: 0.75rem; line-height: 1.45; overflow-wrap: anywhere; }
 
 .report-list {
   list-style: none;
@@ -89,7 +89,7 @@ main { padding: 0 12px 8px; }
   color: inherit;
   text-align: start;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   line-height: 1.42;
   cursor: pointer;
 }
@@ -106,13 +106,11 @@ main { padding: 0 12px 8px; }
 .report-score.chip { align-items: baseline; }
 .report-score .dot { align-self: center; }
 
-/* Breakdown bar and clean single-column verdict counts. */
-.report .breakdown { margin-top: 8px; }
-.report .breakdown[open] { padding-bottom: 2px; }
+/* Counts wrap as whole labels when the toolbar is narrow. */
 .mix {
   display: flex;
   height: 5px;
-  margin: 4px 0 8px;
+  margin: 8px 0 6px;
   border-radius: 999px;
   overflow: hidden;
   background: var(--muted);
@@ -120,16 +118,16 @@ main { padding: 0 12px 8px; }
 .mix > span { min-width: 3px; }
 .mix > span + span { border-inline-start: 1.5px solid var(--card); }
 .legend {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
-.legend li { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.legend .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legend li { display: flex; align-items: center; gap: 4px; max-width: 100%; }
+.legend .lbl { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .legend .n { font-variant-numeric: tabular-nums; font-weight: 600; }
 .legend .zero { color: var(--muted-foreground); }
 .legend .zero .n { font-weight: 400; }
@@ -145,7 +143,7 @@ main { padding: 0 12px 8px; }
   border: 1px solid rgb(0 0 0 / 0.06);
   background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
@@ -153,55 +151,39 @@ main { padding: 0 12px 8px; }
 html.dark .chip { border-color: rgb(255 255 255 / 0.08); background: #26282d; color: #d4d6dc; }
 .chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
 
-.report-pages { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: 11.5px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.report-comment { display: flex; gap: 8px; align-items: center; font-size: 12px; margin: 6px 0 0; }
+.report-pages { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: 0.71875rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.report-comment { display: flex; gap: 8px; align-items: center; font-size: 0.75rem; margin: 6px 0 0; }
 .report-comment span { flex: 1; color: var(--muted-foreground); }
 
 .foot {
   display: grid;
-  gap: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
+  gap: 3px;
 }
-.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; margin-inline: -3px; gap: 2px; }
 .tools .btn {
   max-width: 100%;
   min-width: 0;
   min-height: var(--control-height);
   height: auto;
-  padding: 2px 4px;
+  padding: 2px 3px;
+  gap: 3px;
   white-space: nowrap;
   text-align: start;
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   color: var(--foreground);
 }
 .tools .btn .action-icon { color: var(--muted-foreground); }
 .tools .btn:hover .action-icon { color: var(--foreground); }
-.engine { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.engine { margin: 0; font-size: 0.75rem; color: var(--muted-foreground); }
 .stats-today {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 8px;
   margin: 0;
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   color: var(--muted-foreground);
 }
-.stats-today button {
-  min-height: 24px;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: var(--foreground);
-  font: inherit;
-  font-weight: 500;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-.stats-today button:hover { text-decoration-color: currentColor; }
-
 /* Hit areas, not paint: an invisible 24x24 box centred on each small control. */
 input[type="checkbox"][role="switch"] { position: relative; }
 input[type="checkbox"][role="switch"]::after {

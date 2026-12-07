@@ -15,10 +15,9 @@ import { readParagraphs } from "../capture/readParagraphs";
 import { isScoredWindow, requestSlices, unitVerdict } from "../capture/windows";
 import { requestScores, requestTokenCounts, type ScoreReply } from "../messaging/client";
 import { messageLocale, t } from "../i18n";
-import { band, bandLabel, isNoVerdict, languageName, type Band } from "./band";
-import { formatScore } from "./score";
-import { coverageNote, shortTextNote, windowScores, windowReadout } from "./coverage";
-import { DIST_CSS, sentenceDetailsHtml, distributionHtml, placeMarkers, swatchHtml, unsureNote } from "./dist";
+import { band, isNoVerdict, detectedLanguage, type Band } from "./band";
+import { coverageNote, shortTextNote, windowReadout } from "./coverage";
+import { appendMarkedText, DIST_CSS, cardHeading, cardRow, distributionHtml, placeMarkers, unsureNote } from "./dist";
 import { countWords, MIN_WORDS } from "../dom/text";
 import { isDarkPage } from "./theme";
 
@@ -27,8 +26,10 @@ const CARD_CSS = `
 .card {
   position: fixed;
   box-sizing: border-box;
-  width: min(248px, calc(100vw - 16px));
-  padding: 10px 12px;
+  width: min(308px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  padding: 6px 10px;
   border-radius: 10px;
   border: 1px solid rgb(0 0 0 / 0.09);
   background: #ffffff;
@@ -37,7 +38,6 @@ const CARD_CSS = `
   color: #18181b;
   z-index: 2147483647;
 }
-.head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; margin-bottom: 4px; }
 .verdict { font-weight: 600; font-size: 12.5px; letter-spacing: -0.01em; }
 .verdict.band-unknown { color: #52525b; }
 .verdict.band-unsupported { color: #63636c; }
@@ -48,14 +48,14 @@ const CARD_CSS = `
 .row.wins .k { flex: none; }
 .row.wins .v { text-align: right; }
 .short, .unsure { color: #63636c; font-style: italic; margin-bottom: 4px; }
-.foot { margin-top: 6px; padding-top: 5px; border-top: 1px solid #f0f0f2; color: #63636c; font-size: 10.5px; }
+.foot { margin-block-start: 2px; color: #63636c; font-size: 10.5px; }
 .close {
   display: grid; place-items: center; width: 28px; height: 28px;
   border: 0; border-radius: 5px; padding: 0; background: transparent; color: #63636c; cursor: pointer;
 }
 .close svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+@media (pointer: coarse) { .close { width: 44px; height: 44px; } }
 .close:hover { background: #efeff1; color: #18181b; }
-.spin { color: #63636c; }
 
 :host(.pg-dark) .card {
   border-color: rgb(255 255 255 / 0.11);
@@ -64,10 +64,11 @@ const CARD_CSS = `
   box-shadow: 0 10px 28px rgb(0 0 0 / 0.55), 0 1px 3px rgb(0 0 0 / 0.3);
 }
 :host(.pg-dark) .row .k, :host(.pg-dark) .short, :host(.pg-dark) .unsure { color: #a1a4ad; }
-:host(.pg-dark) .foot { border-top-color: rgb(255 255 255 / 0.08); color: #9a9da6; }
+:host(.pg-dark) .foot { color: #9a9da6; }
 :host(.pg-dark) .verdict.band-unknown { color: #b9c0c8; }
 :host(.pg-dark) .close { color: #a1a4ad; }
-:host(.pg-dark) .close:hover { background: rgb(255 255 255 / 0.1); color: #f1f2f4; }
+:host(.pg-dark) @media (pointer: coarse) { .close { width: 44px; height: 44px; } }
+.close:hover { background: rgb(255 255 255 / 0.1); color: #f1f2f4; }
 ` + DIST_CSS;
 
 let _sheet: CSSStyleSheet | null = null;
@@ -99,10 +100,6 @@ function onKey(e: KeyboardEvent): void {
   }
 }
 
-function row(k: string, v: string, cls = ""): string {
-  return `<div class="row${cls}"><span class="k">${k}</span><span class="v">${v}</span></div>`;
-}
-
 /** The focused element, descended through open shadow roots. */
 function deepActiveElement(): Element | null {
   let el: Element | null = document.activeElement;
@@ -129,14 +126,14 @@ function currentSelection(): { text: string; rect: DOMRect | null } {
       selectionEnd > selectionStart
     ) {
       return {
-        text: active.value.slice(selectionStart, selectionEnd).trim(),
+        text: active.value.slice(selectionStart, selectionEnd),
         rect: active.getBoundingClientRect(),
       };
     }
   }
   const sel = window.getSelection();
   return {
-    text: sel?.toString().trim() ?? "",
+    text: sel?.toString() ?? "",
     rect: sel && sel.rangeCount > 0 ? sel.getRangeAt(0).getBoundingClientRect() : null,
   };
 }
@@ -144,7 +141,7 @@ function currentSelection(): { text: string; rect: DOMRect | null } {
 /** Score the current selection and show the result card next to it. */
 export async function analyzeSelection(): Promise<void> {
   const { text, rect } = currentSelection();
-  if (!text) return;
+  if (!text.trim()) return;
 
   dismiss();
   const host = document.createElement("div");
@@ -202,6 +199,7 @@ export async function analyzeSelection(): Promise<void> {
     });
   };
 
+  card.addEventListener("toggle", place, true);
   const words = countWords(text);
   const closeBtn = `<button class="close" type="button" aria-label="${t("selClose")}" title="${t("selClose")}"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3 3 10 10m0-10L3 13"/></svg></button>`;
 
@@ -209,15 +207,12 @@ export async function analyzeSelection(): Promise<void> {
   const floor = MIN_WORDS;
   if (words < floor) {
     card.innerHTML =
-      `<div class="head"><span class="verdict band-unknown">${t("selTooShort")}</span><span class="big">—</span>${closeBtn}</div>` +
-      row(t("selWordsSelected"), String(words)) +
-      row(t("selNeeded"), `${floor}+`) +
+      cardHeading("unknown", words, closeBtn, undefined, t("selTooShort")) +
+      cardRow(t("selNeeded"), `${floor}+`) +
       `<div class="foot">${t("selFootTooShort")}</div>`;
     place();
   } else {
-    card.innerHTML =
-      `<div class="head"><span class="verdict band-unknown spin">${t("selAnalyzing")}</span><span class="big"></span>${closeBtn}</div>` +
-      row(t("selWordsSelected"), String(words));
+    card.innerHTML = cardHeading("unknown", words, closeBtn, undefined, t("selAnalyzing"));
     place();
     // The selection's windows go straight to the worker: no page cache and no local
     // language gate stand between a selection and the engine. A whole page selected can
@@ -256,7 +251,7 @@ export async function analyzeSelection(): Promise<void> {
     const verdict = windows ? unitVerdict("sel", text.length, windows, text) : null;
     if (!verdict || verdict.result.degraded) {
       card.innerHTML =
-        `<div class="head"><span class="verdict band-unknown">${bandLabel("unknown")}</span><span class="big">—</span>${closeBtn}</div>` +
+        cardHeading("unknown", words, closeBtn) +
         `<div class="foot">${
           backend === "down"
             ? t("selFootDaemonDown")
@@ -265,7 +260,6 @@ export async function analyzeSelection(): Promise<void> {
     } else {
       const r = verdict.result;
       const b: Band = band(r);
-      const score = formatScore(r.score);
       const readout = isNoVerdict(b) ? null : windowReadout(verdict);
       // Everything selected, unless the selection outgrew the window cap or the language
       // gate refused part of it — then it is the words of the windows that were scored.
@@ -276,18 +270,14 @@ export async function analyzeSelection(): Promise<void> {
       const short = isNoVerdict(b) || r.probs.length===3 ? "" : shortTextNote(words);
       const foot = b === "unknown" ? t("selFootUnavailable") : b === "unsupported" ? t("selFootUnsupported") : coverageNote(verdict, "selection", text).trim();
       card.innerHTML =
-        `<div class="head"><span class="verdict band-${b}">${isNoVerdict(b) ? "" : swatchHtml(r)}${bandLabel(b)}</span>` +
-        `<span class="big" title="${t("cardScaleTitle")}">${isNoVerdict(b) ? "—" : score}</span>${closeBtn}</div>` +
+        cardHeading(b, words, closeBtn, r) +
         (!isNoVerdict(b) && unsureNote(verdict) ? `<div class="unsure">${unsureNote(verdict)}</div>` : "") +
         (short ? `<div class="short">${short}</div>` : "") +
-        (isNoVerdict(b) ? "" : distributionHtml(r)+sentenceDetailsHtml(verdict)) +
-        (b === "unsupported" ? row(t("cardDetectedLang"), `${languageName(r.lang)}, ${Math.round((r.lang_prob ?? 0) * 100)}%`) : "") +
-        row(t("selWordsSelected"), String(words)) +
-        (!isNoVerdict(b) && partial ? row(t("selWordsAnalyzed"), verdict.unreadChars > 0 ? t("selFirst", analyzed) : String(analyzed)) : "") +
-        (readout ? row(t("cardWindows", readout.count), windowScores(readout), " wins") : "") +
-        (readout && readout.cutShort > 0 ? row(t("cardWindowsCut"), t("cardOfCount", readout.cutShort, readout.count)) : "") +
-        (readout && readout.skipped > 0 ? row(t("cardWindowsSkipped"), t("cardOfCount", readout.skipped, readout.count)) : "") +
+        (isNoVerdict(b) ? "" : distributionHtml(r, readout)) +
+        (b === "unsupported" ? cardRow(t("cardDetectedLang"), detectedLanguage(r)) : "") +
+        (!isNoVerdict(b) && partial ? cardRow(t("selWordsAnalyzed"), verdict.unreadChars > 0 ? t("selFirst", analyzed) : String(analyzed)) : "") +
         (foot ? `<div class="foot">${foot}</div>` : "");
+      appendMarkedText(card, text, verdict, place);
       placeMarkers(card);
     }
     place();

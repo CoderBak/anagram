@@ -78,7 +78,39 @@ describe("native port multiplexing and failure recovery", () => {
     p.answer(4); await waiting; transport.close();
   });
 
-  it("bounds held scores and advances a live one if the active host never replies", async () => {
+  it("prioritizes visible scores on a serial host and gives the oldest prefetch a turn under load", async () => {
+    const p = port(), transport = new NativeTransport(() => p.p);
+    const arrivals = ["active", "background", "near", "one", "two", "three", "four", "five"];
+    const queued = arrivals.map(label => transport.request("score", {
+      label, priority: label === "background" || label === "near" ? label : "viewport",
+    }));
+    expect(p.messages).toHaveLength(1);
+    const expected = ["active", "one", "two", "three", "four", "background", "five", "near"];
+    expected.forEach((label, index) => {
+      expect(p.messages[index]?.payload).toMatchObject({ label });
+      p.answer(index);
+    });
+    await Promise.all(queued);
+    transport.close();
+  });
+
+  it("keeps an expedited score in flight when its prefetch ends and leaves the remaining text queued", async () => {
+    const p = port(), transport = new NativeTransport(() => p.p);
+    const health = transport.request("health");
+    p.answer(0, { interleaves_passes: true }); await health;
+    const first = transport.request("score", { priority: "background" });
+    const oldest = transport.request("score", { priority: "background" });
+    const visible = transport.request("score", { priority: "viewport" });
+    expect(p.messages).toHaveLength(3);
+    p.answer(1); await first;
+    expect(p.messages).toHaveLength(3);
+    p.answer(2); await visible;
+    expect(p.messages[3]?.payload).toEqual({ priority: "background" });
+    p.answer(3); await oldest;
+    transport.close();
+  });
+
+  it("bounds held scores and advances the queue when a timed-out host replies during grace", async () => {
     vi.useFakeTimers();
     const p = port(), transport = new NativeTransport(() => p.p);
     const first = expect(transport.request("score", {}, undefined, 100)).rejects.toMatchObject({ code: "native_timeout" });
@@ -87,8 +119,10 @@ describe("native port multiplexing and failure recovery", () => {
     expect(p.messages).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(100);
     await first;
+    expect(p.messages).toHaveLength(1);
+    p.answer(0);
     expect(p.messages).toHaveLength(2);
-    p.answer(0); // A late reply to the first score must leave the second one alone.
+    p.answer(0); // A duplicate reply to the first score must leave the second one alone.
     expect(p.messages).toHaveLength(2);
     for (let i = 0; i < waiting.length; i++) {
       p.answer(i + 1);
@@ -579,6 +613,16 @@ describe("native scoring lifecycle generation", () => {
     await vi.advanceTimersByTimeAsync(1501);
     expect(await client.status(false)).toMatchObject({active:"server",server:{ok:true}});
     expect(request.mock.calls.map(([operation]) => operation)).toEqual(["health", "score", "health", "health"]);
+  });
+
+  it("keeps the complete-document flag on the score request", async () => {
+    const request = vi.fn().mockResolvedValueOnce(reply(HEALTH))
+      .mockResolvedValueOnce(reply({v:"3.0",model:MODEL,results:[result]}));
+    const client = new NativeScoreClient(request);
+    await client.ready();
+    const block = {id:"block",text:"long passage ".repeat(1700),fitted:true as const};
+    await client.scoreBatch([block]);
+    expect(request.mock.calls[1]?.[1]).toMatchObject({blocks:[block]});
   });
 
   it("keeps the engine up when it fails a batch and says the failure may be retried", async () => {

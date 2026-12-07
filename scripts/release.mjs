@@ -71,5 +71,7 @@ for (const name of ["anagram.zip", "install.sh", "install.ps1", `anagram-chrome-
   writeFileSync(join(DIST, name + ".sha256"), `${digest}  ${name}\n`);
 }
 rmSync(join(DIST, "stage"), { recursive: true, force: true });
-execFileSync("python3", [join(ROOT, "scripts", "verify-release.py"), ...["chrome", "firefox"].map((browser) => join(DIST, `anagram-${browser}-${version}.zip`))], {stdio: "inherit"});
+execFileSync("python3", [join(ROOT, "scripts", "verify-release.py"),
+  ...(JSON.parse(readFileSync(join(ROOT, "native-release.json"), "utf8")).version === version ? [] : ["--check-native-pin"]),
+  ...["chrome", "firefox"].map((browser) => join(DIST, `anagram-${browser}-${version}.zip`))], {stdio: "inherit"});
 console.log(`release ${version}: native component archives, installers and Chrome/Firefox ZIPs with checksums in dist/ (${sha.slice(0, 12)}…)`);

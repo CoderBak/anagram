@@ -41,7 +41,12 @@ const ResultSchema = v.object({
   lang: v.optional(v.pipe(v.string(), v.regex(LANG_CODE, "must be a language code"))),
   lang_prob: v.optional(Prob),
   documentFractionBasis: v.optional(v.literal("all_labeled_characters")),
-  sentenceLabels:v.optional(v.pipe(v.array(v.picklist([0,1,2])),v.minLength(1),v.maxLength(16000))),
+  preprocessing:v.optional(v.object({version:v.literal("0.4.0"), status:v.picklist(["ready","adjusted","not_applicable"]),
+    reasons:v.pipe(v.array(v.picklist(["input_too_long","unparseable_text","code","equation","table","raw_html","corrupted_text","structured_data","code_or_log","mostly_nonprose","duplicate_block","excessive_repetition","insufficient_passage_length","insufficient_usable_text","mostly_unsupported_content","excessive_document_repetition"])),v.maxLength(16))})),
+  labeledChars:v.optional(v.pipe(v.number(),v.integer(),v.minValue(1))),
+  sourceRanges:v.optional(v.pipe(v.array(v.tuple([v.pipe(v.number(),v.integer(),v.minValue(0)),v.pipe(v.number(),v.integer(),v.minValue(1)),v.picklist([0,1,2])])), v.maxLength(200000),
+    v.check(r=>r.every(([a,b],i)=>a<b && (i===0 || r[i-1]![1]<=a))))),
+  sentenceLabels:v.optional(v.pipe(v.array(v.picklist([0,1,2])),v.minLength(1),v.maxLength(200000))),
   insufficient: v.optional(v.boolean()),
   unsupported: v.optional(v.boolean()),
   degraded: v.optional(v.boolean()),
@@ -127,6 +132,9 @@ function toResult(r: v.InferOutput<typeof ResultSchema>): ScoreResult {
   if (typeof r.lang_prob === "number") out.lang_prob = r.lang_prob;
   if (r.insufficient) out.insufficient = true;
   if (r.documentFractionBasis) out.documentFractionBasis = r.documentFractionBasis;
+  if (r.preprocessing) out.preprocessing=r.preprocessing;
+  if (r.sourceRanges) out.sourceRanges=r.sourceRanges;
+  if (r.labeledChars) out.labeledChars=r.labeledChars;
   if (r.sentenceLabels) out.sentenceLabels = r.sentenceLabels;
   if (r.unsupported) out.unsupported = true;
   return out;
@@ -154,12 +162,13 @@ export function parseScoreResponse(body: unknown, blocks: ScoreBlock[]): ScoredB
     throw new ProtocolError(`malformed score response: ${v.getDotPath(issue) ?? "?"} ${issue.message}`);
   }
   if (!sameMajor(parsed.output.v)) throw new ProtocolError(`contract ${parsed.output.v} ≠ ${CONTRACT_VERSION}`);
-  const wanted = new Set(blocks.map((b) => b.id));
+  const wanted = new Map(blocks.map((b) => [b.id,b.text.length]));
   const results: ScoreResult[] = [];
   const seen = new Set<string>();
   for (const r of parsed.output.results) {
     if (!wanted.has(r.id) || seen.has(r.id)) continue; // stray or duplicate id — ignored
     if (r.probs.length !== (parsed.output.model.calibration === "anagram-detector/1" ? 3 : BUCKET_COUNT) || r.bucket >= r.probs.length) throw new ProtocolError("Unexpected model classes");
+    if (r.sourceRanges?.some(([,end])=>end>wanted.get(r.id)!)) throw new ProtocolError("Detector range exceeds the supplied source");
     seen.add(r.id);
     results.push(toResult(r));
   }

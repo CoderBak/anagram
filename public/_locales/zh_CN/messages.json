@@ -1,4 +1,24 @@
 {
+  "engineCpuChoice": {
+    "message": "在 $1 中安装一次，即可用电脑的 CPU 运行。",
+    "description": "CPU-only setup. $1 is the name of the terminal application (Terminal or PowerShell)."
+  },
+  "inspectPassage": {
+    "message": "查看段落判定：$1",
+    "description": "Accessible name of the keyboard control for a passage, $1 is its verdict and score."
+  },
+  "passageKeys": {
+    "message": "使用上下方向键在段落标记之间移动。",
+    "description": "Screen-reader instructions for navigating between passage marks."
+  },
+  "passageVerdict": {
+    "message": "段落判定",
+    "description": "Accessible name of the passage detail card."
+  },
+  "passageScoreFormula": {
+    "message": "分数 = AI 生成占比 + ½ AI 辅助占比。",
+    "description": "Compact explanation of the three-class character-share score."
+  },
   "localeTag": {
     "message": "zh-CN"
   },
@@ -62,8 +82,8 @@
   "cardPartsTogether": {
     "message": "合并分析的段落"
   },
-  "cardWords": {
-    "message": "词数"
+  "cardPassDetails": {
+    "message": "分段评分详情"
   },
   "cardWindows": {
     "message": "分 $1 次读取"
@@ -93,7 +113,7 @@
     "message": "复制原文"
   },
   "cardFootUnavailable": {
-    "message": "本地引擎启动后，Anagram 会自动重试。"
+    "message": "在工具栏中选择“重新扫描”。"
   },
   "cardFootUnsupported": {
     "message": "仅对英文文本评分。"
@@ -121,9 +141,6 @@
   },
   "selTooShort": {
     "message": "太短，无法判断"
-  },
-  "selWordsSelected": {
-    "message": "选中词数"
   },
   "selNeeded": {
     "message": "最少词数"
@@ -171,7 +188,7 @@
     "message": "存疑片段"
   },
   "panelTitleCount": {
-    "message": "存疑片段（$1/$2）"
+    "message": "已检查 $2 段，其中 $1 段已标记"
   },
   "panelCopyReport": {
     "message": "复制报告"
@@ -302,8 +319,14 @@
   "readerBadFile": {
     "message": "这个文件无法作为 PDF 读取。"
   },
+  "readerFetchRetry": {
+    "message": "无法加载此 PDF。请刷新重试，或选择本地文件。"
+  },
   "readerFetchFailed": {
     "message": "这个 PDF 无法载入。可以直接把文件拖进来。"
+  },
+  "readerChooseAgain": {
+    "message": "请重新选择 $1 以继续阅读。"
   },
   "readerReloadRequired": {
     "message": "此标签页已不再持有 PDF 数据。可打开原件后再次选择 Anagram，或选择本地文件。",
@@ -333,8 +356,8 @@
   "readerOpenMenu": {
     "message": "Anagram：本文档的结果与控制"
   },
-  "scoreBreakdown": {
-    "message": "评分明细"
+  "popupPassageCounts": {
+    "message": "各判断类别的段落数"
   },
   "statsCoverageDetails": {
     "message": "评分明细"
@@ -422,11 +445,8 @@
   "engineChooseTitle": {
     "message": "选择 Anagram 的运行方式"
   },
-  "engineRecommended": {
-    "message": "推荐"
-  },
   "engineOneClickWhat": {
-    "message": "Anagram 会把模型保存在当前浏览器的配置文件中。分析文本无需运行命令。"
+    "message": "文本仅在此浏览器中检测。"
   },
   "engineOneClickButton": {
     "message": "下载模型（$1）"
@@ -451,6 +471,14 @@
   },
   "engineCannotTitle": {
     "message": "Anagram 无法在此运行"
+  },
+  "modelMemoryHint": {
+    "message": "建议在内存至少为 $1 GB 的设备上使用此模型。",
+    "description": "Model-specific setup guidance when the browser does not report memory."
+  },
+  "detectorNeedsMemory": {
+    "message": "这个模型需要更多内存，请选择较小的模型。",
+    "description": "Setup and toolbar message when the selected detector exceeds the browser CPU memory budget."
   },
   "engineCannotRun": {
     "message": "内存或磁盘空间不足，无法运行模型。"
@@ -852,9 +880,6 @@
     "message": "网站",
     "description": "Heading of the site access and rules settings panel."
   },
-  "accessNone": {
-    "message": "无"
-  },
   "accessSites_one": {
     "message": "$1 个网站"
   },
@@ -863,6 +888,9 @@
   },
   "accessAllowAll": {
     "message": "允许所有网站"
+  },
+  "accessRemoveFailed": {
+    "message": "未能移除网站访问权限，请重试。"
   },
   "accessWithdraw": {
     "message": "撤销授权"
@@ -877,7 +905,7 @@
     "message": "在已启用 Anagram 的网站上，现在可以分析来自 $1 的评论。"
   },
   "optEnabled": {
-    "message": "默认在已授权网站运行"
+    "message": "自动检测已授权网站"
   },
   "optColSite": {
     "message": "网站"
@@ -935,19 +963,37 @@
     "description": "Ready status followed by the processor used (GPU or CPU) in Settings."
   },
   "onbWhere": {
-    "message": "自动读取网站（可选）"
+    "message": "网站权限（可选）"
   },
-  "onbScoreLine": {
-    "message": "将鼠标悬停在分数上可查看各句的标签。"
+  "onbStatsHint": {
+    "message": "在本机保存每日汇总。"
+  },
+  "onbMarksTitle": {
+    "message": "段落标记"
+  },
+  "onbStartTitle": {
+    "message": "设置 Anagram"
+  },
+  "onbOnDevice": {
+    "message": "在此浏览器中检测"
+  },
+  "onbDownload": {
+    "message": "下载"
+  },
+  "setupModelOptions": {
+    "message": "模型选项"
+  },
+  "statsDailyChoice": {
+    "message": "每日字数和检测结果"
+  },
+  "statsRecordingOptions": {
+    "message": "保存内容"
   },
   "onbModelNotice": {
     "message": "支持至少 50 个单词的英文段落。"
   },
   "accessHint": {
     "message": "要只对某个网站启用 Anagram，请在访问该网站时从工具栏打开 Anagram。"
-  },
-  "accessAllowed": {
-    "message": "已允许所有网站"
   },
   "optReadAhead": {
     "message": "在后台读取整篇 PDF"
@@ -959,7 +1005,7 @@
     "message": "下载完成前请保持浏览器开启。"
   },
   "engineBackgroundDownload": {
-    "message": "浏览器下载模型时可以关闭此页面。"
+    "message": "可关闭此标签页。下载完成前请保持浏览器打开。"
   },
   "optEngine": {
     "message": "引擎与模型"
@@ -1032,7 +1078,7 @@
     "message": "页面已更改或无法访问。请重新打开 Anagram 后重试。"
   },
   "optFlagFrom": {
-    "message": "标记段落",
+    "message": "标记",
     "description": "Label of the minimum verdict to flag."
   },
   "optFlagLight": {
@@ -1074,11 +1120,8 @@
   "statsOffTitle": {
     "message": "阅读记录已关闭"
   },
-  "optStatsLevel": {
-    "message": "记录"
-  },
   "statsTurnOn": {
-    "message": "开启"
+    "message": "开始保存"
   },
   "statsPagesWarning": {
     "message": "将页面地址和标题保存在此浏览器配置文件中。"
@@ -1682,7 +1725,7 @@
     "description": "Explanation of recording being off; previously saved statistics are not deleted."
   },
   "statsPreset_daily": {
-    "message": "每日合计"
+    "message": "每日摘要"
   },
   "statsPresetHint_daily": {
     "message": "按日汇总词数和判断。"
@@ -1694,7 +1737,7 @@
     "message": "每日合计，以及各站点所占比例。"
   },
   "statsPreset_pages": {
-    "message": "每个页面"
+    "message": "阅读历史"
   },
   "statsPresetHint_pages": {
     "message": "另记每个页面的地址、标题和阅读时长。"
@@ -1778,7 +1821,7 @@
     "message": "到"
   },
   "statsLens": {
-    "message": "统计规则"
+    "message": "高级统计规则"
   },
   "statsLensRead": {
     "message": "停留多久算读过"
@@ -1911,7 +1954,7 @@
     "message": "$1，$2"
   },
   "statsExportFields": {
-    "message": "已记录字段"
+    "message": "高级导出字段"
   },
   "statsExportLink": {
     "message": "编号和哈希"
@@ -2088,6 +2131,10 @@
   "bandAssisted": {
     "message": "AI 辅助"
   },
+  "coverageRetainedProse": {"message":" 仅分析了保留下来的正文。", "description":"Coverage note when unsupported or duplicate passages were excluded."},
+  "statsCovExcluded": {"message":"不适合分析的正文：$1", "description":"Word count excluded by the detector’s prose filter."},
+  "panelCovExcluded": {"message":"$1 段不适合分析", "description":"Number of reading units excluded by the prose filter."},
+  "bandInapplicable": {"message":"无适合分析的正文"},
   "bandShort": {
     "message": "文本过短"
   },
@@ -2135,9 +2182,6 @@
   },
   "detectorSentences": {
     "message": "逐句判断"
-  },
-  "detectorPass": {
-    "message": "第 $1 个窗口"
   },
   "reportLegacyEstimate": {
     "message": "各类别概率按文本长度加权。分数为各类别分值按概率计算的加权平均值，范围从 0（人类）到 1（AI 生成）。"
@@ -2195,5 +2239,25 @@
   },
   "detectorFiles": {
     "message": "在 Hugging Face 上查看"
+  },
+  "statsResearchOptions": {
+    "message": "研究选项",
+    "description": "Group label for detailed reading and research presets."
+  },
+  "selectionMarkedText": {
+    "message": "查看带标记的原文",
+    "description": "Expand a mixed selection to inspect its original words and their sentence marks."
+  },
+  "optFlagLegacyLight": {
+    "message": "轻度编辑及以上",
+    "description": "Flag threshold on the legacy four-class detector."
+  },
+  "optFlagLegacyHeavy": {
+    "message": "重度编辑及以上",
+    "description": "Flag threshold on the legacy four-class detector."
+  },
+  "componentManualUpdate": {
+    "message": "使用安装命令更新此引擎。",
+    "description": "Shown when an older engine cannot update to a specific version."
   }
 }

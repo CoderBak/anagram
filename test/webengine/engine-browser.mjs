@@ -125,11 +125,33 @@ try {
   const before = requests.length;
   await browser.close({ keepProfile: true });
   browser = await launchChromium(base, { profile: browser.profile });
-  await browser.page.evaluate((init) => window.engine.start(init), initFor(base, pin));
+  const gpuOnly = runtime.active_id === "webgpu:fp32";
+  await browser.page.evaluate((init) => window.engine.start(init), { ...initFor(base, pin), gpuOnly });
   reply = await browser.page.evaluate(() => window.engine.until((d) => d.state === "ready" || d.state === "error", 120000));
   // The language identifier is the package's, read again on every load; the rest is downloaded once.
   const downloads = (list) => list.filter((r) => r.path.startsWith("/files/") && r.path !== "/files/tiny-lid.bin").length;
   check("a restarted browser finds the files in OPFS and loads without downloading", reply.data.state === "ready" && downloads(requests) === downloads(requests.slice(0, before)), JSON.stringify(reply.data).slice(0, 300));
+
+  if (gpuOnly) {
+    const worker = browser.page.workers().find(w => w.url().endsWith("/worker.min.mjs"));
+    const device = await worker.evaluateHandle(async () => {
+      const { env } = await import("/vendor/engine/ort.jspi.min.mjs");
+      const previous = env.webgpu.device;
+      previous.destroy();
+      await previous.lost;
+      return previous;
+    });
+    try {
+      const score = () => browser.page.evaluate(blocks => window.engine.request("score", { v: "3.0", blocks }), blocks);
+      const lost = await score();
+      check("a lost GPU device returns a retryable score failure", !lost.ok && lost.status === 503, JSON.stringify(lost).slice(0, 300));
+      await browser.page.evaluate(() => window.engine.until(d => d.state === "ready" || d.state === "error", 120000));
+      const recovered = await score();
+      const fresh = await worker.evaluate(async previous => (await import("/vendor/engine/ort.jspi.min.mjs")).env.webgpu.device !== previous, device);
+      check("the GPU-only worker scores on a fresh device with the same probabilities", fresh && recovered.ok &&
+        recovered.data.results[2].probs.every((p, k) => p === c.probs[k]), JSON.stringify(recovered).slice(0, 300));
+    } finally { await device.dispose(); }
+  }
 
   // Delete, then download again with an interruption in the middle.
   reply = await browser.page.evaluate(() => window.engine.request("models.delete", { confirm: true }));

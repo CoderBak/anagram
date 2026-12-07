@@ -30,9 +30,7 @@ import { readerSitesFor } from "../surfaces/frames";
 
 const log = createLogger("access");
 
-/** The dynamic registration, and the file it runs. Built by WXT from
- *  entrypoints/content.ts, whose `registration: "runtime"` keeps it out of the manifest;
- *  test/node/permissions.test.ts pins that this path is what the build produces. */
+/** Registration for the top bootstrap, and the full reader it requests when needed. */
 const SCRIPT_ID = "anagram-content";
 const CONTENT_SCRIPT = "/content-scripts/content.js";
 /** Its page-world companion (entrypoints/shadow.content.ts), on the same sites: it only
@@ -72,10 +70,8 @@ async function grantedMatches(): Promise<string[]> {
 type Registration = Parameters<typeof browser.scripting.registerContentScripts>[0][number];
 
 /**
- * The scripts the granted origins ask for, the content script first: in a page's top frame;
- * in the frames below it, a stub of a few KB that asks for it where the frame is large enough
- * and holds text (readFrame) — the content script is 240 KB to parse and compile, ~12 ms, and
- * a page's ad slots and pixels each paid it for nothing. All also run in the frames of a
+ * Granted top documents and child frames start with separate lightweight reading-surface
+ * checks. The worker injects the full reader in the document that asked. We also cover frames of a
  * granted page that have no address of their own — about:blank and srcdoc frames, blob:
  * documents — by the origin they take from it, which the browser reports on their messages
  * (lib/access/messages.ts): an EPUB reader shows every chapter in a srcdoc frame. Chrome 119+
@@ -88,7 +84,7 @@ function registrations(matches: string[]): Registration[][] {
       {
         id: SCRIPT_ID,
         matches,
-        js: [CONTENT_SCRIPT],
+        js: ["/content-scripts/top.js"],
         allFrames: false,
         matchOriginAsFallback: true,
         runAt: "document_end",
@@ -296,14 +292,14 @@ function markOnDemand(): {session:string;url:string} {
 
 /**
  * Put the content script in the frame whose stub asked for it (entrypoints/frame.content.ts):
- * a frame below a page's top that is large enough and holds text. Into that document only —
+ * a granted top document with reading surfaces, or a large enough child with text. Into that document only —
  * the frame may have gone on to another since — and only while its address is granted.
  */
 export async function readFrame(sender: AccessSender): Promise<boolean> {
   const tabId = sender.tab?.id;
   const frameId = sender.frameId;
   const address = pageAddress(sender);
-  if (tabId === undefined || frameId === undefined || frameId === 0 || !address) return false;
+  if (tabId === undefined || frameId === undefined || !address) return false;
   if (!matchesAny(await grantedMatches().catch(() => []), address)) return false;
   // Firefox names no documents: there, the frame.
   const target = sender.documentId ? { tabId, documentIds: [sender.documentId] } : { tabId, frameIds: [frameId] };

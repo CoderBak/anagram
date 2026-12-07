@@ -46,7 +46,7 @@ vi.mock("../../lib/capture/cache", async (original) => {
 });
 vi.mock("../../lib/capture/scheduler", () => ({createScheduler: (options: {send: typeof calls.sends[number]; render: typeof calls.renders[number]; batchCharBudget: unknown; backgroundDelay?: () => number}) => {
   calls.sends.push(options.send); calls.renders.push(options.render); calls.budgets.push(options.batchCharBudget); calls.delays.push(options.backgroundDelay);
-  return {enqueue: (unit: Unit, lane: Lane) => calls.enqueued.push([unit.id, lane]), requeue() {}, bumpEpoch() {}, stop() {}, pause() {}, resume() {}, pendingCount: () => calls.pending};
+  return {enqueue: (unit: Unit, lane: Lane) => calls.enqueued.push([unit.id, lane]), requeue() {}, withdraw() {}, bumpEpoch() {}, stop() {}, pause() {}, resume() {}, pendingCount: () => calls.pending};
 }}));
 vi.mock("../../lib/capture/observers", () => ({PLACE_WAIT_MS: 1000, createObservers: (options: {onPlaced?: () => void}) => (calls.observerOptions = options, {
   start() {}, stop() {}, observeUnit() {}, observeRoot() {}, dropUnit() {}, reobserve() {}, placed: (unit: Unit) => calls.placed(unit),
@@ -147,6 +147,7 @@ describe("scoreDetached", () => {
   });
 
   it("does not count what the language gate settles as the engine's work", async () => {
+    calls.message.mockResolvedValue({model:MODEL}); // The legacy engine permits a client-side language decision.
     const chinese = detached("ZH", 2, 1), english = detached("EN", 2, 2);
     calls.detect.mockImplementation(async (t: string) => (t === chinese.text ? {lang: "zh", prob: 0.99} : null));
     const {controller} = await reader();

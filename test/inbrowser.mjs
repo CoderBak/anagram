@@ -79,7 +79,7 @@ function partialBuild(name) {
   writeFileSync(worker, order + "\n" + readFileSync(worker, "utf8"));
   return dir;
 }
-const EXT = partialBuild("linux-cpu");
+const EXT = partialBuild("apple-silicon");
 // --measure-webgpu uses the actual adapter, requires hardware WebGPU and records its identity.
 const MEASURE_GPU = process.argv.includes("--measure-webgpu");
 const MEASURE_SCANS = MEASURE_GPU || process.argv.includes("--measure-scans");
@@ -235,7 +235,7 @@ const grantInWorker = (sw) => sw.evaluate(() => { chrome.permissions.contains = 
 const engineOf = async (page) => (await page.evaluate(() => chrome.runtime.sendMessage({ action: "getEngine" })))?.engine ?? null;
 const shown = (page, selector) => page.evaluate((s) => { const el = document.querySelector(s); return !!el && !el.hidden && el.getClientRects().length > 0; }, selector);
 
-const CHOICE = partialBuild("apple-silicon");
+const CHOICE = partialBuild("linux-cpu");
 for (const lang of ["en", "zh-CN"]) {
   const w = words(lang);
   const server = await modelServer({ rate: 15e6 });
@@ -257,16 +257,15 @@ for (const lang of ["en", "zh-CN"]) {
       const card = (engine) => document.querySelector(`.engine-choice-card[data-engine="${engine}"]`);
       const text = (el) => el?.innerText.replace(/\s+/g, " ").trim() ?? "";
       return { title: document.getElementById("engineTitle")?.textContent, oneClick: text(card("inbrowser")), terminal: text(card("native")),
-        highlighted: card("inbrowser")?.hasAttribute("data-recommended") && !card("native")?.hasAttribute("data-recommended"),
         filled: !document.getElementById("engine-pick-inbrowser")?.dataset.variant, outline: document.getElementById("engine-pick-native")?.dataset.variant === "outline",
         panel: !document.getElementById("componentSettings")?.hidden };
     });
-    check(`${lang} choice: an Apple Silicon Mac is offered both engines, the in-browser one highlighted`, offered && seen.title === w("engineChooseTitle") &&
-      seen.highlighted && seen.filled && seen.outline && !seen.panel, JSON.stringify(seen));
+    check(`${lang} choice: a CPU-only desktop offers both engines`, offered && seen.title === w("engineChooseTitle") &&
+      seen.filled && seen.outline && !seen.panel, JSON.stringify(seen));
     check(`${lang} choice: each card says what it is, and quotes no speed or memory`,
-      seen.oneClick.includes(w("engineTitle")) && seen.terminal.includes(w("componentTitle")) &&
-      seen.oneClick.includes(w("engineOneClickButton", size(DOWNLOAD_BYTES))) && seen.oneClick.includes(w("engineRecommended")) &&
-      seen.terminal.includes(w("engineTerminalWhat")) &&
+      seen.oneClick.includes(w("onbOnDevice")) && seen.terminal.includes(w("componentTitle")) &&
+      seen.oneClick.includes(w("onbDownload")) && seen.oneClick.includes(size(DOWNLOAD_BYTES)) &&
+      seen.terminal.includes(w("engineCpuChoice", "Terminal")) &&
       seen.terminal.includes(w("engineTerminalButton")) && !/\bms\b|memory|faster|毫秒|内存|更快/i.test(`${seen.oneClick} ${seen.terminal}`) &&
       !(await setup.evaluate(() => !!document.querySelector(".engine-cost, .engine-choice > .engine-note"))), JSON.stringify(seen));
     await sleep(3000);
@@ -336,13 +335,8 @@ for (const [name, want] of [["linux-nvidia", "nvidia"], ["linux-2gb", "cannot"],
     const setup = run.context.pages().find((p) => p.url().endsWith("/onboarding.html")) ??
       await run.context.waitForEvent("page", { predicate: (p) => p.url().endsWith("/onboarding.html"), timeout: 20000 }).catch(() => null);
     if (want === "nvidia") {
-      await until(() => shown(setup, "#engine-pick-native"), 15000);
-      await sleep(2000);
-      const seen = await setup.evaluate(() => ({
-        terminal: document.querySelector('.engine-choice-card[data-engine="native"]')?.innerText.replace(/\s+/g, " ").trim() ?? "",
-        figures: [...document.querySelectorAll(".engine-choice > .engine-note")].filter((el) => !el.hidden).map((el) => el.textContent) }));
-      check("NVIDIA on Linux: the choice, the local installation explained, and no figures", seen.terminal.includes(w("engineTerminalWhat")) &&
-        seen.figures.length === 0 && onlyCatalogRequests(server), JSON.stringify(seen));
+      const selected = await until(async () => (await engineOf(setup)) === "inbrowser", 15000);
+      check("Linux with usable WebGPU selects the browser engine", selected && !(await shown(setup, "#engine-pick-native")));
     } else if (want === "cannot") {
       const said = await until(() => textOf(setup, ".engine-cannot"), 15000);
       await sleep(2000);
@@ -350,6 +344,7 @@ for (const [name, want] of [["linux-nvidia", "nvidia"], ["linux-2gb", "cannot"],
         (await setup.evaluate(() => document.getElementById("engineTitle")?.textContent)) === w("engineCannotTitle") &&
         onlyCatalogRequests(server) && (await engineOf(setup)) === null && !(await shown(setup, ".engine-choice")), said);
     } else if (want === "tight") {
+      if (name === "linux-4gb") await setup.locator("#engine-pick-inbrowser").click();
       const note = await until(() => textOf(setup, ".engine-tight"), 20000);
       check(`${name}: the FP32 engine sets up with the low-memory notice`, note === w("engineTight") &&
         (await until(async () => server.requests.find((r) => !r.preflight && r.file === WEIGHTS), 20000)), note);
@@ -960,7 +955,7 @@ async function realRun(files) {
       if (!adapter) throw new Error("This benchmark requires a hardware WebGPU adapter");
     }
     const ready = await until(async () => {
-      if (MEASURE_GPU && await setup.locator("#engine-pick-inbrowser").isVisible() &&
+      if (await setup.locator("#engine-pick-inbrowser").isVisible() &&
           await setup.locator("#engine-pick-inbrowser").isEnabled()) await setup.click("#engine-pick-inbrowser");
       const s = await statusOf(setup);
       return s === w("componentReady") || s === w("engineSetupFailed") || s === w("componentNeedsAttention") ? s : null;

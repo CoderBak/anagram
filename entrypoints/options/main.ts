@@ -3,6 +3,7 @@
 // them live); the sites row manages siteOverrides (add form + Remove
 // buttons). All rendering is DOM construction, never innerHTML with stored
 // strings (hostnames are user data).
+import { showPageModal } from "../../lib/ui/modal";
 import { bindDisclosure } from "../../lib/ui/disclosure";
 import { browser } from "#imports";
 import "../../lib/ui/basecoat-vega.cdn.min.css";
@@ -34,7 +35,7 @@ import { createLogger } from "../../lib/log";
 import { rank, configOf, normalize, presetConfig, presetOf, retained, RETENTION, type Preset, type RecordingConfig, type Retention } from "../../lib/stats/config";
 import { openStatsStore } from "../../lib/stats/store";
 import { clearStatistics, readStatsConfig, saveStatsConfig, statsSecret } from "../../lib/stats/settings";
-import { presetHint, presetLabel, PRESET_IDS, warningsOf } from "../../lib/stats/ui";
+import { presetHint, recordingMenu, warningsOf } from "../../lib/stats/ui";
 import { keepsLess, stripTo } from "../../lib/stats/strip";
 import { formatWords } from "../../lib/stats/format";
 
@@ -219,7 +220,7 @@ void renderComments().then(() => {
 const updateDetector = mountDetectorPicker(document.getElementById("detectorPicker")!);
 mountEngineCard({
   title: document.getElementById("engineLabel")!,
-  onUpdate: (_engine, reply) => { if (reply) updateDetector(reply); },
+  onUpdate: (engine, reply) => { if (reply) updateDetector(reply, engine); },
   panelHost: document.getElementById("componentSettings")!,
   settings: true,
 });
@@ -288,7 +289,7 @@ void (async () => {
   const store = openStatsStore();
   let config: RecordingConfig = await readStatsConfig();
 
-  for (const p of ["off", ...PRESET_IDS] as const) presetsEl.add(new Option(presetLabel(p), p));
+  const showPreset = recordingMenu(presetsEl, "off");
   presetsEl.disabled = false;
   presetsEl.addEventListener("change", () => {
     const p = presetsEl.value;
@@ -311,10 +312,7 @@ void (async () => {
   }
   function paint(): void {
     const preset = config.on ? presetOf(config) ?? "custom" : "off";
-    const custom = presetsEl.querySelector('option[value="custom"]');
-    if (preset === "custom" && !custom) presetsEl.add(new Option(presetLabel("custom"), "custom"));
-    else if (preset !== "custom") custom?.remove();
-    presetsEl.value = preset;
+    showPreset(preset);
     presetHintEl.textContent = presetHint(preset);
     keepEl.hidden = !config.on;
     if (!config.on) keepEl.open = false;
@@ -360,8 +358,7 @@ void (async () => {
   let stripTo_: RecordingConfig | null = null;
   function offerToStrip(next: RecordingConfig): void {
     stripTo_ = next;
-    if (!dropDialog.open) dropDialog.showModal();
-    document.getElementById("dropStatsKeep")!.focus();
+    if (!dropDialog.open) showPageModal(dropDialog);
   }
   document.getElementById("dropStatsKeep")!.addEventListener("click", () => dropDialog.close());
   document.getElementById("dropStatsConfirm")!.addEventListener("click", () => {
@@ -388,8 +385,7 @@ void (async () => {
   const dialog = document.getElementById("clearStatsDialog") as HTMLDialogElement;
   document.getElementById("clearStats")!.addEventListener("click", () => {
     statusEl.textContent = "";
-    dialog.showModal();
-    document.getElementById("clearStatsCancel")!.focus();
+    showPageModal(dialog);
   });
   document.getElementById("clearStatsCancel")!.addEventListener("click", () => dialog.close());
   document.getElementById("clearStatsConfirm")!.addEventListener("click", () => {

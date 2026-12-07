@@ -10,7 +10,7 @@ import {
 } from "../../lib/detectorReleases";
 import { addRead, emptyTally } from "../../lib/stats/model";
 import { band } from "../../lib/render/band";
-import { detectorScore } from "../../lib/webengine/detectorScore";
+import { detectorScore, normalizeDetector } from "../../lib/webengine/detectorScore";
 import { checkQwenConfig, type DetectorConfig, labeledCharacterBucket } from "../../lib/detectorFormat";
 import { unitVerdict, meanVerdict } from "../../lib/capture/windows";
 
@@ -65,8 +65,15 @@ describe("dated detector releases", () => {
     expect(() => check({ ...cfg, layer_types: ["full_attention", "new_attention"] })).toThrow();
   });
 
-  it("weights decoded sentences by non-whitespace Unicode characters", async () => {
-    const result = await detectorScore("A. 🍎abc.", {
+  it("normalizes pasted controls and dashes in the checkpoint's order", () => {
+    expect(normalizeDetector("\u001eA\u200b–B\u0085—\u0085C\u001f")).toBe("A - B -- C");
+    const indent = " ".repeat(100_000);
+    expect(normalizeDetector("A\n" + indent + "B— " + indent + "–C")).toBe("A\n B -- - C");
+  });
+
+  it.each([" ", "\u0085", "\u001e"])("weights and highlights sentences separated by %j", async separator => {
+    const text = "A." + separator + "🍎abc.";
+    const result = await detectorScore(text, {
       clsId: 0, sepId: 1, encodeWithOffsets: () => ({ ids: [2, 3], offsets: [[0, 2], [3, 8]] }),
     }, { min_words: 1, window: 512, stride: 256 }, {
       W: [[1, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0]],
@@ -77,6 +84,9 @@ describe("dated detector releases", () => {
     }));
     expect(result.sentenceLabels).toEqual([0, 2]);
     expect(result.score).toBe(5 / 7);
+    const window = { start: 0, end: text.length, result: { ...result, id: "p" } };
+    const rendered = unitVerdict("p", text.length, [window], text);
+    expect(rendered.stretches.map(s => [s.start, s.end, s.result.bucket])).toEqual([[0, 2, 0], [2, text.length, 2]]);
   });
 
   it("discovers newly published sizes and optional tags without fetching weights", async () => {

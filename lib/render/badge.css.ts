@@ -3,18 +3,16 @@
 // The badge host is an INLINE-FLOW element inserted after the paragraph's last
 // text run. Typography rules:
 // - The host inherits the surrounding font-size (set AFTER `all: initial`), so the
-//   chip scales with the text it annotates (clamped 9–12px) and sits on the SAME
-//   BASELINE as the words before it — no vertical fudge factors.
+//   chip scales with the text it annotates (clamped 9–12px). Its flex contents
+//   are block-level inside the host so the host adds no second line of leading.
 // - `margin-inline-start` keeps the gap on the correct side in RTL text.
-// - The chip reads the bare number (".38" on a 0-1 scale — see lib/render/score.ts);
+// - A human-rated passage shows a green dot. Other scored chips read the bare number (".38" on a 0-1 scale — see lib/render/score.ts);
 //   what the number means is explained in the hover card's footer and on the onboarding
 //   page, not repeated on every line.
 // - The chip is quiet: a neutral pill, no border and no shadow, the number in grey, and the
 //   verdict's word only as a small dot in its colour (lib/render/scale.ts). The page's text
 //   leads; the colour is on the underlines of the paragraphs that are flagged.
-// - A chip can render in a PENDING state ("analyzing") the moment its unit is
-//   dispatched, then morphs in place into the verdict — the host is reused, so
-//   the line lays out once, not twice.
+// - A slow request shows a pending chip and reuses the same host when it gets its verdict.
 // - The card is placed by Floating UI (badge.ts): above the chip, flipped below
 //   near the viewport top, shifted to stay on screen; the caret is aimed at the
 //   chip by the arrow middleware.
@@ -35,11 +33,13 @@ export const BADGE_CSS: string = `
   all: initial;
   font-size: inherit; /* after all:initial — chip scales with the annotated text */
   writing-mode: inherit;
+  direction: inherit;
   display: inline-block !important;
   position: relative !important;
   vertical-align: middle;
   margin-inline-start: 4px;
-  line-height: normal;
+  line-height: inherit;
+  --mark-target: 24px;
   /* NO z-index on purpose. The chip is part of the paragraph's flow and must be
      covered by whatever covers that paragraph — a comment modal, a lightbox, a
      cookie wall. A huge z-index made every chip on the page bleed THROUGH such
@@ -53,6 +53,28 @@ export const BADGE_CSS: string = `
   contain: layout style;
 }
 
+/* The clickable area can use the space above and below the mark on its own line.
+   Keep it within the reserved width so a link beside the mark still receives clicks. */
+.hit-area {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  position: relative;
+  display: block;
+  font: inherit;
+  cursor: pointer;
+}
+.hit-area::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block: min(0px, calc((100% - var(--passage-target-block, min(var(--mark-target), 1lh - 4px))) / 2));
+}
+
+.hit-area:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; border-radius: 4px; }
+
 /* Instant show/hide toggle (badge.ts setVisible) — keeps the badge in the DOM. */
 :host(.pg-hidden) { display: none !important; }
 
@@ -61,15 +83,16 @@ export const BADGE_CSS: string = `
 }
 
 .pill {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: center;
   gap: 0.3em;
   box-sizing: border-box;
   font-size: clamp(9px, 0.66em, 12px);
   line-height: 1;
-  padding: 0.18em 0.44em;
+  padding: 0.04em 0.44em;
   border-radius: 999px;
-  border: 1px solid rgb(0 0 0 / 0.06);
+  border: 0;
   background: #f4f4f5;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   font-weight: 500;
@@ -77,19 +100,21 @@ export const BADGE_CSS: string = `
   color: #52525b;
   white-space: nowrap;
   direction: ltr; /* the number must not bidi-flip inside RTL paragraphs */
-  cursor: default;
+  cursor: pointer;
   /* No entrance and no colour transition: each runs frames at the display's rate, and on a
      page that keeps changing every frame costs what the marks and the chips cost to draw — a
      feed's chips fading in and turning their colour took a third of what Anagram cost it. */
 }
 
+:host(:not([data-compact])) .pill { min-inline-size: 24px; }
+
 /* A chip where the whole pill has no room (between two columns of a PDF): its dot alone,
    the number in the card. */
-:host([data-compact]) .pill { gap: 0; padding: 0.2em; border-color: transparent; background: transparent; }
+:host([data-compact]) .pill { gap: 0; padding: 0.04em 0.2em; background: transparent; }
 :host([data-compact]) .num { display: none; }
 :host([data-compact]) .dot { width: 0.8em; height: 0.8em; }
 
-:host(:hover) .pill { background: #e9e9ec; border-color: rgb(0 0 0 / 0.1); }
+:host(:hover) .pill { background: #e9e9ec; }
 
 .dot {
   width: 0.6em;
@@ -109,7 +134,15 @@ export const BADGE_CSS: string = `
 ${bandColorRules(".pill.scored", ":host(.pg-dark)", "--c")}
 .pill.scored .dot { background: var(--c); }
 .pill.band-unknown { --dot: #a1a1aa; }
+:host([data-compact-status]) .pill.band-unknown:not(.pending) .num { display: none; }
+:host([data-compact-status]) .pill.band-unknown:not(.pending) .dot { background: transparent; border: 1px solid currentColor; }
 .pill.band-unsupported { --dot: #a1a1aa; color: #71717a; }
+
+/* Give the human dot some air beside the last character and keep the full score in its card. */
+:host .pill.band-human { background: transparent; padding: .04em .4em; gap: 0; }
+.pill.band-human .num { display: none; }
+.pill.band-human .dot { width: 8px; height: 8px; }
+:host([data-compact]) .pill.band-human { padding-inline: .2em; }
 
 /* ---- pending ("analyzing") state --------------------------------------------- */
 /* Shown the moment a unit's batch actually goes to the backend; morphs in place
@@ -142,8 +175,8 @@ ${bandColorRules(".pill.scored", ":host(.pg-dark)", "--c")}
   box-sizing: border-box;
   width: max-content;
   min-width: min(214px, calc(100vw - 16px));
-  max-width: min(272px, calc(100vw - 16px));
-  padding: 10px 12px;
+  max-width: min(308px, calc(100vw - 16px));
+  padding: 6px 10px;
   border-radius: 10px;
   border: 1px solid rgb(0 0 0 / 0.09);
   background: #ffffff;
@@ -159,6 +192,7 @@ ${bandColorRules(".pill.scored", ":host(.pg-dark)", "--c")}
   z-index: 1;
 }
 .card[popover] { position: fixed; }
+.card:has(.dist, .retry) { max-width: min(320px, calc(100vw - 16px)); }
 /* Shown: hover (.showing / :popover-open) or pinned (.open). */
 .card.showing,
 .card.open,
@@ -184,7 +218,7 @@ ${bandColorRules(".pill.scored", ":host(.pg-dark)", "--c")}
   top: 100%;
   left: 0;
   right: 0;
-  height: 12px;
+  height: 9px; /* the gap between the card and .hit-area in positionCard */
 }
 .card.below::before { top: auto; bottom: 100%; }
 
@@ -211,13 +245,6 @@ ${bandColorRules(".pill.scored", ":host(.pg-dark)", "--c")}
   border-right: none;
   border-radius: 2px 0 0 0;
 }
-.card .head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 4px;
-}
 .card .verdict { font-weight: 600; font-size: 12.5px; letter-spacing: -0.01em; color: #18181b; }
 .card .verdict.band-unknown { color: #52525b; }
 .card .verdict.band-unsupported { color: #63636c; }
@@ -237,17 +264,6 @@ ${bandColorRules(".pill.scored", ":host(.pg-dark)", "--c")}
 /* A verdict on a text under the model's training minimum says so, on a line of its own. */
 .card .short, .card .unsure { color: #63636c; font-style: italic; margin-bottom: 4px; }
 
-.card .actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid #f0f0f2;
-}
-.card .actions .row { gap: 5px; }
 .card .act {
   display: inline-flex;
   align-items: center;
@@ -269,21 +285,20 @@ ${bandColorRules(".pill.scored", ":host(.pg-dark)", "--c")}
 .card .act:hover { background: #efeff1; color: #18181b; }
 
 .card .foot {
-  margin-top: 7px;
-  padding-top: 5px;
-  border-top: 1px solid #f0f0f2;
+  margin-block-start: 2px;
   color: #63636c;
   font-size: 10.5px;
   line-height: 1.4;
 }
-/* The card's only line while it waits for a verdict. */
-.card .foot.alone { margin: 0; padding: 0; border: 0; }
+.card .foot:first-child { margin: 0; }
+.card .head.retry { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px; }
+.card .retry .foot { margin: 0; }
 
 /* ---- dark surfaces ------------------------------------------------------------ */
 
-:host(.pg-dark) .pill { background: #26282d; border-color: rgb(255 255 255 / 0.09); color: #d4d6dc; }
-:host(.pg-dark:hover) .pill { background: #34373e; border-color: rgb(255 255 255 / 0.14); }
-:host(.pg-dark[data-compact]) .pill { border-color: transparent; background: transparent; }
+:host(.pg-dark) .pill { background: #26282d; color: #d4d6dc; }
+:host(.pg-dark:hover) .pill { background: #34373e; }
+:host(.pg-dark) .pill.band-human, :host(.pg-dark[data-compact]) .pill { background: transparent; }
 :host(.pg-dark) .pill.band-unsupported { color: #a1a4ad; }
 :host(.pg-dark) .card .verdict.band-unsupported { color: #a1a4ad; }
 
@@ -298,10 +313,9 @@ ${bandColorRules(".pill.scored", ":host(.pg-dark)", "--c")}
 :host(.pg-dark) .card .row .v { color: #f1f2f4; }
 :host(.pg-dark) .card .verdict { color: #f1f2f4; }
 :host(.pg-dark) .card .verdict.band-unknown { color: #b9c0c8; }
-:host(.pg-dark) .card .actions { border-top-color: rgb(255 255 255 / 0.08); }
 :host(.pg-dark) .card .act { color: #a1a4ad; }
 :host(.pg-dark) .card .act:hover { background: rgb(255 255 255 / 0.1); color: #f1f2f4; }
-:host(.pg-dark) .card .foot { border-top-color: rgb(255 255 255 / 0.08); color: #9a9da6; }
+:host(.pg-dark) .card .foot { color: #9a9da6; }
 
 /* ---- forced colors (Windows High Contrast) ------------------------------------ */
 /* Let the system palette flatten surfaces, but keep the verdict dot semantic and
@@ -318,6 +332,10 @@ ${bandColorRules(".pill.scored", ":host(.pg-dark)", "--c")}
 }
 .pill.pg-flash { animation: anagram-flash ${FLASH_PULSE_MS}ms ease-in-out ${FLASH_PULSES}; }
 
+@media (pointer: coarse) {
+  :host { --mark-target: 44px; }
+  .card .act { min-width: 44px; min-height: 44px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .pill.pending .dot { animation: none; opacity: 0.6; }
   .pill.pg-flash { animation: none; outline: 2px solid var(--c, var(--dot, #a3a3a3)); outline-offset: 2px; }

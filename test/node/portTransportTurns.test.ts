@@ -129,3 +129,54 @@ describe("a request's timeout starts at its turn", () => {
     transport.close();
   });
 });
+
+it.each(["timeout", "tab closes"])("a stuck native score releases the engine for another tab after %s", async reason => {
+  const ports: { port: NativePort; scores: string[]; answer(id: string): void }[] = [];
+  const connect = () => {
+    let receive = (_message: unknown) => {};
+    const scores: string[] = [];
+    const answer = (id: string) => receive({ v: 1, id, ok: true, status: 200, data: { state: "ready" } });
+    const port: NativePort = {
+      postMessage(message) {
+        const { id, op } = message as { id: string; op: string };
+        if (op === "score") scores.push(id);
+        else answer(id);
+      },
+      disconnect: vi.fn(),
+      onDisconnect: { addListener() {} },
+      onMessage: { addListener(fn) { receive = fn; } },
+    };
+    ports.push({ port, scores, answer });
+    return port;
+  };
+  const transport = new PortTransport(connect, { cannotStart: "fixture", scoreQueueLimit: 8 });
+  const tab = new AbortController();
+  const first = transport.request("score", {}, tab.signal, 100).catch(e => e.code);
+  const next = transport.request("score", {}, undefined, 30_000);
+  await vi.advanceTimersByTimeAsync(90);
+  if (reason === "tab closes") tab.abort();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(await first).toBe(reason === "timeout" ? "native_timeout" : "cancelled");
+  await vi.advanceTimersByTimeAsync(5251);
+  expect(ports).toHaveLength(2);
+  expect(ports[0]!.port.disconnect).toHaveBeenCalledOnce();
+  expect(ports[0]!.scores).toHaveLength(1);
+  expect(ports[1]!.scores).toHaveLength(1);
+  ports[0]!.answer(ports[0]!.scores[0]!);
+  ports[1]!.answer(ports[1]!.scores[0]!);
+  await expect(next).resolves.toMatchObject({ ok: true });
+  transport.close();
+});
+
+it("keeps the native connection if a timed-out pass finishes during its cancellation grace", async () => {
+  const port = serialEngine(125);
+  const connect = vi.fn(() => port);
+  const transport = new PortTransport(connect, { cannotStart: "fixture", scoreQueueLimit: 8 });
+  const first = transport.request("score", {}, undefined, 100).catch(e => e.code);
+  const next = transport.request("score", {}, undefined, 1000);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(await first).toBe("native_timeout");
+  await expect(next).resolves.toMatchObject({ ok: true });
+  expect(connect).toHaveBeenCalledOnce();
+  transport.close();
+});

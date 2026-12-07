@@ -38,7 +38,7 @@
                   </span>
                 </div>
                 <div class="row">
-                  <label for="enabled" data-i18n="optEnabled">Run on granted sites by default</label>
+                  <label for="enabled" data-i18n="optEnabled">Auto-scan allowed sites</label>
                   <span class="row-body"><input id="enabled" class="input" type="checkbox" switch role="switch" /></span>
                 </div>
               </div>
@@ -108,15 +108,15 @@
             </section>
             <section class="panel" id="cache" tabindex="-1" aria-labelledby="cacheLabel">
               <div class="preference-row">
-                <span class="panel-title"><svg class="section-icon" aria-hidden="true" focusable="false"><use href="/icons/actions.svg#archive"></use></svg><h2 id="cacheLabel" data-i18n="optCache">Saved scores</h2></span>
+                <div class="cache-heading">
+                  <span class="panel-title"><svg class="section-icon" aria-hidden="true" focusable="false"><use href="/icons/actions.svg#archive"></use></svg><h2 id="cacheLabel" data-i18n="optCache">Saved scores</h2></span>
+                  <span id="cacheCount" class="panel-note" hidden></span>
+                  <button type="button" class="text-action" id="clearCache" hidden data-i18n="optClearCache">Clear</button>
+                </div>
                 <select id="cacheMode" class="select" aria-labelledby="cacheLabel">
                   <option value="session" data-i18n="optCacheSession">Memory only</option>
                   <option value="persistent" data-i18n="optCachePersistent">Keep 30 days</option>
                 </select>
-              </div>
-              <div class="setting-summary">
-                <span id="cacheCount" class="panel-note" hidden></span>
-                <button type="button" class="text-action" id="clearCache" hidden data-i18n="optClearCache">Clear</button>
               </div>
               <p id="cacheStatus" class="panel-note" role="status"></p>
             </section>
@@ -135,19 +135,19 @@
       </div>
 
       <dialog class="stats-dialog" id="clearStatsDialog" aria-labelledby="clearStatsTitle" aria-describedby="clearStatsText">
-        <p class="dialog-title" id="clearStatsTitle" data-i18n="statsClearTitle">Clear statistics?</p>
+        <h2 class="dialog-title" id="clearStatsTitle" data-i18n="statsClearTitle">Clear statistics?</h2>
         <p id="clearStatsText" data-i18n="statsClearConfirm">Permanently deletes all recorded statistics.</p>
         <div class="actions">
-          <button type="button" class="btn" data-variant="outline" data-size="sm" id="clearStatsCancel" data-i18n="buttonCancel">Cancel</button>
+          <button type="button" class="btn" data-variant="outline" data-size="sm" autofocus id="clearStatsCancel" data-i18n="buttonCancel">Cancel</button>
           <button type="button" class="btn" data-variant="destructive" data-size="sm" id="clearStatsConfirm" data-i18n="statsClear">Clear statistics</button>
         </div>
       </dialog>
 
       <dialog class="stats-dialog" id="dropStatsDialog" aria-labelledby="dropStatsTitle" aria-describedby="dropStatsText">
-        <p class="dialog-title" id="dropStatsTitle" data-i18n="statsStripTitle">Delete previously saved details?</p>
+        <h2 class="dialog-title" id="dropStatsTitle" data-i18n="statsStripTitle">Delete previously saved details?</h2>
         <p id="dropStatsText" data-i18n="statsStripText">The new setting applies to future activity. You can delete previously saved details that it no longer records. Daily totals will be kept.</p>
         <div class="actions">
-          <button type="button" class="btn" data-variant="outline" data-size="sm" id="dropStatsKeep" data-i18n="statsDropKeep">Keep them</button>
+          <button type="button" class="btn" data-variant="outline" data-size="sm" autofocus id="dropStatsKeep" data-i18n="statsDropKeep">Keep them</button>
           <button type="button" class="btn" data-variant="destructive" data-size="sm" id="dropStatsConfirm" data-i18n="statsDropConfirm">Delete them</button>
         </div>
       </dialog>

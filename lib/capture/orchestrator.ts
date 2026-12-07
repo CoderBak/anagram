@@ -1,3 +1,4 @@
+import {fittedModel, unsuitableProse} from "../fitted/release";
 import { advanceScoringView, beforeDocumentLeaves, cancelDocumentSession, documentSessionId, postDocumentMessage, sendDocumentMessage } from "../access/session";
 // lib/capture/orchestrator.ts — ties walker + observers + scheduler + cache +
 // messaging + renderer + toolbar reporting into the live capture→annotate loop.
@@ -44,6 +45,7 @@ import {
   refreshHighlightTheme,
 } from "../render/highlight";
 import { REPORT_PAGE_SIZE, reportOffset, type PageReport, type ReportCounts } from "./pageReport";
+import { detectorThreshold } from "../render/flagLevel";
 import { DEFAULT_FLAG_FROM, band, flagFromOf, flagLevel, isFlagged, type FlagFrom } from "../render/band";
 import { levelOf } from "../render/scale";
 import { settings } from "../settings/settings";
@@ -186,6 +188,7 @@ interface SettingsSnapshot {
   underlineScope: "flagged" | "all";
   displayMode: "all" | "flagged";
   flagFrom: FlagFrom;
+  detectorFlagFrom: "light" | "ai" | null;
 }
 
 /** Storage answered nothing (dead extension context) — boot with the shipped defaults (the
@@ -195,6 +198,7 @@ const DEFAULT_SNAPSHOT: SettingsSnapshot = {
   underlineScope: "flagged",
   displayMode: "all",
   flagFrom: DEFAULT_FLAG_FROM,
+  detectorFlagFrom: null,
 };
 
 export interface OrchestratorOptions {
@@ -260,10 +264,16 @@ export function createOrchestrator(
   opts: OrchestratorOptions = {},
 ): Orchestrator {
   const toolbarOwner = opts.toolbarOwner ?? true;
-  const cache: ScoreCache = createScoreCache();
+  const cache: ScoreCache = createScoreCache(() => !captureModel || fittedModel(captureModel));
   const badges: BadgeLayer = createBadgeLayer({
     place: opts.placeBadge,
     onCard: (id, what) => { const unit = unitsById.get(id); if (unit) reading.ui(what, unit); },
+    markedText: id => {
+      if (highlightsEnabled) return;
+      const unit = unitsById.get(id);
+      const verdict = verdictsById.get(id);
+      if (unit && verdict) return {text: unit.text, verdict};
+    },
   });
 
   let unitsById = new Map<string, Unit>();
@@ -302,7 +312,15 @@ export function createOrchestrator(
   /** Retire page work across awaits too, before it can refill L1 or send old text. */
   let captureGeneration = 0;
   let capture = new AbortController();
+  const attempts = new WeakMap<Unit, number>();
+  const retryLimit = 2;
+  const pendingDelayMs = 150;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryDue = false;
   function retireCapture(): void {
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
+    retryDue = false;
     captureGeneration++;
     capture.abort();
     capture = new AbortController();
@@ -314,7 +332,9 @@ export function createOrchestrator(
   let flagFrom: FlagFrom = DEFAULT_FLAG_FROM;
   /** Underlines on the flagged paragraphs, or on every paragraph read (Settings). */
   let underlineScope: "flagged" | "all" = "flagged";
-  const flagged = (r: ScoreResult): boolean => isFlagged(r, flagFrom);
+  let detectorFlagFrom: "light" | "ai" | null = null;
+  const threshold = (r: ScoreResult) => r.probs.length === 3 ? detectorThreshold(flagFrom, detectorFlagFrom) : flagFrom;
+  const flagged = (r: ScoreResult): boolean => isFlagged(r, threshold(r));
   let unwatchHighlights: (() => void) | null = null;
   let unwatchDisplay: (() => void) | null = null;
   let unwatchFlagFrom: (() => void) | null = null;
@@ -352,7 +372,8 @@ export function createOrchestrator(
       const signals = kindSignals(document, location, firstUnits(KIND_SAMPLE));
       return { kind: kindFrom(signals), signals };
     },
-    display: () => ({ chips: displayMode, underlines: highlightsEnabled ? underlineScope : "off", flagFrom }),
+    display: () => ({ chips: displayMode, underlines: highlightsEnabled ? underlineScope : "off",
+      flagFrom: captureModel?.calibration === "anagram-detector/1" ? detectorThreshold(flagFrom, detectorFlagFrom) : flagFrom }),
     flagged: (result) => flagged(result),
     found: () => {
       let words = 0;
@@ -379,7 +400,9 @@ export function createOrchestrator(
       syncDispatch();
       if (down) log.warn("scoring daemon not answering — dispatch paused, re-checking every", DOWN_POLL_MS, "ms");
       else {
-        retryUnavailable();
+        // A healthy status probe can follow a malformed score immediately. Recovery
+        // shares the same backoff and attempt budget as other automatic retries.
+        scheduleRetry();
         log.log("scoring daemon back");
       }
     },
@@ -495,14 +518,15 @@ export function createOrchestrator(
     let unavailable = 0;
     let lessReliable = 0;
     const bands = [0, 0, 0, 0];
-    let insufficient = 0;
+    let insufficient = 0, excluded = 0;
     function countBand(r: ScoreResult) {
       if (r.probs.length===3) bands[4] ??= 0;
       const slot=r.probs.length===3 ? [0,4,3][r.bucket]! : levelOf(r.score);
       bands[slot]=(bands[slot] ?? 0)+1;
     }
     for (const [id, v] of verdictsById) {
-      if (v.result.insufficient) insufficient++;
+      if (unsuitableProse(v.result)) excluded++;
+      else if (v.result.insufficient) insufficient++;
       else if (v.result.unsupported) notEnglish++;
       else if (v.result.degraded) unavailable++;
       else {
@@ -513,7 +537,8 @@ export function createOrchestrator(
       }
     }
     for (const k of keptNow()) {
-      if (k.result.insufficient) insufficient++;
+      if (unsuitableProse(k.result)) excluded++;
+      else if (k.result.insufficient) insufficient++;
       else if (k.result.unsupported) notEnglish++;
       else if (k.result.degraded) unavailable++;
       else {
@@ -524,7 +549,7 @@ export function createOrchestrator(
     }
     let pending = 0;
     for (const id of unitsById.keys()) if (!verdictsById.has(id)) pending++;
-    return { read, bands, short: shortTexts.size+insufficient, notEnglish, pending, unavailable, lessReliable };
+    return { read, bands, short: shortTexts.size+insufficient, ...(excluded && {excluded}), notEnglish, pending, unavailable, lessReliable };
   }
 
   /**
@@ -612,7 +637,7 @@ export function createOrchestrator(
    *  every paragraph or on none; hovering any chip shows the whole of what its verdict read. */
   function mark(unit: Unit, v: UnitVerdict): void {
     const every = underlineScope === "all";
-    setHighlight(unit, v, every ? 0 : flagLevel(flagFrom), highlightsEnabled && (every || flagged(v.result) || v.stretches.some(s=>flagged(s.result))));
+    setHighlight(unit, v, every ? 0 : flagLevel(threshold(v.result)), highlightsEnabled && (every || flagged(v.result) || v.stretches.some(s=>flagged(s.result))));
   }
 
   // --- ownership / invalidation ----------------------------------------------------
@@ -629,6 +654,7 @@ export function createOrchestrator(
 
   /** Drop a unit everywhere: badge, underline, result, claims, observation. */
   function invalidateUnit(unit: Unit, rescanQueue?: Set<Element>): void {
+    scheduler.withdraw(unit);
     badges.remove(unit.id);
     clearHighlight(unit.id);
     observers.dropUnit(unit);
@@ -790,7 +816,7 @@ export function createOrchestrator(
     const atoms = await walk(walkRoot, { ...options, claimFilter: undefined, minWords: floor, passageStarts });
     if (signal.aborted) return [];
     const blocks = atoms.map(u => {
-      const text = detectorText(u.text);
+      const text = fittedModel(model) ? u.text : detectorText(u.text);
       return { text, sourceChars: u.text.length, words: detectorWordCount(text, floor), breakBefore: passageStarts.has(u) };
     });
     const plan = await groupPassages(blocks, floor, async texts => {
@@ -1031,7 +1057,7 @@ export function createOrchestrator(
     }
     // Confidently non-English paragraphs are settled here (browser CLD) — the daemon's
     // fastText gate would refuse them anyway, so they never cost a round trip.
-    const gate = await Promise.all(candidates.map((b) => detectUnsupported(b.text)));
+    const gate = !captureModel || fittedModel(captureModel) ? [] : await Promise.all(candidates.map((b) => detectUnsupported(b.text)));
     if (!current()) return new Map();
     candidates.forEach((b, i) => {
       const g = gate[i];
@@ -1045,25 +1071,6 @@ export function createOrchestrator(
     });
 
     if (misses.length > 0) {
-      // The chip appears in its "analyzing…" state the moment real work starts
-      // (cache hits render instantly and never flash it). Skipped in flagged-only
-      // mode — most pending chips would pop in and vanish again.
-      if (visible && displayMode === "all") {
-        for (const unitId of new Set(misses.map((b) => owners.get(b.id)))) {
-          const unit = unitId ? unitsById.get(unitId) : undefined;
-          if (!unit) continue;
-          // A pending chip is an insertion like any other: on a page that has still to
-          // hydrate it waits with the rest (see whenSafeToInsert).
-          whenSafeToInsert(() => {
-            if (!current() || !unitsById.has(unit.id) || verdictsById.has(unit.id)) return; // gone, or answered
-            try {
-              badges.renderPending(unit);
-            } catch {
-              /* detached mid-flight — purge will collect it */
-            }
-          });
-        }
-      }
       // Dedup the REQUEST by text: score each unique text once, then fan the result
       // out to every block sharing it — duplicate paragraphs each still get a badge.
       const repByKey = new Map<string, ScoreBlock>();
@@ -1084,7 +1091,21 @@ export function createOrchestrator(
           priority: lane,
           blocks: slice.map(([, rep]) => rep),
         };
-        const reply = await requestScores(req, capture.signal);
+        // A fast answer goes straight to its verdict. Only show progress for work still
+        // outstanding once the reader has had time to see it.
+        let waiting = true;
+        const pending = visible && displayMode === "all" ? setTimeout(() => whenSafeToInsert(() => {
+          if (!waiting || !current() || !visible || displayMode !== "all" || pageHidden || fling.delay()) return;
+          const unitIds = new Set(slice.flatMap(([key]) => idsByKey.get(key)!).map(id => owners.get(id)));
+          for (const id of unitIds) {
+            const unit = id && unitsById.get(id);
+            if (unit && !verdictsById.has(unit.id) && unit.container.isConnected) badges.renderPending(unit);
+          }
+        }), pendingDelayMs) : undefined;
+        const reply = await requestScores(req, capture.signal).finally(() => {
+          waiting = false;
+          clearTimeout(pending);
+        });
         if (!current()) return new Map();
         const fresh = reply.results;
         backend.heard(reply.backend);
@@ -1100,10 +1121,15 @@ export function createOrchestrator(
             : fresh.map((r) => [r.id, r] as const),
         );
         for (const [k, rep] of slice) {
-          const r = byId.get(rep.id);
-          if (!r) continue;
+          const r = byId.get(rep.id) ?? unavailableResult(rep.id);
           if (!r.degraded) cache.set(rep.text, r); // fallbacks must not outlive the outage
-          for (const id of idsByKey.get(k)!) out.set(id, { ...r, id });
+          for (const id of idsByKey.get(k)!) {
+            out.set(id, { ...r, id });
+            if (reply.backend === "refused") {
+              const unit = unitsById.get(owners.get(id)!);
+              if (unit) attempts.set(unit, retryLimit);
+            }
+          }
         }
         // Dead extension context: no future request can ever succeed. Freeze in
         // place — existing verdicts stay readable, everything else goes quiet.
@@ -1125,6 +1151,7 @@ export function createOrchestrator(
   function freeze(): void {
     if (frozen) return;
     frozen = true;
+    cancelPendingPaint();
     retireCapture();
     try {
       observers.stop();
@@ -1154,6 +1181,7 @@ export function createOrchestrator(
     pageHidden = document.visibilityState === "hidden";
     if (!pageHidden && retryPlanning && !backend.down) retryUnavailable();
     syncDispatch();
+    if (retryDue) scheduleRetry();
   }
 
   // --- daemon down / back: lib/capture/backendWatch.ts --------------------------------
@@ -1179,14 +1207,28 @@ export function createOrchestrator(
     if (started) rescan(true);
   }
 
-  /** Forget every degraded verdict and let the observers re-dispatch those units. */
-  function retryUnavailable(): void {
+  function scheduleRetry(): void {
+    retryDue = true;
+    if (retryTimer !== null || backend.down || pageHidden || frozen || !started) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (pageHidden || backend.down) return;
+      retryDue = false;
+      retryUnavailable(true);
+    }, 1500);
+  }
+
+  /** Re-enter the viewport queue so the passage the reader returned to goes first. */
+  function retryUnavailable(automatic = false): void {
     if (retryPlanning) { retryPlanning = false; rescan(); return; }
     let n = 0;
     for (const [id, v] of [...verdictsById]) {
       if (!v.result.degraded) continue;
       const unit = unitsById.get(id);
       if (!unit) continue;
+      const tried = attempts.get(unit) ?? 0;
+      if (automatic && tried >= retryLimit) continue;
+      if (automatic) attempts.set(unit, tried + 1);
       badges.remove(id);
       clearHighlight(id);
       verdictsById.delete(id);
@@ -1203,8 +1245,11 @@ export function createOrchestrator(
 
   function retryBackend(): void {
     if (!started) return;
-    if (backend.down) void backend.check(true);
-    else retryUnavailable();
+    if (!backend.down) { retryUnavailable(); return; }
+    const generation = captureGeneration;
+    void backend.check(true).then(() => {
+      if (generation === captureGeneration && started && !backend.down) retryUnavailable();
+    });
   }
 
   /** The worker pushes setup progress to paused pages
@@ -1240,13 +1285,37 @@ export function createOrchestrator(
       verdictsById.set(v.id, v);
       unit.isScored = true;
       observers.dropUnit(unit); // analyzed — stop viewport tracking
+      if (v.result.degraded && (attempts.get(unit) ?? 0) < retryLimit) scheduleRetry();
       reading.verdict(unit, v.result);
     }
     // A verdict is KNOWN the moment it arrives; PAINTING it touches the page, and on a
     // page that has still to hydrate that waits (see whenSafeToInsert). Scoring early
     // costs the page nothing, so the latency is bought back either way.
-    whenSafeToInsert(() => paint(verdicts));
+    whenSafeToInsert(() => paintAfterScroll(verdicts));
     updateToolbar();
+  }
+
+  // An answer already in flight can arrive during a fling. Count it immediately,
+  // then update the layout once the reader stops. Only retain IDs of live verdicts.
+  const waitingToPaint = new Set<string>();
+  let paintTimer: ReturnType<typeof setTimeout> | null = null;
+  function paintAfterScroll(verdicts: UnitVerdict[]): void {
+    const delay = fling.delay();
+    if (!delay && !waitingToPaint.size) { paint(verdicts); return; }
+    for (const verdict of verdicts) waitingToPaint.add(verdict.id);
+    if (paintTimer !== null) return;
+    if (delay) {
+      paintTimer = setTimeout(() => { paintTimer = null; paintAfterScroll([]); }, delay);
+      return;
+    }
+    const ready = Array.from(waitingToPaint, id => verdictsById.get(id)).filter(v => v !== undefined);
+    waitingToPaint.clear();
+    paint(ready);
+  }
+  function cancelPendingPaint(): void {
+    if (paintTimer !== null) clearTimeout(paintTimer);
+    paintTimer = null;
+    waitingToPaint.clear();
   }
 
   /** Put the verdicts on the page. Re-entrant: what it paints is decided when it runs, not
@@ -1345,7 +1414,7 @@ export function createOrchestrator(
     maxBackgroundInFlight: MAX_BACKGROUND_IN_FLIGHT,
     send,
     render,
-    backgroundDelay: () => pace?.delay() ?? 0,
+    backgroundDelay: () => Math.max(fling.delay(), pace?.delay() ?? 0),
     foregroundDelay: () => fling.delay(),
     // A prefetch pass is capped (PREFETCH_PASS): keep draining while work is left.
     onIdle: () => {
@@ -1439,6 +1508,7 @@ export function createOrchestrator(
     //    changed inside one of its parts' containers, or around one. (The scan roots below
     //    are wider — a whole feed, for a post appended to it — and every unit in a feed
     //    read anew at every post grew with the feed.)
+    const restore: UnitVerdict[] = [];
     const roots = computeScanRoots(nodes);
     const bases = nodes.flatMap((n) => {
       const el = n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
@@ -1455,8 +1525,13 @@ export function createOrchestrator(
         if (!touched) continue;
         if (currentTextOf(unit) !== unit.text) invalidateUnit(unit, seedQueue);
         else if (!opts.collect && unit.parts.some(p => underBase(p.container) &&
-          (p.container.closest('[aria-hidden="true"],[hidden]') || p.container.checkVisibility?.({ visibilityProperty: true }) === false))) {
+          ((p.container as HTMLElement).isContentEditable || p.container.closest('[aria-hidden="true"],[hidden]') || p.container.checkVisibility?.({ visibilityProperty: true }) === false))) {
           invalidateUnit(unit, seedQueue);
+        } else if (!opts.collect && visible && !badges.placed(unit.id)) {
+          // A Markdown renderer can reuse the same text nodes while replacing their
+          // siblings, including our mark. Repaint from the saved result after regrouping.
+          const verdict = verdictsById.get(unit.id);
+          if (verdict && visibleUnderMode(verdict)) restore.push(verdict);
         }
       }
     }
@@ -1485,6 +1560,7 @@ export function createOrchestrator(
       changed.push(...queue);
     }
     updateToolbar();
+    if (restore.length) whenSafeToInsert(() => paintAfterScroll(restore));
     // What a page costs us over time is the sum of THIS line: how many walks a mutation
     // burst turned into — the ones it PLANNED (bounded by MAX_SCAN_ROOTS) and the ones
     // stale claims added afterwards — and how long they took. A number that climbs with
@@ -1664,17 +1740,17 @@ export function createOrchestrator(
   /** One awaited read of every setting the first collect depends on. */
   async function readSettings(): Promise<SettingsSnapshot> {
     try {
-      const [showHighlights, scope, mode, from] = await Promise.all([
+      const [showHighlights, scope, mode, from, detectorFlagFrom] = await Promise.all([
         settings.showHighlights.getValue(),
         settings.underlineScope.getValue(),
         settings.displayMode.getValue(),
-        settings.flagFrom.getValue(),
+        settings.flagFrom.getValue(), settings.detectorFlagFrom.getValue(),
       ]);
       return {
         showHighlights,
         underlineScope: scope === "all" ? "all" : "flagged",
         displayMode: mode,
-        flagFrom: flagFromOf(from),
+        flagFrom: flagFromOf(from), detectorFlagFrom,
       };
     } catch (e) {
       // Storage throws once the extension context is invalidated (reload/update).
@@ -1692,6 +1768,7 @@ export function createOrchestrator(
     underlineScope = s.underlineScope;
     displayMode = s.displayMode;
     flagFrom = s.flagFrom;
+    detectorFlagFrom = s.detectorFlagFrom;
     setHighlightsVisible(visible);
   }
 
@@ -1703,7 +1780,13 @@ export function createOrchestrator(
       unwatchDisplay?.();
       unwatchDisplay = settings.displayMode.watch(applyDisplayMode);
       unwatchFlagFrom?.();
-      unwatchFlagFrom = settings.flagFrom.watch(applyFlagFrom);
+      const stopLegacy = settings.flagFrom.watch(applyFlagFrom);
+      const stopDetector = settings.detectorFlagFrom.watch(value => {
+        detectorFlagFrom = value;
+        repaintAll();
+        updateToolbar();
+      });
+      unwatchFlagFrom = () => { stopLegacy(); stopDetector(); };
       unwatchUnderlineScope?.();
       unwatchUnderlineScope = settings.underlineScope.watch(applyUnderlineScope);
     } catch (e) {
@@ -1741,6 +1824,7 @@ export function createOrchestrator(
   /** Underlines on or off: what is drawn at rest. A hovered chip shows its scope either way. */
   function applyHighlightSetting(v: boolean): void {
     highlightsEnabled = v;
+    badges.refreshOpenCards();
     for (const [id, verdict] of verdictsById) {
       const unit = unitsById.get(id);
       if (unit && visibleUnderMode(verdict)) {
@@ -1754,6 +1838,7 @@ export function createOrchestrator(
   }
 
   function clearAllResults(): void {
+    cancelPendingPaint();
     reading.drop();
     for (const id of unitsById.keys()) clearHighlight(id);
     badges.teardownAll();

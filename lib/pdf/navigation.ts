@@ -11,7 +11,7 @@ interface DocumentState {
 export interface PdfStatus { pdf: boolean; source: string | null; local: boolean; authorized: boolean }
 interface Dependencies {
   setting(): Promise<boolean>;
-  open(tabId: number, source: string, opts: {auto: boolean}): Promise<unknown>;
+  open(tabId: number, source: string, opts: {auto: boolean}): Promise<{ok: boolean}>;
   access?(source: string): Promise<boolean>;
 }
 /** Navigation state is independent of content scripts, including Firefox's native viewer. */
@@ -47,7 +47,10 @@ export function createPdfNavigation(deps: Dependencies) {
       const setting = wanted || await deps.setting();
       if (!await current(tabId, entry) || !shouldAutoOpen({setting, contentType: "application/pdf", protocol: source.protocol, navigationType, frame: 0, pass: entry.suppressed})) return;
       entry.wanted = false;
-      await deps.open(tabId, entry.url, {auto: !wanted});
+      // tabs.update can resolve before the reader commits. A late completion or
+      // content-script event for this PDF must not insert a second reader in history.
+      const opened = await deps.open(tabId, entry.url, {auto: !wanted});
+      if (opened.ok) entry.suppressed = true;
     } catch { /* Navigation or permission may disappear while the document loads. */ }
     finally { entry.opening = false; }
   };
@@ -129,6 +132,9 @@ export function createPdfNavigation(deps: Dependencies) {
       const entry = documents.get(tabId);
       // MIME observation establishes GET semantics. No speculative replay of POST PDFs.
       if (!entry || !samePdfSource(entry.url, source)) return;
+      // Some browsers report a history traversal to the page before the worker
+      // hears the commit. The following completion belongs to the same traversal.
+      if (navigationType === "back_forward") entry.suppressed = true;
       await attempt(tabId, entry, navigationType);
     },
     async status(tabId: number): Promise<PdfStatus> {

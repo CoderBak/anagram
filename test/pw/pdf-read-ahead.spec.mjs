@@ -102,6 +102,22 @@ async function openTall(context, url) {
   return page;
 }
 
+test("the page where a reader stops after repeated PDF jumps gets its complete verdicts", async ({ context, tall, nativeHost }) => {
+  nativeHost.setState({ latency: [250, 350] });
+  const page = await openTall(context, tall);
+  await page.evaluate(async () => {
+    for (const n of [28, 3, 24, 4, 19, 6, 25]) {
+      window.PDFViewerApplication.page = n;
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }
+  });
+  // With 250–350 ms fixture responses the stopped page should take a few model
+  // turns even if all seven jumps happened while read-ahead was busy.
+  await expect.poll(() => pageRead(page, 25), { timeout: 6000, intervals: [75] }).toBe(true);
+  await visitPdfPage(page, 3);
+  await expect.poll(() => pageRead(page, 3), { timeout: 6000, intervals: [75] }).toBe(true);
+});
+
 test("with nothing scrolled, the menu's report comes to cover every page, its list goes to a page never drawn, and a far page's chips cost no request", async ({ context, tall, nativeHost }) => {
   test.setTimeout(150_000);
   const page = await openTall(context, tall);

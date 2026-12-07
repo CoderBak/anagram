@@ -34,13 +34,13 @@ import type { Unit } from "../types";
 import { MARK_ATTR } from "../types";
 import type { UnitVerdict } from "../capture/windows";
 import { messageLocale, t } from "../i18n";
-import { resultLevel, band, bandLabel, isNoVerdict, languageName, type Band } from "./band";
+import { resultLevel, band, bandLabel, isNoVerdict, detectedLanguage, type Band } from "./band";
 import { formatScore } from "./score";
 import { clearActiveUnit, setActiveUnit } from "./highlight";
 import { countWords, hasLetters, unitParagraphs } from "../dom/text";
 import { CLIP_MAX_VIEWPORT_SHARE, CLIP_MIN_HIDDEN_PX, NEVER_CLIPPED_TAGS } from "../dom/style";
-import { coverageNote, shortTextNote, windowScores, windowReadout } from "./coverage";
-import { sentenceDetailsHtml, distributionHtml, placeMarkers, swatchHtml, unsureNote } from "./dist";
+import { coverageNote, shortTextNote, windowReadout } from "./coverage";
+import { appendMarkedText, cardHeading, cardRow, distributionHtml, placeMarkers, unsureNote } from "./dist";
 import { levelOf } from "./scale";
 import { BADGE_CSS, FLASH_PULSE_MS, FLASH_PULSES } from "./badge.css";
 import { isDarkContext } from "./theme";
@@ -54,6 +54,7 @@ export interface BadgeLayer {
   placed(id: string): boolean;
   /** Show/hide all badges without removing them (instant toggle, keeps results). */
   setVisible(visible: boolean): void;
+  refreshOpenCards(): void;
   /** Forget cached background verdicts (site theme toggled; used by Rescan). */
   resetTheme(): void;
   /** Briefly pulse a badge (toolbar result jump target). */
@@ -87,11 +88,33 @@ export interface BadgeLayerOptions {
   /** A chip's card was shown (hovered or pinned), let go, or the chip clicked: for the
    *  reading statistics, which keep how the verdicts were looked at where the reader asked. */
   onCard?: (unitId: string, what: "card" | "cardClosed" | "chipClick") => void;
+  /** Retrieve the passage for an open card when its in-page underlines are disabled. */
+  markedText?: (unitId: string) => { text: string; verdict: UnitVerdict } | undefined;
 }
 
 export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
   installOutsideCloser();
   const hosts = new Map<string, HTMLElement>();
+  let tabStop: HTMLButtonElement | null = null;
+  function selectMark(button: HTMLButtonElement | null): void {
+    if (tabStop === button) return;
+    if (tabStop) tabStop.tabIndex = -1;
+    tabStop = button;
+    if (button) button.tabIndex = 0;
+  }
+  function markButton(host: HTMLElement) {
+    return rootOf(host)?.querySelector<HTMLButtonElement>(".hit-area");
+  }
+  function navigable(host: HTMLElement): boolean {
+    return host.isConnected && !host.inert && !host.classList.contains("pg-hidden");
+  }
+  function repairTabStop(preferred?: HTMLElement): void {
+    if (!visible) { selectMark(null); return; }
+    if (tabStop?.isConnected && navigable((tabStop.getRootNode() as ShadowRoot).host as HTMLElement)) return;
+    const host = preferred && navigable(preferred) ? preferred : [...hosts.values()].find(navigable);
+    selectMark(host ? markButton(host) ?? null : null);
+  }
+
   // Dark-context verdict per container (invalidated via resetTheme on Rescan).
   let darkCache = new WeakMap<Element, boolean>();
   let visible = true;
@@ -159,7 +182,10 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
   function retire(g: ClipGroup): void {
     g.io.disconnect();
     g.ro.disconnect();
-    for (const id of g.chips.keys()) groupOfUnit.delete(id);
+    for (const [id, chip] of g.chips) {
+      groupOfUnit.delete(id);
+      chip.host.inert = false;
+    }
     g.chips.clear();
     g.parked = null;
     groups.delete(g.box);
@@ -172,7 +198,10 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     const g = groupOfUnit.get(id);
     if (!g) return;
     const chip = g.chips.get(id);
-    if (chip) g.io.unobserve(chip.host);
+    if (chip) {
+      g.io.unobserve(chip.host);
+      chip.host.inert = false;
+    }
     g.chips.delete(id);
     groupOfUnit.delete(id);
     const wasParked = g.parked === id;
@@ -236,6 +265,7 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     g: ClipGroup;
     parked: string | null;
     gone: Set<string>;
+    hidden: Set<string>;
   }
 
   function planFor(g: ClipGroup): ClipPlan | null {
@@ -260,6 +290,7 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     g.sig = sig;
     const band = g.box.getBoundingClientRect().bottom - 1;
     const gone = new Set<string>();
+    const hidden = new Set<string>();
     let first: { id: string; at: ChildNode } | null = null;
     for (const [id, chip] of g.chips) {
       if (!chip.at.isConnected || !g.box.contains(chip.at)) {
@@ -271,17 +302,30 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
       // A node with no box of its own (a collapsed whitespace node, a hidden subtree) says
       // nothing about where it is drawn; leave such a chip at its anchor.
       if (!end || (end.width === 0 && end.height === 0) || end.top < band) continue;
+      hidden.add(id);
       if (!first || precedes(chip.at, first.at)) first = { id, at: chip.at };
     }
-    return { g, parked: first ? first.id : null, gone };
+    return { g, parked: first ? first.id : null, gone, hidden };
+  }
+
+  function setClipped(host: HTMLElement, clipped: boolean): void {
+    if (host.inert === clipped) return;
+    if (clipped && !cardOf(host)?.inert) hideCard(host);
+    host.inert = clipped;
   }
 
   function apply(plan: ClipPlan): void {
     const g = plan.g;
     g.parked = plan.parked;
+    const parked = g.parked ? g.chips.get(g.parked)?.host : undefined;
+    let refocus: HTMLElement | undefined;
     for (const [id, chip] of g.chips) {
       if (plan.gone.has(id)) continue;
       const target: ChildNode = id === g.parked ? g.box : chip.at;
+      const clipped = id !== g.parked && plan.hidden.has(id);
+      if ((clipped || chip.host.previousSibling !== target) && rootOf(chip.host)?.activeElement)
+        refocus = clipped ? parked : chip.host;
+      setClipped(chip.host, clipped);
       if (chip.host.previousSibling !== target) {
         target.after(chip.host);
         g.sig = ""; // the box holds different content now: measure it again when next woken
@@ -292,6 +336,8 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
       else g.io.observe(chip.host);
     }
     for (const id of plan.gone) leaveGroup(id);
+    repairTabStop(parked);
+    if (refocus && navigable(refocus)) markButton(refocus)?.focus({preventScroll: true});
   }
 
   /**
@@ -307,16 +353,21 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     if (!chip) return;
     const held = g.parked && g.parked !== id ? g.chips.get(g.parked) : null;
     if (hidden && (!held || precedes(chip.at, held.at))) {
+      const hadFocus = held && rootOf(held.host)?.activeElement;
       if (held) {
         // An earlier paragraph takes the slot; the one that held it goes back to its own
         // last word, which is out of sight until the reader opens the post.
+        setClipped(held.host, true);
         held.at.after(held.host);
         g.io.observe(held.host);
       }
       g.parked = id;
       g.box.after(chip.host);
       g.io.unobserve(chip.host);
+      repairTabStop(chip.host);
+      if (hadFocus && visible) markButton(chip.host)?.focus({preventScroll: true});
     } else {
+      setClipped(chip.host, hidden);
       g.io.observe(chip.host);
     }
     g.sig = ""; // the box holds one more chip than it did: measure it again when next woken
@@ -385,9 +436,28 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     // text it covers shows when the chip is hovered (every paragraph it read is tinted) and
     // in the card ("Paragraphs read together").
     // Unsupported language → the detected code ("zh"), never a number.
-    num.textContent = b === "short" ? "—" : b === "unknown" ? "?" : b === "unsupported" ? (result.lang ?? "n/a") : score;
+    num.textContent = b === "short" || b === "inapplicable" ? "—" : b === "unknown" ? bandLabel(b) : b === "unsupported" ? (result.lang ?? "n/a") : score;
 
-    renderCard(root.querySelector(".card") as HTMLElement, unit, verdict, b, score);
+    const button = markButton(host)!;
+    button.setAttribute("aria-label", t("inspectPassage", isNoVerdict(b) ? bandLabel(b) : bandLabel(b) + " " + score));
+    repairTabStop(host);
+    renderCard(root.querySelector(".card") as HTMLElement, unit, verdict, b);
+    if (_floating.has(host)) updateExcerpt(host, unit.id);
+  }
+
+  function updateExcerpt(host: HTMLElement, id: string): void {
+    const card = cardOf(host);
+    if (!card || !options.markedText) return;
+    const passage = options.markedText(id);
+    const detail = card.querySelector(".excerpt");
+    if (!passage) {
+      if (detail?.contains(rootOf(host)?.activeElement ?? null)) card.focus({preventScroll: true});
+      detail?.remove();
+    } else if (!detail) appendMarkedText(card, passage.text, passage.verdict);
+  }
+
+  function refreshOpenCards(): void {
+    for (const [id, host] of hosts) if (_floating.has(host)) updateExcerpt(host, id);
   }
 
   function renderPending(unit: Unit): void {
@@ -401,7 +471,7 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     pill.className = "pill band-unknown pending";
     (root.querySelector(".num") as HTMLElement).textContent = "…";
     (root.querySelector(".card") as HTMLElement).innerHTML =
-      `<div class="foot alone">${t("cardPending")}</div>`;
+      `<div class="foot">${t("cardPending")}</div>`;
   }
 
   function buildHost(id: string): HTMLElement {
@@ -422,15 +492,18 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
       closeOpenCard();
       options.onCard?.(id, "chipClick");
       if (opening) {
+        updateExcerpt(host, id);
         showCard(host);
         card.classList.add("open"); // pinned
         _openCardHost = host;
         setActiveUnit(id);
+        if (e.detail === 0 && shadow.activeElement === hitArea) card.focus({ preventScroll: true });
       }
     });
     // Hover shows the card and lights up everything this unit was read from; leaving
     // hides the card and puts the marks back unless the card is pinned.
     host.addEventListener("mouseenter", () => {
+      updateExcerpt(host, id);
       showCard(host);
       setActiveUnit(id);
       options.onCard?.(id, "card");
@@ -461,19 +534,46 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     const num = document.createElement("span");
     num.className = "num";
     pill.append(dot, num);
+    const hitArea = document.createElement("button");
+    hitArea.type = "button";
+    hitArea.tabIndex = -1;
+    hitArea.className = "hit-area";
+    hitArea.setAttribute("aria-label", t("cardPending"));
+    hitArea.setAttribute("aria-description", t("passageKeys"));
+    hitArea.setAttribute("aria-expanded", "false");
+    hitArea.setAttribute("aria-controls", "verdict");
+    hitArea.addEventListener("mousedown", event => event.preventDefault()); // A pointer click keeps the reader’s caret.
+    hitArea.addEventListener("focus", () => selectMark(hitArea));
+    hitArea.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") { event.stopPropagation(); return; }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const marks = [...hosts.values()].filter(navigable);
+      marks.sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1);
+      const index = marks.indexOf(host);
+      if (index >= 0) {
+        const next = marks[(index + (event.key === "ArrowDown" ? 1 : -1) + marks.length) % marks.length]!;
+        markButton(next)?.focus();
+      }
+    });
 
     const card = document.createElement("div");
     card.className = "card";
     card.lang = pill.lang;
+    card.id = "verdict";
+    card.tabIndex = -1;
+    card.setAttribute("role", "group");
+    card.setAttribute("aria-label", t("passageVerdict"));
     card.inert = true;
     card.addEventListener("focusout", (event) => {
       if (event.relatedTarget instanceof Node && card.contains(event.relatedTarget)) return;
-      if (!host.matches(":hover")) dismissTransient();
+      if (_openCardHost === host && event.relatedTarget !== hitArea) hideCard(host);
+      else if (!host.matches(":hover")) dismissTransient();
     });
     card.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !card.inert) hideCard(host);
     });
-    // Inside the closed shadow root we can identify the summary and keep its native toggle.
     card.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!(e.target instanceof Element && e.target.closest("summary"))) e.preventDefault();
@@ -481,7 +581,9 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     // Top layer where available (Chrome 114+, Firefox 125+): immune to clipping.
     if ("showPopover" in card) card.setAttribute("popover", "manual");
 
-    shadow.append(pill, card);
+    hitArea.lang = pill.lang;
+    hitArea.append(pill);
+    shadow.append(hitArea, card);
     return host;
   }
 
@@ -490,57 +592,36 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     unit: Unit,
     verdict: UnitVerdict,
     b: Band,
-    score: string,
   ): void {
     const result = verdict.result;
-    const row = (k: string, v: string, cls = "") =>
-      `<div class="row${cls}"><span class="k">${k}</span><span class="v">${v}</span></div>`;
-    const paragraphs = unitParagraphs(unit);
-    const partsRow = paragraphs > 1 ? row(t("cardPartsTogether"), `${paragraphs}`) : "";
-
-    // The model's whole 4-way distribution is the honest part of the readout. Skip
-    // it for "unknown" — a flat gray bar reads as data when the message is "no answer".
-    const dist = isNoVerdict(b) ? "" : distributionHtml(result)+sentenceDetailsHtml(verdict);
-    // Coverage, honestly. "Words" is the whole unit. A unit read in one pass says nothing
-    // more; one read in several passes shows each pass's own number, in reading order, next to
-    // the aggregate above; and "Scored: first N words" is left for the one case in which
-    // the model really saw less than the unit — a text past the pass cap.
     const read = isNoVerdict(b) ? null : windowReadout(verdict);
     const last = verdict.windows[verdict.windows.length - 1];
-    const coverageRows = isNoVerdict(b)
-      ? ""
-      : (read ? row(t("cardWindows", read.count), windowScores(read), " wins") : "") +
-        (verdict.unreadChars > 0 && last
-          ? row(t("cardScored"), t("cardFirstWords", countWords(unit.text.slice(0, last.end))))
-          : "") +
-        (read && read.cutShort > 0 ? row(t("cardWindowsCut"), t("cardOfCount", read.cutShort, read.count)) : "") +
-        (read && read.skipped > 0 ? row(t("cardWindowsSkipped"), t("cardOfCount", read.skipped, read.count)) : "");
+    const scoredWords = !isNoVerdict(b) && verdict.unreadChars > 0 && last
+      ? cardRow(t("cardScored"), t("cardFirstWords", countWords(unit.text.slice(0, last.end))))
+      : "";
     // Formula-heavy prose was scored with holes where the math was — say so.
-    const formulaRow = !isNoVerdict(b) && unit.formulas > 0 ? row(t("cardFormulas"), `${unit.formulas}`) : "";
+    const formulaRow = !isNoVerdict(b) && unit.formulas > 0 ? cardRow(t("cardFormulas"), `${unit.formulas}`) : "";
     const langRow =
       b === "unsupported"
-        ? row(t("cardDetectedLang"), `${languageName(result.lang)}, ${Math.round((result.lang_prob ?? 0) * 100)}%`)
+        ? cardRow(t("cardDetectedLang"), detectedLanguage(result))
         : "";
     const foot =
-      b === "unknown"
-        ? t("cardFootUnavailable")
-        : b === "unsupported"
-          ? t("cardFootUnsupported")
-          : coverageNote(verdict, "paragraph", unit.text).trim();
+      b === "unsupported" ? t("cardFootUnsupported")
+        : b === "unknown" ? "" : coverageNote(verdict, "paragraph", unit.text).trim();
     const short = isNoVerdict(b) || result.probs.length===3 ? "" : shortTextNote(unit.wordCount);
     const unsure = isNoVerdict(b) ? "" : unsureNote(verdict);
+    const copyButton = `<button type="button" class="act copy"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g class="sheets"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v13h5"/></g><path class="check" d="m4 12 5 5L20 6"/></svg><span hidden></span></button>`;
+    const heading = b === "unknown"
+      ? `<div class="head retry"><span class="verdict band-unknown">${bandLabel(b)}</span><span class="foot">${t("cardFootUnavailable")}</span>${copyButton}</div>`
+      : cardHeading(b, unit.wordCount, copyButton, result);
     card.innerHTML =
-      `<div class="head"><span class="verdict band-${b}">${isNoVerdict(b) ? "" : swatchHtml(result)}${bandLabel(b)}</span>` +
-      `<span class="big" title="${t("cardScaleTitle")}">${isNoVerdict(b) ? "—" : score}</span></div>` +
+      heading +
       (unsure ? `<div class="unsure">${unsure}</div>` : "") +
       (short ? `<div class="short">${short}</div>` : "") +
-      dist +
+      (isNoVerdict(b) ? "" : distributionHtml(result, read, unitParagraphs(unit))) +
       langRow +
-      partsRow +
-      coverageRows +
+      scoredWords +
       formulaRow +
-      `<div class="actions">` + row(t("cardWords"), `${unit.wordCount}`) +
-      `<button type="button" class="act copy"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g class="sheets"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v13h5"/></g><path class="check" d="m4 12 5 5L20 6"/></svg><span hidden></span></button></div>` +
       (foot ? `<div class="foot">${foot}</div>` : "") +
       `<span class="caret"></span>`;
     placeMarkers(card);
@@ -583,14 +664,17 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     host.remove();
     hosts.delete(id);
     leaveGroup(id);
+    if (tabStop === markButton(host)) repairTabStop();
   }
 
   function setVisible(v: boolean): void {
+    if (visible === v) return;
     visible = v;
     for (const host of hosts.values()) {
       if (!v && !cardOf(host)?.inert) hideCard(host);
       host.classList.toggle("pg-hidden", !v);
     }
+    repairTabStop();
   }
 
   function resetTheme(): void {
@@ -620,6 +704,7 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
       host.remove();
     }
     hosts.clear();
+    tabStop = null;
     unschedule();
     for (const g of [...liveGroups]) retire(g);
     groupOfUnit.clear();
@@ -627,7 +712,7 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     _openCardHost = null;
   }
 
-  return { render, renderPending, remove, placed, setVisible, resetTheme, flash, teardownAll };
+  return { render, renderPending, remove, placed, setVisible, refreshOpenCards, resetTheme, flash, teardownAll };
 }
 
 /** Copy with execCommand fallback (Clipboard API can be permission-blocked). */
@@ -683,7 +768,15 @@ function installOutsideCloser(): void {
   document.addEventListener(
     "keydown",
     (e) => {
-      if (e.key === "Escape" && _openCardHost) hideCard(_openCardHost);
+      if (e.key !== "Escape" || !_openCardHost) return;
+      const host = _openCardHost;
+      const root = rootOf(host);
+      const hadFocus = !!root?.activeElement;
+      hideCard(host);
+      if (hadFocus) {
+        root?.querySelector<HTMLButtonElement>(".hit-area")?.focus({preventScroll: true});
+        e.stopPropagation();
+      }
     },
     true,
   );
@@ -720,6 +813,7 @@ function showCard(host: HTMLElement): void {
     card.classList.add("showing");
   }
   card.inert = false;
+  rootOf(host)?.querySelector(".hit-area")?.setAttribute("aria-expanded", "true");
   startFloating(host); // after showing: a display:none popover has no size to measure
 }
 
@@ -743,6 +837,8 @@ function hideCard(host: HTMLElement): void {
     card.classList.remove("showing");
   }
   card.inert = true;
+  card.querySelector(".excerpt")?.remove();
+  rootOf(host)?.querySelector(".hit-area")?.setAttribute("aria-expanded", "false");
 }
 
 /** Place the card once: above the chip, flipped below when that would leave the
@@ -752,11 +848,11 @@ function hideCard(host: HTMLElement): void {
  *  nothing and is hidden. */
 function positionCard(host: HTMLElement): void {
   const root = rootOf(host);
-  const pill = root?.querySelector(".pill") as HTMLElement | null;
+  const target = root?.querySelector(".hit-area");
   const card = root?.querySelector(".card") as HTMLElement | null;
-  if (!pill || !card) return;
+  if (!target || !card) return;
   const caret = card.querySelector(".caret") as HTMLElement | null;
-  void computePosition(pill, card, {
+  void computePosition(target, card, {
     placement: "top",
     // Top-layer elements are positioned against the viewport; the fallback card is
     // positioned inside the host.
@@ -783,10 +879,10 @@ function positionCard(host: HTMLElement): void {
 function startFloating(host: HTMLElement): void {
   if (_floating.has(host)) return;
   const root = rootOf(host);
-  const pill = root?.querySelector(".pill");
+  const target = root?.querySelector(".hit-area");
   const card = root?.querySelector(".card") as HTMLElement | null;
-  if (!pill || !card) return;
-  _floating.set(host, autoUpdate(pill, card, () => positionCard(host)));
+  if (!target || !card) return;
+  _floating.set(host, autoUpdate(target, card, () => positionCard(host)));
 }
 
 function stopFloating(host: HTMLElement): void {

@@ -81,4 +81,4 @@ class QwenDetectorSession:
         hidden = floats(self.embedding[np.tile(ids, 2)])
         for layer in self.layers[:-1]:
             hidden, = layer.run(["result"], {"hidden": hidden})
-        return self.layers[-1].run(["token", "segment", "mixed"], {"hidden": hidden[len(ids):]})
+        return self.layers[-1].run(["token", "segment", "mixed"], {"hidden": hidden})

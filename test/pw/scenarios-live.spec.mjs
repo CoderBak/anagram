@@ -13,8 +13,9 @@ const LIVE = [
   // Two chips: the abstract's 65-word paragraph, under the 75-word floor, is read with the one before it.
   { name: "hf-paper", url: "https://huggingface.co/papers/2606.12385", min: 2, chromeMax: 0 },
   { name: "wiki-en", url: "https://en.wikipedia.org/wiki/Alan_Turing", min: 10, chromeMax: 0 },
-  { name: "wiki-ar-rtl", url: "https://ar.wikipedia.org/wiki/%D8%A2%D9%84%D8%A7%D9%86_%D8%AA%D9%88%D8%B1%D9%86%D8%BA", min: 3 },
-  { name: "wiki-ja-cjk", url: "https://ja.wikipedia.org/wiki/%E3%82%A2%E3%83%A9%E3%83%B3%E3%83%BB%E3%83%81%E3%83%A5%E3%83%BC%E3%83%AA%E3%83%B3%E3%82%B0", min: 3 },
+  { name: "wiki-ar-rtl", url: "https://ar.wikipedia.org/wiki/%D8%A2%D9%84%D8%A7%D9%86_%D8%AA%D9%88%D8%B1%D9%86%D8%BA", minUnsupported: 3 },
+  { name: "wiki-ja-cjk", url: "https://ja.wikipedia.org/wiki/%E3%82%A2%E3%83%A9%E3%83%B3%E3%83%BB%E3%83%81%E3%83%A5%E3%83%BC%E3%83%AA%E3%83%B3%E3%82%B0", minUnsupported: 3 },
+  { name: "chatgpt-shared-conversation", url: "https://chatgpt.com/share/68f124d4-30b4-8005-b2d9-fcb64fc1e4ea", min: 1, noPre: true },
   { name: "mdn", url: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview", min: 5, chromeMax: 0 },
   { name: "paulgraham", url: "https://www.paulgraham.com/greatwork.html", min: 50 },
   { name: "arxiv-abs", url: "https://arxiv.org/abs/2301.10226", min: 1 },
@@ -27,14 +28,15 @@ const LIVE = [
 ];
 
 for (const site of LIVE) {
-  test(site.name, async ({ page }) => {
+  test(site.name, async ({ page, tell }) => {
     const extErrors = [];
     page.on("console", (m) => {
       const u = m.location()?.url ?? "";
       if (m.type() === "error" && u.startsWith("chrome-extension://") && !u.startsWith("chrome-extension://invalid")) extErrors.push(m.text().slice(0, 140));
     });
-    const loaded = await page.goto(site.url, { waitUntil: "domcontentloaded", timeout: 30_000 }).then(() => true, () => false);
-    test.skip(!loaded, "the site did not load: network");
+    const response = await page.goto(site.url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
+    test.skip(!response, "the site did not load: network");
+    test.skip(!response.ok(), `the site returned HTTP ${response.status()}`);
     // Anti-bot interstitials (Cloudflare "Verifying you are human", "Just a moment…") carry no prose.
     const botWall = await page
       .evaluate(() => /verifying you are human|just a moment|attention required|checking your browser/i.test(document.title + " " + (document.body?.innerText ?? "").slice(0, 600)))
@@ -51,6 +53,12 @@ for (const site of LIVE) {
       }
       scrollTo(0, 0);
     }).catch(() => {});
+    if (site.minUnsupported !== undefined) {
+      // The English detector skips these passages. Check the count the popup receives
+      // so an inactive extension cannot pass just because the article has no chips.
+      await expect.poll(async () => (await tell(page, { action: "getTabState" }))?.unsupported,
+        { message: `${site.name} passages skipped by language` }).toBeGreaterThanOrEqual(site.minUnsupported);
+    }
     let last = -1;
     await expect
       .poll(async () => {

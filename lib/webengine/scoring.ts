@@ -90,7 +90,7 @@ export function pad(rows: number[][], padId: number): { inputIds: number[][]; at
 
 /** scoring.score_texts: one result per text, in the order given. */
 export async function scoreTexts(backend: Backend, tokenizer: Tokenizer, texts: string[], signal?: AbortSignal,
-  beforePass = signal ? yieldToMessages : undefined): Promise<Scored[]> {
+  runPass?: (work: () => Promise<Float32Array>) => Promise<Float32Array>): Promise<Scored[]> {
   const cleaned = texts.map(cleanText);
   if (cleaned.length === 0) return [];
   const allIds = cleaned.map((text) => tokenizer.encode(text, true));
@@ -100,7 +100,7 @@ export async function scoreTexts(backend: Backend, tokenizer: Tokenizer, texts: 
   const out: Scored[] = new Array(texts.length);
   const widths = order.map((i) => Math.min(lengths[i]!, MAX_LENGTH));
   for (const [start, end] of passes(widths, backend.batchSize ?? BATCH_SIZE, backend.passTokens ?? PASS_TOKENS)) {
-    if (beforePass) await beforePass();
+    if (signal && !runPass) await yieldToMessages();
     signal?.throwIfAborted();
     const chunk = order.slice(start, end);
     // `order`, and so every `i` below, holds the indices of `allIds` and `lengths`.
@@ -109,7 +109,8 @@ export async function scoreTexts(backend: Backend, tokenizer: Tokenizer, texts: 
       return ids.length <= MAX_LENGTH ? ids : [...ids.slice(0, MAX_LENGTH - 1), eos];
     });
     const { inputIds, attentionMask } = pad(rows, tokenizer.padId);
-    const logits = await backend.logits(inputIds, attentionMask, signal);
+    const forward = () => backend.logits(inputIds, attentionMask, signal);
+    const logits = await (runPass ? runPass(forward) : forward());
     if (logits.length !== chunk.length * N_BUCKETS || !logits.every(Number.isFinite)) throw new Error("runtime returned invalid EditLens logits");
     chunk.forEach((i, row) => {
       const p = softmax(logits.subarray(row * N_BUCKETS, (row + 1) * N_BUCKETS));

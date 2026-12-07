@@ -1,5 +1,5 @@
 import { labeledCharacterBucket } from "../detectorFormat";
-import {normalizeDetector} from "../webengine/detectorScore";
+import {normalizeDetector, trimDetectorWhitespace} from "../webengine/detectorScore";
 // lib/capture/windows.ts — reading a long text completely, in passes that overlap by half.
 //
 // EditLens reads 512 tokens and the engine cuts whatever is longer, so a long paragraph
@@ -393,10 +393,10 @@ export function isScoredWindow(w: WindowVerdict): boolean {
  */
 export function meanVerdict(id: string, parts: readonly { result: ScoreResult; chars: number }[]): ScoreResult | null {
   const scored = parts.filter((p) => !p.result.degraded && !p.result.unsupported && !p.result.insufficient && p.chars > 0);
-  const weight = scored.reduce((n, p) => n + p.chars, 0);
+  const weight = scored.reduce((n, p) => n + (p.result.labeledChars ?? p.chars), 0);
   if (weight === 0) return null;
   const probs = new Array<number>(scored[0]!.result.probs.length).fill(0);
-  for (const p of scored) for (let i = 0; i < probs.length; i++) probs[i]! += (p.result.probs[i] ?? 0) * p.chars / weight;
+  for (const p of scored) for (let i = 0; i < probs.length; i++) probs[i]! += (p.result.probs[i] ?? 0) * (p.result.labeledChars ?? p.chars) / weight;
   return resultOf(id, probs, scored.map(p => p.result));
 }
 
@@ -410,10 +410,12 @@ function resultOf(id: string, probs: number[], sources: ScoreResult[]): ScoreRes
   return { id, bucket, probs, score: probs.reduce((acc, p, i) => acc + p * i, 0) / (probs.length - 1) };
 }
 
+// An em dash and an en dash following punctuation gain a leading space in detector
+// normalization. Match the corresponding source edge without changing its UTF-16 offset.
 function sentenceSpans(text: string): TextSpan[] {
   const spans: TextSpan[] = [];
   let start = 0;
-  for (const match of text.matchAll(/[.!?…]+["'”’)\]]*(?=\s|$)|\n\s*\n/gu)) {
+  for (const match of text.matchAll(/[.!?…]+["'“”„″‘’‚′)\]]*(?=[\p{White_Space}\u001c-\u001f—–]|$)|\n[\p{White_Space}\u001c-\u001f]*\n/gu)) {
     const end = match.index + match[0].length;
     spans.push({ start, end });
     start = end;
@@ -422,24 +424,59 @@ function sentenceSpans(text: string): TextSpan[] {
   return spans;
 }
 
+/** Keep original UTF-16 offsets when cleaning removes an invisible character, a
+ * paragraph break against a dash, or punctuation inside omitted markup. Only paint
+ * a source range if it reproduces the entire sentence the decoder labeled. */
+function sourceLabelSpans(raw: string, labels: readonly {text: string}[]): TextSpan[] {
+  const clean = (from: number, to: number) => normalizeDetector(detectorText(raw.slice(from, to)));
+  const spans = sentenceSpans(raw).filter(s => trimDetectorWhitespace(raw.slice(s.start, s.end)));
+  if (spans.length === labels.length && spans.every((s, i) => clean(s.start, s.end) === labels[i]!.text)) return spans;
+  if (!labels.length) return [];
+
+  const mapped: TextSpan[] = [];
+  let start = 0;
+  // Pathological punctuation must not turn this fallback into quadratic work.
+  let remaining = 8 * raw.length;
+  for (const match of raw.matchAll(/[.!?…]+["'“”„″‘’‚′)\]\p{Cf}]*|\n[\p{White_Space}\u001c-\u001f]*\n/gu)) {
+    if (mapped.length === labels.length - 1) break;
+    const end = match.index + match[0].length;
+    remaining -= end - start;
+    if (remaining < 0) return [];
+    if (clean(start, end) === labels[mapped.length]!.text) {
+      mapped.push({start, end});
+      start = end;
+    }
+  }
+  if (mapped.length !== labels.length - 1 || clean(start, raw.length) !== labels[mapped.length]!.text) return [];
+  mapped.push({start, end: raw.length});
+  return mapped;
+}
+
 /** Both released tokenizers can give a paragraph separator its own token. The decoder
  * then returns a label for that whitespace too. Only paint text we can match in full. */
 function sentenceStretches(source: string, pass: WindowVerdict): WindowVerdict[] {
+  if (pass.result.sourceRanges) {
+    return pass.result.sourceRanges.flatMap(([a,b,bucket]) => {
+      if (a<0 || b<=a || b>pass.end-pass.start) return [];
+      const probs=[0,0,0]; probs[bucket]=1;
+      return [{start:pass.start+a,end:pass.start+b,result:{id:pass.result.id,bucket,probs,score:bucket/2,
+        documentFractionBasis:pass.result.documentFractionBasis}}];
+    });
+  }
   const labels = pass.result.sentenceLabels;
   if (!labels?.length) return [pass];
   const raw = source.slice(pass.start, pass.end);
   const analyzed = normalizeDetector(detectorText(raw));
   const decoded = sentenceSpans(analyzed);
-  const sourceSpans = sentenceSpans(raw).filter(s => raw.slice(s.start, s.end).trim());
-  const labeled = decoded.length === labels.length ? decoded : decoded.filter(s => analyzed.slice(s.start, s.end).trim());
+  const labeled = decoded.length === labels.length ? decoded : decoded.filter(s => trimDetectorWhitespace(analyzed.slice(s.start, s.end)));
   if (labeled.length !== labels.length) return [];
-  const matches = labeled.map((span, i) => ({ text: analyzed.slice(span.start, span.end).trim(), bucket: labels[i]! }))
+  const matches = labeled.map((span, i) => ({ text: trimDetectorWhitespace(analyzed.slice(span.start, span.end)), bucket: labels[i]! }))
     .filter(match => match.text);
+  const sourceSpans = sourceLabelSpans(raw, matches);
   if (matches.length !== sourceSpans.length) return [];
   const out: WindowVerdict[] = [];
   for (let i = 0; i < matches.length; i++) {
-    const { text, bucket } = matches[i]!, span = sourceSpans[i]!;
-    if (normalizeDetector(detectorText(raw.slice(span.start, span.end))) !== text) return [];
+    const { bucket } = matches[i]!, span = sourceSpans[i]!;
     const probs = [0, 0, 0];
     probs[bucket] = 1;
     out.push({ start: pass.start + span.start, end: pass.start + span.end,
@@ -504,16 +541,16 @@ export function unitVerdict(id: string, textLength: number, windows: WindowVerdi
   // Remove it from the card and report as well as from the page highlights.
   if (source?.includes("\n\n")) windows = windows.map(w => {
     const labels = w.result.sentenceLabels;
-    if (!labels || !source.slice(w.start, w.end).includes("\n\n")) return w;
+    if (w.result.preprocessing || !labels || !source.slice(w.start, w.end).includes("\n\n")) return w;
     const text = normalizeDetector(detectorText(source.slice(w.start, w.end)));
     const spans = sentenceSpans(text);
     if (spans.length !== labels.length) return w;
-    const visible = labels.filter((_, i) => text.slice(spans[i]!.start, spans[i]!.end).trim());
+    const visible = labels.filter((_, i) => trimDetectorWhitespace(text.slice(spans[i]!.start, spans[i]!.end)));
     return visible.length === labels.length ? w : { ...w, result: { ...w.result, sentenceLabels: visible } };
   });
   const unreadChars = Math.max(0, textLength - windows.reduce((end, w) => Math.max(end, w.end), 0));
   const done = (result: ScoreResult, stretches: WindowVerdict[] = []): UnitVerdict => {
-    if (source && stretches.length && windows.some(w=>w.result.sentenceLabels?.length)) {
+    if (source && stretches.length && windows.some(w=>w.result.sourceRanges || w.result.sentenceLabels?.length)) {
       const scored=windows.filter(isScoredWindow);
       // Detector transport pieces are disjoint and already in source order.
       stretches = scored.flatMap(w => sentenceStretches(source, w));
@@ -533,7 +570,7 @@ export function unitVerdict(id: string, textLength: number, windows: WindowVerdi
   const probs = new Array<number>(scored[0]!.result.probs.length).fill(0);
   let weight = 0;
   for (const st of stretches) {
-    const len = st.end - st.start;
+    const len = st.result.labeledChars ?? st.end - st.start;
     weight += len;
     for (let i = 0; i < probs.length; i++) probs[i]! += (st.result.probs[i] ?? 0) * len;
   }
@@ -711,12 +748,16 @@ export async function readInWindows(
 
 /** The current detector owns token overlap and decodes sentences across the whole passage.
  * Only the wire limit can force a new passage. Keep offsets in the original string. */
-export async function readDetectorPassages(items: Readable[], scoreBlocks: ScoreBlocks): Promise<Map<string, WindowVerdict[]>> {
+export async function readDetectorPassages(items: Readable[], scoreBlocks: ScoreBlocks, fitted=false): Promise<Map<string, WindowVerdict[]>> {
   const limit = CONTRACT_LIMITS.text_chars;
   const slots: Slot[] = [];
   for (const owner of items) {
     const source = owner.text;
     const stop = readEnd(source);
+    if (fitted) {
+      slots.push({owner,span:{start:0,end:stop},block:{id:owner.id,text:source.slice(0,stop),fitted:true}});
+      continue;
+    }
     const whole = detectorText(source.slice(0, stop));
     if (whole.length <= limit) {
       slots.push({ owner, span: { start: 0, end: stop }, block: { id: owner.id, text: whole } });

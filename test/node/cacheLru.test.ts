@@ -18,15 +18,22 @@ function result(bucket: number): ScoreResult {
 beforeEach(() => fakeBrowser.reset());
 
 describe("bounded score caches", () => {
+  it("keys a fitted verdict and its highlights by the exact source on both cache layers",()=>{
+    const worker=createSwCache(), tab=createScoreCache(()=>true);
+    const dim=JSON.stringify(["2026-11-28-400m-ettin_research","r-crf4-fit040-wasm","anagram-detector/1"]);
+    expect(worker.keyOf("one  two",dim)).not.toBe(worker.keyOf("one two",dim));
+    expect(tab.keyOf("one  two")).not.toBe(tab.keyOf("one two"));
+  });
+
   it("the worker cache evicts the oldest entry past its cap and a hit refreshes recency", async () => {
     const cache = createSwCache(fakeScoreStore());
-    for (let i = 0; i < MEMORY_MAX_ENTRIES; i++) cache.set(`paragraph ${i}`, result(3), DIM);
+    for (let i = 0; i < MEMORY_MAX_ENTRIES; i++) cache.set(`paragraph ${i}`, result(3), DIM, false);
     const key = (i: number): string => cache.keyOf(`paragraph ${i}`, DIM);
 
     // Reading the oldest entry makes it the youngest, so the next insert evicts #1.
-    expect((await cache.getMany([key(0)])).has(key(0))).toBe(true);
-    cache.set("paragraph fresh", result(2), DIM);
-    const after = await cache.getMany([key(0), key(1), key(2), cache.keyOf("paragraph fresh", DIM)]);
+    expect((await cache.getMany([key(0)], false)).has(key(0))).toBe(true);
+    cache.set("paragraph fresh", result(2), DIM, false);
+    const after = await cache.getMany([key(0), key(1), key(2), cache.keyOf("paragraph fresh", DIM)], false);
     expect(after.has(key(0))).toBe(true);
     expect(after.has(key(1))).toBe(false);
     expect(after.has(key(2))).toBe(true);

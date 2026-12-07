@@ -112,6 +112,16 @@ async function visit(context, url) {
   await page.goto(url, { waitUntil: "load" }).catch(() => {});
   return page;
 }
+/** Refresh once, at the first reader navigation, before it can claim the handoff. */
+async function refreshBeforeClaim(page) {
+  await page.addInitScript(() => {
+    if (location.pathname === "/reader.html" && new URL(location.href).searchParams.has("ticket") &&
+        !sessionStorage.getItem("interrupted")) {
+      sessionStorage.setItem("interrupted", "1");
+      location.reload();
+    }
+  });
+}
 /** What the page thinks it is showing. */
 const tabState = (page) =>
   page
@@ -309,7 +319,75 @@ test.describe("reading mode on", () => {
     expect(front.url()).toBe(files.url("/ordinary.html"));
   });
 
-  test("refresh: the reader reads its own source again and shows the same document, with no extra history entry", async ({ context, extension, files }) => {
+  test("refresh during the first handoff recovers only the issued PDF in its original tab", async ({ context, files, traffic }) => {
+    const src = files.url("/interrupted.pdf");
+    const page = await context.newPage();
+    const loading = Promise.withResolvers(), release = Promise.withResolvers();
+    await context.route(src, async route => {
+      if (route.request().resourceType() === "fetch" && route.request().frame().url().includes("/pdf-loader.html?")) {
+        loading.resolve();
+        await release.promise;
+      }
+      await route.fulfill({ contentType: "application/pdf", body: TEST_PDF }).catch(() => {});
+    });
+    const reads = () => traffic.requested.filter(url => url === src).length;
+    const failed = reader => expect(reader.locator("#notice")).toHaveText("Couldn’t load this PDF. Refresh to retry, or choose the file.");
+    await refreshBeforeClaim(page);
+    let ticket;
+    try {
+      await page.goto(src, { waitUntil: "commit" }).catch(() => {});
+      await loading.promise;
+      ticket = page.url();
+      expect(new URL(ticket).searchParams.get("ticket")).toBeTruthy();
+      const copy = await context.newPage();
+      await refreshBeforeClaim(copy);
+      const before = reads();
+      await copy.goto(ticket, { waitUntil: "commit" }).catch(() => {});
+      await failed(copy);
+      expect(reads()).toBe(before);
+    } finally {
+      release.resolve();
+    }
+    await readerReady(page);
+    await expect(page.locator("#original")).toHaveAttribute("href", src);
+    expect(new URL(page.url()).searchParams.has("ticket")).toBe(false);
+
+    // Reloading a spent ticket in the very same tab cannot reopen its source either.
+    await page.evaluate(() => sessionStorage.removeItem("interrupted"));
+    const before = reads();
+    await page.goto(ticket, { waitUntil: "commit" }).catch(() => {});
+    await failed(page);
+    expect(reads()).toBe(before);
+  });
+
+  test("refresh retries an interrupted handoff after reconnection and a worker restart", async ({ context, files, extension }) => {
+    const src = files.url("/reconnect.pdf");
+    let online = false, retries = 0;
+    await context.route(src, route => {
+      if (route.request().resourceType() === "fetch" && route.request().frame().url().includes("/pdf-loader.html?")) {
+        retries++;
+        if (!online) return route.abort();
+      }
+      return route.fulfill({ contentType: "application/pdf", body: TEST_PDF });
+    });
+    const page = await context.newPage();
+    await refreshBeforeClaim(page);
+    await page.goto(src, { waitUntil: "commit" }).catch(() => {});
+    await expect(page.locator("#notice")).toHaveText("Couldn’t load this PDF. Refresh to retry, or choose the file.");
+    expect(retries).toBe(1);
+    await extension.worker().evaluate(() => { globalThis.beforePdfReload = true; });
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("ServiceWorker.enable");
+    await cdp.send("ServiceWorker.stopAllWorkers");
+    online = true;
+    await page.reload({ waitUntil: "commit" });
+    await readerReady(page);
+    await expect(page.locator("#original")).toHaveAttribute("href", src);
+    expect(retries).toBe(2);
+    expect(await extension.worker().evaluate(() => Boolean(globalThis.beforePdfReload))).toBe(false);
+  });
+
+  test("refresh offline restores the open web PDF without another source request or history entry", async ({ context, extension, files }) => {
     const page = await visit(context, files.url("/reload.pdf"));
     await readerReady(page);
     const shown = () => page.evaluate(() => ({
@@ -320,23 +398,36 @@ test.describe("reading mode on", () => {
       ticket: new URL(location.href).searchParams.has("ticket"),
     }));
     const before = await shown();
+    const attempted = [];
+    await context.route(files.url("/reload.pdf"), route => {
+      attempted.push(route.request().url());
+      return route.abort();
+    });
     await page.reload({ waitUntil: "load" });
     await readerReady(page);
     expect(page.url().startsWith(`${READER(extension)}?src=`)).toBe(true);
     expect(await shown()).toEqual({ ...before, drop: false, ticket: false });
+    expect(attempted).toEqual([]);
   });
 
-  test("choosing a local file replaces the web source and its refresh target", async ({ context, extension, files }) => {
+  test("a chosen local PDF survives refresh at the same page and is private to its history entry", async ({ context, extension, files }, testInfo) => {
     const page = await visit(context, files.url("/replace.pdf"));
     await readerReady(page);
     await expect(page.locator("#original")).toBeVisible();
-    await page.setInputFiles("#file", { name: "Meeting notes.pdf", mimeType: "application/pdf", buffer: TEST_PDF });
+    const path = testInfo.outputPath("Meeting notes.pdf");
+    writeFileSync(path, TEST_PDF);
+    await page.setInputFiles("#file", path);
     await page.waitForFunction(() => window.PDFViewerApplication._docFilename === "Meeting notes.pdf" && window.PDFViewerApplication.pdfDocument);
     await expect(page).toHaveURL(READER(extension));
     await expect(page.locator("#original")).toBeHidden();
+    await page.evaluate(() => { PDFViewerApplication.page = 2; });
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("pdfjs.history"))?.files?.some(f => f.page === 2));
     await page.reload();
-    await expect(page.locator("#choose")).toBeVisible();
-    await expect(page).toHaveURL(READER(extension));
+    await readerReady(page);
+    await expect.poll(() => page.evaluate(() => [PDFViewerApplication._docFilename, PDFViewerApplication.page])).toEqual(["Meeting notes.pdf", 2]);
+    await expect(page.locator("#original")).toBeHidden();
+    const fresh = await visit(context, READER(extension));
+    await expect(fresh.locator("#choose")).toBeVisible();
   });
 
   test("on: a local PDF without its separate authorization remains in the native viewer", async ({ context, extension }, testInfo) => {
@@ -507,7 +598,24 @@ test.describe("a locked PDF", () => {
     expect(refused).toEqual({ invalid: "pdfjs-password-invalid", value: "", pages: 0 });
   });
 
-  test("password: the right one opens it, and the field goes away", async ({ context, files }) => {
+  test("refresh offline at the first password prompt keeps the encrypted document", async ({ context, files }) => {
+    const page = await openLocked(context, files);
+    await expect(page.locator("#passwordDialog")).toBeVisible();
+    const requests = [];
+    await context.route(files.url("/locked.pdf"), route => {
+      requests.push(route.request().url());
+      return route.abort();
+    });
+    await page.reload();
+    await expect(page.locator("#passwordDialog")).toBeVisible();
+    await expect(page.locator("#password")).toHaveValue("");
+    await page.fill("#password", PDF_PASSWORD);
+    await page.press("#password", "Enter");
+    await readerReady(page);
+    expect(requests).toEqual([]);
+  });
+
+  test("a protected PDF opens with its password and asks again on refresh", async ({ context, files }) => {
     const page = await openLocked(context, files);
     await refuse(page);
     await page.fill("#password", PDF_PASSWORD);
@@ -518,6 +626,12 @@ test.describe("a locked PDF", () => {
       .catch(() => ({}));
     expect(opened).toMatchObject({ shown: false, pages: 1 });
     expect(opened.spans).toBeGreaterThanOrEqual(9);
+    await page.reload();
+    await expect(page.locator("#passwordDialog")).toBeVisible();
+    await expect(page.locator("#password")).toHaveValue("");
+    await page.fill("#password", PDF_PASSWORD);
+    await page.press("#password", "Enter");
+    await readerReady(page);
   });
 });
 

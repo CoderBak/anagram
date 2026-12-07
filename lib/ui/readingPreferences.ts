@@ -1,6 +1,9 @@
-import { storage } from "#imports";
+import { browser, storage } from "#imports";
 import { t, type MessageKey } from "../i18n";
 import { settings } from "../settings/settings";
+import { CALIBRATION } from "../contract";
+import { ACTIONS, type BackendStatus } from "../messaging/protocol";
+import { detectorThreshold, type FlagFrom } from "../render/flagLevel";
 import { bindSelect } from "./boundSetting";
 
 export function mountReadingPreferences(host: HTMLElement): void {
@@ -26,13 +29,41 @@ export function mountReadingPreferences(host: HTMLElement): void {
   ]);
 
   settings.displayMode.watch(bindSelect(displayMode, settings.displayMode));
-  settings.flagFrom.watch(bindSelect(flagFrom, {
+  let legacy = false;
+  const refreshFlag = bindSelect<FlagFrom>(flagFrom, {
     getValue: async () => {
-      const value = await settings.flagFrom.getValue();
-      return value === "heavy" ? "ai" : value;
+      const [previous, current] = await Promise.all([settings.flagFrom.getValue(), settings.detectorFlagFrom.getValue()]);
+      return legacy ? previous : detectorThreshold(previous, current);
     },
-    setValue: (value: "light" | "ai") => settings.flagFrom.setValue(value),
-  }));
+    setValue: async (value) => {
+      if (!legacy) return settings.detectorFlagFrom.setValue(value === "light" ? "light" : "ai");
+      const previous = await settings.flagFrom.getValue();
+      if (await settings.detectorFlagFrom.getValue() === null) {
+        await storage.setItems([{ item: settings.detectorFlagFrom, value: detectorThreshold(previous, null) },
+          { item: settings.flagFrom, value }]);
+      } else await settings.flagFrom.setValue(value);
+    },
+  });
+  settings.flagFrom.watch(refreshFlag);
+  settings.detectorFlagFrom.watch(refreshFlag);
+  let revision = 0;
+  flagFrom.disabled = true;
+  async function refreshModel(): Promise<void> {
+    const request = ++revision;
+    const status = await browser.runtime.sendMessage({ action: ACTIONS.GET_BACKEND_STATUS }).catch(() => null) as BackendStatus | null;
+    if (request !== revision) return;
+    flagFrom.disabled = false;
+    const next = status?.model?.calibration === CALIBRATION;
+    if (legacy === next) return;
+    legacy = next;
+    flagFrom.replaceChildren(...(legacy ? [
+      new Option(t("optFlagLegacyLight"), "light"), new Option(t("optFlagLegacyHeavy"), "heavy"), new Option(t("optFlagAi"), "ai"),
+    ] : [new Option(t("optFlagLight"), "light"), new Option(t("optFlagAi"), "ai")]));
+    await refreshFlag();
+  }
+  void refreshModel();
+  window.addEventListener("focus", refreshModel);
+  flagFrom.addEventListener("focus", refreshModel);
   const refreshUnderlines = bindSelect<"flagged" | "all" | "off">(underline, {
     getValue: async () => {
       const [enabled, scope] = await Promise.all([settings.showHighlights.getValue(), settings.underlineScope.getValue()]);

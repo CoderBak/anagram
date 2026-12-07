@@ -1,6 +1,6 @@
 /* The engine card's choice, its notes and Settings' switch row (lib/ui/engineCard.ts). */
 .engine-choice { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.engine-choice p, .engine-cannot, .engine-tight { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted-foreground); }
+.engine-choice p, .engine-cannot, .engine-tight { margin: 0; font-size: 0.8125rem; line-height: 1.5; color: var(--muted-foreground); }
 .engine-cannot { color: var(--foreground); }
 .engine-choice-cards { display: grid; gap: 0; }
 .engine-choice-card { display: grid; gap: .25rem; min-inline-size: 0; padding-block: .625rem; }
@@ -11,22 +11,10 @@
 .engine-choice-card + .engine-choice-card { border-top: 1px solid var(--border); }
 .engine-choice-card[hidden] { display: none; }
 .engine-choice-card .installer-source { display: inline-flex; align-items: center; min-block-size: 24px; color: var(--foreground); text-decoration: underline; text-underline-offset: 0.15em; }
-.engine-choice-card h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--foreground); letter-spacing: -0.01em; }
-.engine-choice-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.engine-recommendation {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.5;
-  color: var(--muted-foreground);
-}
-.engine-choice .engine-note, .engine-tight { font-size: 12.5px; }
+.engine-choice-card h3 { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--foreground); letter-spacing: -0.01em; }
+.engine-choice .engine-note, .engine-tight { font-size: 0.78125rem; }
 .engine-choice .engine-error { color: var(--destructive); }
-.engine-error { margin: 0; font-size: 13px; color: var(--destructive); }
+.engine-error { margin: 0; font-size: 0.8125rem; color: var(--destructive); }
 .engine-choice[hidden], .engine-cannot[hidden], .engine-tight[hidden], .engine-error[hidden] { display: none !important; }
 
 .setup-model {
@@ -65,7 +53,7 @@
   padding-top: 10px;
   border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 }
-.detector-picker label { font-size: 13px; font-weight: 500; color: var(--muted-foreground); }
+.detector-picker label { font-size: 0.8125rem; font-weight: 500; color: var(--muted-foreground); }
 .detector-name {
   display: inline-flex;
   align-items: center;

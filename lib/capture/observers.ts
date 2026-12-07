@@ -95,7 +95,7 @@ const MOST_HELD = 10_000;
 // only thing some "see more" controls change in the DOM is that flag on the BUTTON, and
 // the box it expands is the button's sibling — a scan root one level above the dirty
 // node covers both, so the post is scored the moment it opens.
-export const WATCHED_ATTRS = ["class", "style", "hidden", "open", "aria-hidden", "aria-expanded"];
+export const WATCHED_ATTRS = ["class", "style", "hidden", "open", "aria-hidden", "aria-expanded", "contenteditable"];
 
 /** Where an observed element stands: on screen, within the prefetch margin, or beyond it. */
 type Zone = "viewport" | "near" | "far";
@@ -215,6 +215,11 @@ export function createObservers(opts: {
       // Past MOST_HELD nothing is held: only the shadow roots a subtree brings are looked for.
       const holding = !wholePage && !overflowed();
       if (!holding && rec.type !== "childList") continue;
+      // Keystrokes in a draft cannot change a published passage. Keep structural
+      // changes observable so moving a paragraph out of the editor still discovers it.
+      const parent = rec.target.nodeType === Node.TEXT_NODE ? rec.target.parentElement : rec.target;
+      if (rec.type !== "attributes" && parent instanceof HTMLElement && parent.isContentEditable &&
+          (rec.type === "characterData" || ([...rec.addedNodes, ...rec.removedNodes].every(n => n.nodeType === Node.TEXT_NODE)))) continue;
       if (rec.type === "characterData") {
         if (inSelfHost(rec.target)) continue;
         const parent = rec.target.parentElement;

@@ -3,7 +3,7 @@
   "calibration": "editlens-4bucket-cosine(0.03,0.15)",
   "buckets": ["human", "lightly-edited", "heavily-edited", "ai-generated"],
   "languages": ["en"],
-  "limits": { "blocks": 256, "text_chars": 16000, "token_texts": 512, "token_chars": 256000, "id_chars": 64 },
+  "limits": { "blocks": 256, "text_chars": 16000, "fitted_text_chars": 201600, "token_texts": 512, "token_chars": 256000, "id_chars": 64 },
   "idle_unload_s": [60, 86400],
   "language_id": {
     "path": "lid.176.ftz",

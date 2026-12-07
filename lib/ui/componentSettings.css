@@ -1,6 +1,6 @@
 .component-settings { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.component-settings p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted-foreground); }
-.component-settings .component-status { color: var(--foreground); font-weight: 600; font-size: 14px; }
+.component-settings p { margin: 0; font-size: 0.8125rem; line-height: 1.55; color: var(--muted-foreground); }
+.component-settings .component-status { color: var(--foreground); font-weight: 600; font-size: 0.875rem; }
 .component-settings .component-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .component-settings .component-install { display: flex; flex-direction: column; gap: 8px; }
 .component-settings .component-install:not(:has(.component-notice:not([hidden]))) {
@@ -15,7 +15,7 @@
   color: var(--foreground);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  font: 12px/1.65 var(--anagram-mono-font);
+  font: 0.75rem/1.65 var(--anagram-mono-font);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -34,15 +34,15 @@
 .component-settings .component-error { color: var(--destructive); }
 .component-settings .engine-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .component-settings .engine-bar-row:has(.pbar:not([hidden])) .component-version { flex-basis: 100%; }
-.component-settings .engine-percent { min-width: 3.2ch; font-size: 13px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; color: var(--foreground); }
+.component-settings .engine-percent { min-width: 3.2ch; font-size: 0.8125rem; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; color: var(--foreground); }
 .component-settings .engine-progress { font-variant-numeric: tabular-nums; }
 .component-settings .component-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .component-settings .component-inline:not(:has(> :not([hidden]))) { display: none; }
 /* A setting under the engine's buttons is a row of its own, label left and control right. */
 .component-settings .inline-field { display: flex; flex: 1 0 100%; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 32px; padding-top: 4px; border-top: 1px solid var(--border); }
-.component-settings .inline-field label { font-size: 13px; font-weight: 500; color: var(--muted-foreground); }
+.component-settings .inline-field label { font-size: 0.8125rem; font-weight: 500; color: var(--muted-foreground); }
 .component-settings .inline-field select { width: auto; }
-.component-settings .component-details { max-height: 6.5em; overflow: auto; font: 12px/1.5 var(--anagram-mono-font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.component-settings .component-details { max-height: 6.5em; overflow: auto; font: 0.75rem/1.5 var(--anagram-mono-font); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Centred as a modal dialog is: Basecoat's reset takes the browser's margin:auto away. */
 .component-settings .component-dialog {
   margin: auto;
@@ -55,7 +55,7 @@
   box-shadow: var(--shadow-popover);
 }
 .component-settings .component-dialog::backdrop { background: rgb(0 0 0 / 0.42); }
-.component-settings .component-dialog h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.component-settings .component-dialog h3 { margin: 0; font-size: 1rem; font-weight: 600; }
 .component-settings .component-dialog p { margin: 10px 0 18px; overflow-wrap: anywhere; }
 .component-settings[hidden], .component-settings [hidden] { display: none !important; }
 .component-status-row .component-status { flex: 1 1 8ch; min-width: 0; overflow-wrap: anywhere; }
@@ -71,6 +71,6 @@
   gap: 6px 8px;
 }
 #engine-management .inline-field { flex: 0 1 auto; gap: 6px 8px; border: 0; padding: 0; justify-content: start; }
-#engine-management .btn[data-variant="outline"] { background: transparent; border-color: transparent; padding-inline: 8px; }
-#engine-management .btn[data-variant="outline"]:hover:not(:disabled) { background: var(--card); border-color: var(--border); }
+#engine-management .btn[data-variant="outline"] { background-color: transparent; --button-outline: transparent; padding-inline: 8px; }
+#engine-management .btn[data-variant="outline"]:hover:not(:disabled) { background-color: var(--card); --button-outline: var(--border); }
 #engine-delete-leftover { max-width: 100%; white-space: normal; }

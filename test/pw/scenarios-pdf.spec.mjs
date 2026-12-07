@@ -150,8 +150,8 @@ test("a PDF in the reader: its paragraphs read as written, drawn with a text lay
   const menu = await popupOver(page);
   await expect(async () => {
     const shown = await menuReport(menu);
-    expect(shown?.title).toMatch(/^Flagged passages \(\d+\/\d+\)$/);
-    expect(shown.rows).toHaveLength(Number(shown.title.match(/\((\d+)\//)?.[1]));
+    expect(shown?.title).toMatch(/^\d+ flagged, \d+ checked$/);
+    expect(shown.rows).toHaveLength(Number(shown.title.match(/^(\d+) flagged/)?.[1]));
     expect(shown.notes.join(" ")).not.toMatch(/Read \d+ of \d+ pages/);
   }, report).toPass({ timeout: 30_000 });
 });
@@ -238,7 +238,7 @@ test("a thirty-page document read to the end: the menu counts every page read, n
   let flagged = 0, badge = "";
   await expect.poll(async () => {
     shown = await menuReport(menu);
-    flagged = Number(shown?.title?.match(/\((\d+)\//)?.[1] ?? 0);
+    flagged = Number(shown?.title?.match(/^(\d+) flagged/)?.[1] ?? 0);
     badge = await extension.sw.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), tabId);
     return badge === (flagged > 0 ? String(flagged) : "");
   }, { message: `${keeps}: the toolbar icon counts what the list lists` }).toBe(true);

@@ -113,7 +113,7 @@ test.describe("Sentence-level detector", () => {
     await expect.poll(secondMarked, { timeout: 20_000 }).toBe(true);
   });
 
-  test("Sentence labels opens and closes inside a pinned shipping chip", async ({ page, pages, extension }) => {
+  test("A pinned mixed passage keeps the category shares and marks its sentences in the text", async ({ page, pages, extension }) => {
     pages.serve({ "/mixed.html": PAGE("Mixed verdict", `<p>${PARA("MIXED")} ${PARA("SECOND")}</p>`) });
     await page.goto(pages.url("/mixed.html"));
     const readCard = () => extension.worker().evaluate(async (url) => {
@@ -123,28 +123,26 @@ test.describe("Sentence-level detector", () => {
         func: () => {
           const host = document.querySelector('[data-anagram="host"]');
           const root = host && chrome.dom.openOrClosedShadowRoot(host);
-          const details = root?.querySelector(".sentence-labels");
-          if (!details) return null;
-          const summary = details.querySelector("summary");
-          const rect = summary.getBoundingClientRect();
-          const classes = [...root.querySelectorAll(".drow .dk")].map(label => label.textContent);
-          return { mode: root.mode, pinned: !!root.querySelector(".card.open"), open: details.open, classes,
-            inert: root.querySelector(".card").inert, hiddenAncestor: !!host.closest('[aria-hidden="true"]'),
-            x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, focused: root.activeElement?.localName };
+          const card = root?.querySelector(".card");
+          if (!card) return null;
+          const classes = [...card.querySelectorAll(".drow .dk")].map(label => label.textContent);
+          const shares = [...card.querySelectorAll(".drow .dv")];
+          const passage = host.closest("p");
+          const inline = [...CSS.highlights.values()].some(marks =>
+            [...marks].some(range => passage?.contains(range.startContainer)));
+          return { mode: root.mode, pinned: card.classList.contains("open"), inline, classes,
+            sentenceList: !!card.querySelector(".sentence-labels"), inert: card.inert, focused: root.activeElement?.localName,
+            visibleShares: shares.filter(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible").map(el => el.textContent),
+            hiddenAncestor: !!host.closest('[aria-hidden="true"]') };
         },
       });
       return frame.result;
     }, page.url());
     await expect.poll(() => readCard(), {timeout: 20_000}).toMatchObject({
-      mode: "closed", open: false, inert: true, classes: ["Human", "AI-assisted", "AI-generated"],
+      mode: "closed", sentenceList: false, inline: true, inert: true, classes: ["Human", "AI-assisted", "AI-generated"],
     });
     await page.locator('[data-anagram="host"]').click();
-    await expect.poll(readCard).toMatchObject({ pinned: true, inert: false, hiddenAncestor: false });
-    const {x, y} = await readCard();
-    await page.mouse.click(x, y);
-    await expect.poll(readCard).toMatchObject({ pinned: true, open: true, focused: "summary" });
-    await page.keyboard.press("Space");
-    await expect.poll(readCard).toMatchObject({ pinned: true, open: false, focused: "summary" });
+    await expect.poll(readCard).toMatchObject({ pinned: true, inert: false, hiddenAncestor: false, visibleShares: ["40%", "0%", "60%"] });
     await page.keyboard.press("Tab");
     await expect.poll(readCard).toMatchObject({ focused: "button" });
     await page.keyboard.press("Escape");

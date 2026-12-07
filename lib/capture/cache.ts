@@ -29,11 +29,11 @@ export interface ScoreCache {
   size(): number;
 }
 
-export function createScoreCache(): ScoreCache {
+export function createScoreCache(rawSource: () => boolean = () => false): ScoreCache {
   const l1 = new Map<string, { result: ScoreResult; at: number }>();
 
   function keyOf(text: string): string {
-    return `n${SCORING_NORMALIZATION_VERSION}:${cyrb53(detectorText(text)).toString(36)}`;
+    return `n${SCORING_NORMALIZATION_VERSION}:${cyrb53(rawSource() ? text : detectorText(text)).toString(36)}`;
   }
 
   return {

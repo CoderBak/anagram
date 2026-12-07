@@ -85,7 +85,7 @@ async function capturePopup(page, path) {
  * The toolbar menu as it opens over `target`: its page at native width, believing `target` is the
  * active tab — everything else (the page's answers, the worker's) is the real thing.
  */
-async function popupOver(ctx, target, { file, scheme, breakdownFile, actionBesideTitle = false }) {
+async function popupOver(ctx, target, { file, scheme, actionBesideTitle = false }) {
   // An extension page's address is one the menu is not told (the reader's): it gets the id alone.
   const own = target.url().startsWith("chrome-extension://");
   const url = own ? undefined : target.url();
@@ -110,10 +110,6 @@ async function popupOver(ctx, target, { file, scheme, breakdownFile, actionBesid
     }
   }
   await capturePopup(popup, file);
-  if (breakdownFile) {
-    await popup.locator("#pageReport summary").click();
-    await capturePopup(popup, breakdownFile);
-  }
   await popup.close();
 }
 
@@ -126,11 +122,11 @@ for (const [lang, tag] of LANGS) {
     const name = (what) => filename(what, scheme);
     if (wanted("apple")) await run(apple, lang, async (ctx) => {
       const u = (p) => `chrome-extension://${ctx.extId}/${p}`;
-      await shot(ctx, { file: name("landing-choice"), url: u("onboarding.html"), scheme, width: 900, script: (p) => scriptEngine(p, "needed", { engine: null }) });
       await shot(ctx, { file: name("settings-ready"), url: u("options.html"), scheme, width: 900, script: (p) => scriptEngine(p, "ready_gpu") });
     });
     if (wanted("linux")) await run(linux, lang, async (ctx) => {
       const u = (p) => `chrome-extension://${ctx.extId}/${p}`;
+      await shot(ctx, { file: name("landing-choice"), url: u("onboarding.html"), scheme, width: 900, script: (p) => scriptEngine(p, "needed", { engine: null }) });
       await shot(ctx, { file: name("landing-downloading"), url: u("onboarding.html"), scheme, width: 900, script: (p) => scriptEngine(p, "downloading") });
       await shot(ctx, { file: name("landing-mirror"), url: u("onboarding.html"), scheme, width: 900, script: (p) => scriptEngine(p, "mirror") });
       await shot(ctx, { file: name("landing-ready"), url: u("onboarding.html"), scheme, width: 900, script: (p) => scriptEngine(p, "ready_gpu") });
@@ -154,23 +150,23 @@ for (const [lang, tag] of LANGS) {
           return hosts.filter(h => h.shadowRoot?.querySelector(".pill.scored")).length >= count &&
             hosts.every(h => !h.shadowRoot?.querySelector(".pill.pending"));
         }, { selector: BADGE_SEL, count: passages.length + 1 }, { timeout: 90_000 });
-        // Pin the third score and show the model's sentence labels.
+        // Pin the third score to show the category shares.
         const chip = page.locator(BADGE_SEL).filter({ has: page.locator(".pill.scored") }).nth(2);
         await chip.scrollIntoViewIfNeeded();
         await chip.locator(".pill").click();
         const card = chip.locator(".card");
         await card.waitFor({ state: "visible" });
         const labels = await ctx.sw.evaluate(() => ["bandHuman", "bandAssisted", "bandAi"].map(key => chrome.i18n.getMessage(key)));
+        await card.locator(".drow .dv").first().waitFor({ state: "visible" });
         const rendered = await card.locator(".drow .dk").allTextContents();
-        if (JSON.stringify(rendered) !== JSON.stringify(labels) || !await card.locator(".sentence-labels").count()) {
+        if (JSON.stringify(rendered) !== JSON.stringify(labels) || await card.locator(".sentence-labels").count()) {
           throw new Error(`Unexpected paragraph breakdown: ${rendered.join(", ")}`);
         }
-        await card.locator(".sentence-labels summary").click();
         await page.screenshot({ path: name("chips"), fullPage: true, animations: "disabled" });
         await chip.locator(".pill").click();
         await page.mouse.move(5, 5);
         // The toolbar menu over that page: everything Anagram offers on a page is in it.
-        await popupOver(ctx, page, { file: name("popup-page"), breakdownFile: name("popup-breakdown"), scheme });
+        await popupOver(ctx, page, { file: name("popup-page"), scheme });
         // …over a page it is off for (a site rule), and over a PDF tab.
         await ctx.sw.evaluate((host) => chrome.storage.local.set({ siteOverrides: { [host]: "off" } }), new URL(site.url("/chips.html")).hostname);
         const off = await ctx.context.newPage();

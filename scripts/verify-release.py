@@ -1,5 +1,7 @@
 """Inspect packaged extension ZIPs, not a source or test-build manifest."""
 import argparse
+import hashlib
+from urllib.request import urlopen
 import json
 import re
 import zipfile
@@ -76,6 +78,15 @@ def verify(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archives", nargs="+", type=Path)
+    parser.add_argument("--check-native-pin", action="store_true", help="verify both published native installers for a browser-only release")
     arguments = parser.parse_args()
+    if arguments.check_native_pin:
+        pin = json.loads((Path(__file__).resolve().parents[1] / "native-release.json").read_text())
+        for ext, expected in pin["installers"].items():
+            url = f"https://github.com/CoderBak/anagram/releases/download/v{pin['version']}/install.{ext}"
+            with urlopen(url, timeout=30) as response:
+                if hashlib.file_digest(response, "sha256").hexdigest() != expected:
+                    raise ValueError(f"Installer checksum mismatch at {url}")
+        print(f"PASS published native installers for v{pin['version']}")
     for path in arguments.archives:
         verify(path)

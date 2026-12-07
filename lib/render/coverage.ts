@@ -48,18 +48,18 @@ export function windowScores(read: WindowReadout): string {
 
 /**
  * The sentences that go in front of a card's footer when the number needs explaining:
- * the text was read with look-alike letters replaced, it combines several passes, and
+ * the text was read with look-alike letters replaced, and
  * whatever was NOT read is said here, in words.
  */
 export function coverageNote(v: UnitVerdict, what: "paragraph" | "selection", text: string): string {
   const read = windowReadout(v);
   return (
-    (hasLookalikes(text) ? t("coverageLookalikes") : "") +
+    (v.result.preprocessing?.status === "adjusted" ? t("coverageRetainedProse") : "") +
+    (!v.result.preprocessing && hasLookalikes(text) ? t("coverageLookalikes") : "") +
     (v.unreadChars > 0
       ? t(what === "selection" ? "coverageOpeningSelection" : "coverageOpeningParagraph")
       : "") +
     (read && read.cutShort > 0 ? t("coverageTooDense") : "") +
-    (read && read.skipped > 0 ? t("coverageOtherLanguages") : "") +
-    (read ? t("coverageAveraged", read.count) : "")
+    (read && read.skipped > 0 ? t("coverageOtherLanguages") : "")
   );
 }

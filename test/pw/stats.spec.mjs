@@ -274,17 +274,59 @@ test("the statistics page, while off, offers the presets in one menu, says what 
   await statsPage(page, extension);
   await expect(page.locator("#offCard")).toBeVisible();
   await expect(page.locator("#content")).toBeHidden();
-  await expect(page.locator("#turnOnPreset option")).toHaveCount(7);
-  await expect(page.locator("#turnOnHint")).toHaveText("Word counts and verdicts by day.");
+  await expect(page.locator("#turnOnPreset option")).toHaveCount(3);
+  await expect(page.locator("#turnOnPreset option:checked")).toHaveText("Daily counts & verdicts");
+  await expect(page.locator("#turnOnHint")).toBeHidden();
   await expect(page.locator("#turnOnWarn p")).toHaveCount(0);
+  const startRow = await Promise.all(["#offTitle", "#turnOnPreset", "#turnOn"].map(selector => page.locator(selector).boundingBox()));
+  expect(Math.max(...startRow.map(r => r.y))).toBeLessThan(Math.min(...startRow.map(r => r.y + r.height)));
+  await page.selectOption("#turnOnPreset", "research-options");
+  await expect(page.locator("#turnOnPreset")).toHaveValue("daily");
   await page.selectOption("#turnOnPreset", "fullText");
   await expect(page.locator("#turnOnHint")).toHaveText("Everything, including the text you read.");
   await expect(page.locator("#turnOnWarn p")).toContainText(["Apps with access to this browser profile can read the saved paragraphs."]);
   await page.selectOption("#turnOnPreset", "pages");
-  await page.click("#turnOn");
+  const start = page.getByRole("button", { name: "Start saving" });
+  const button = await start.evaluate(el => {
+    const css = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    return {
+      clip: css.backgroundClip,
+      inset: parseFloat(css.borderTopWidth),
+      height: box.height,
+      centerX: box.x + box.width / 2,
+      top: box.y,
+    };
+  });
+  expect(button.clip).toBe("padding-box");
+  expect(button.inset).toBeGreaterThanOrEqual(4);
+  expect(button.height).toBeGreaterThanOrEqual(32);
+  await page.mouse.click(button.centerX, button.top + 1);
   await expect.poll(async () => (await storage.get("statsConfig")).statsConfig?.layers?.rows).toBe("page");
   await expect(page.locator("#offCard")).toBeHidden();
-  await expect(page.locator("#levelLine")).toHaveText("Recording: Every page.");
+  await expect(page.locator("#levelLine")).toHaveText("Recording: Reading history.");
+});
+
+test("Start saving keeps its compact fill and responds across the full touch target", async ({ page, extension }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await statsPage(page, extension);
+  const start = page.getByRole("button", { name: "Start saving" });
+  await expect(start).toBeVisible();
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  await session.send("Emulation.setEmitTouchEventsForMouse", { enabled: true, configuration: "mobile" });
+  await expect.poll(() => page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+  const box = await start.boundingBox();
+  const menu = await page.locator("#turnOnPreset").boundingBox();
+  expect(Math.abs((menu.y + menu.height / 2) - (box.y + box.height / 2))).toBeLessThan(1);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  // The fill covers the padding box, inside the transparent borders.
+  const fillHeight = await start.evaluate(button => button.clientHeight);
+  expect(fillHeight).toBe(24);
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + 1 }] });
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect(page.locator("#offCard")).toBeHidden();
 });
 
 test("the statistics page shows what was kept: the share against before, the words, the site with most, coverage, kinds, sites and pages", async ({ page, extension, storage }) => {
@@ -528,6 +570,44 @@ test("paragraph verdict shares use the classified paragraph count throughout the
   await expect(page.locator("#trendChart")).toBeHidden();
 });
 
+test.describe("statistics dialogs with classic scrollbars", () => {
+  test.use({launch: {classicScrollbars: true}});
+
+  test("a report that fits the window keeps its full width when Export opens", async ({page, extension, storage}) => {
+    await page.setViewportSize({width: 1000, height: 3000});
+    await storage.set({statsConfig: await presetConfig("full")});
+    await statsPage(page, extension, statsRecords());
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+    const width = () => page.locator("body").evaluate(body => body.getBoundingClientRect().width);
+    expect(await width()).toBe(1000);
+    await page.click("#export");
+    await expect(page.locator("#exportDialog")).toBeVisible();
+    expect(await width()).toBe(1000);
+  });
+
+  test("opening Export keeps the report in place and locks background scrolling", async ({page, extension, storage}) => {
+    await page.setViewportSize({width: 800, height: 380});
+    await storage.set({statsConfig: await presetConfig("full")});
+    await statsPage(page, extension, statsRecords());
+    await page.locator("#export").scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight)).toBe(true);
+    const geometry = () => page.locator("body").evaluate(body => ({
+      width: body.getBoundingClientRect().width, scroll: window.scrollY,
+    }));
+    const before = await geometry();
+    await page.click("#export");
+    await expect(page.locator("#exportDialog")).toBeVisible();
+    expect(await geometry()).toEqual(before);
+    await page.mouse.move(2, 2);
+    await page.mouse.wheel(0, 300);
+    await page.keyboard.press("PageDown");
+    expect(await geometry()).toEqual(before);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#exportDialog")).toBeHidden();
+    expect(await geometry()).toEqual(before);
+  });
+});
+
 test("export: never finer than what was kept, at the layers chosen, as JSON or a zip of CSV", async ({ page, extension, storage }) => {
   await storage.set({ statsConfig: await presetConfig("full") });
   await statsPage(page, extension, { ...statsRecords(), ...statsVisit(), totals: [...statsRecords().totals] });
@@ -580,6 +660,7 @@ test("exporting saved text or excerpts requires choosing them for each download"
   expect(await downloadJSON()).not.toContain("Private excerpt");
   await page.click("#export");
   await page.selectOption("#exportPreset", "fullText");
+  await page.locator("#exportDimsBox").evaluate(box => { box.open = true; });
   await page.check('#exportForm input[name="link"][value="stable"]');
   expect(await downloadJSON()).toContain("Private excerpt and its continuation.");
   await expect(page.locator("#exportPreview")).toBeEmpty();
@@ -707,7 +788,7 @@ test("Settings: the preset menu explains what it keeps, preserves custom choices
   await page.goto(extension.url("options.html#statistics"), { waitUntil: "load" });
   const preset = page.getByRole("combobox", { name: "What to record" });
   await expect(preset).toHaveValue("off");
-  await expect(preset.locator("option")).toHaveCount(8);
+  await expect(preset.locator("option")).toHaveCount(4);
   await expect(page.locator("#statsPresetHint")).toHaveText("New reading activity is not recorded.");
   await expect(page.locator("#statsKeep")).toBeHidden();
   await expect(page.locator("#statsActions")).toBeHidden();
@@ -728,6 +809,9 @@ test("Settings: the preset menu explains what it keeps, preserves custom choices
   await expect(page.locator("#statsFine")).toBeHidden();
   await expect(page.locator("#statsWarnings p")).toHaveText(["Saves page addresses and titles in this browser profile."]);
   await expect.poll(async () => (await storage.get("statsConfig")).statsConfig?.layers?.rows).toBe("page");
+  await preset.selectOption("research-options");
+  await expect(preset).toHaveValue("pages");
+  expect((await storage.get("statsConfig")).statsConfig.layers.rows).toBe("page");
   await preset.selectOption("paragraphs");
   await expect(preset).toHaveValue("paragraphs");
   await expect.poll(async () => (await storage.get("statsConfig")).statsConfig?.layers?.rows).toBe("paragraph");
@@ -791,7 +875,11 @@ test("the toolbar menu says today's share while statistics are recorded, and not
   const off = await popupOver(page);
   await expect(off.locator("#status")).not.toHaveText("…");
   await expect(off.locator("#statsToday")).toBeHidden();
-  await off.close();
+  const [history] = await Promise.all([page.context().waitForEvent("page"), off.click("#openStats")]);
+  await expect(history.locator("#offCard")).toBeVisible();
+  await expect(history.getByRole("combobox", { name: "What to save" })).toBeVisible();
+  await history.close();
+  await page.bringToFront();
 
   await storage.set({ statsConfig: await presetConfig("daily") });
   await seedStats(extension.worker(), statsRecords());

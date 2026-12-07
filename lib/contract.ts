@@ -52,6 +52,8 @@ export const PAGE_IN_FLIGHT = 4;
  * two apart and does not need to.
  */
 export interface ScoreBlock {
+  /** One complete document for the versioned prose filter. */
+  fitted?: true;
   /** Stable per-scan id ("u_3f" for a whole unit, "u_3f:1259-2567" for a window of it);
    *  results are matched by this, NOT by array index. */
   id: string;
@@ -60,7 +62,17 @@ export interface ScoreBlock {
 }
 
 /** Per-block detection result. EXACTLY the detector's IO contract. */
+export interface Preprocessing {
+  version: "0.4.0";
+  status: "ready" | "adjusted" | "not_applicable";
+  reasons: string[];
+}
+
 export interface ScoreResult {
+  preprocessing?: Preprocessing;
+  labeledChars?: number;
+  /** Half-open UTF-16 intervals in the supplied source. Gaps were unassessed. */
+  sourceRanges?: Array<[number, number, number]>;
   id: string;
   /** Checkpoints that classify the document from labeled character shares. */
   documentFractionBasis?: "all_labeled_characters";

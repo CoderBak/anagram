@@ -292,11 +292,11 @@ export default defineContentScript({
           } catch {
             /* storage may be blocked — fallback return URL still works */
           }
-          location.href = readingViewUrl(docs.id, tab);
+          location.href = readingViewUrl(docs, tab);
         };
 
         const overlay = createDocsOverlay({
-          id: docs.id,
+          ...docs,
           onClose: () => setEditorAction(),
           onOpenAsPage: goToReadingPage,
         });
@@ -327,10 +327,12 @@ export default defineContentScript({
         // offer the way back to the exact editor tab.
         if (isReadingMarked(location)) applyDocsReadingStyle();
         orchestrator.setPageAction(t("actionBackToEditor"), () => {
-          let target = editorUrl(docs.id, currentTabParam(location));
+          let target = editorUrl(docs, currentTabParam(location));
           try {
             const saved = sessionStorage.getItem(DOCS_RETURN_KEY);
-            if (saved && saved.includes(`/d/${docs.id}/`)) target = saved;
+            const previous = saved ? detectDocsPage(new URL(saved)) : null;
+            if (saved && previous?.kind === "editor" && previous.id === docs.id &&
+                (!docs.account || previous.account === docs.account) && new URL(saved).origin === location.origin) target = saved;
           } catch {
             /* fall back to the bare editor URL */
           }

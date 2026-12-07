@@ -15,7 +15,7 @@ async function setup(origins = ["https://*/*", "http://*/*"]) {
   vi.spyOn(fakeBrowser.permissions, "getAll").mockResolvedValue({origins} as never);
   vi.spyOn(fakeBrowser.permissions.onAdded, "addListener").mockImplementation((f) => { granted = f as never; });
   vi.spyOn(fakeBrowser.tabs, "get").mockImplementation((async () => ({id: 7, url: current})) as never);
-  const open = vi.fn(async () => {}), access = vi.fn(async () => true), setting = vi.fn(async () => true);
+  const open = vi.fn(async () => ({ok: true})), access = vi.fn(async () => true), setting = vi.fn(async () => true);
   const route = createPdfNavigation({open, access, setting}); route.serve(); await ticks();
   const event = (extra = {}) => ({tabId: 7, frameId: 0, url: current, ...extra}) as never;
   return {route, open, access, setting, listen, grant: (added: string[]) => granted({origins: added} as never), before: (url = current) => { current = url; before(event()); },
@@ -27,6 +27,20 @@ describe("PDF navigation without content scripts", () => {
     const e = await setup(); e.before(); e.headers(); await ticks(); expect(e.open).not.toHaveBeenCalled();
     e.commit(); await ticks(); expect(e.open).toHaveBeenCalledWith(7, "https://example.test/document", {auto: true});
     expect(await e.route.status(7)).toEqual({pdf: true, source: "https://example.test/document", local: false, authorized: true});
+  });
+  it("late completion and content-script events cannot repeat a successful takeover", async () => {
+    const e = await setup();
+    e.before(); e.headers(); e.commit(); await ticks();
+    e.complete(); await ticks();
+    await e.route.contentPdf(7, "https://example.test/document", "navigate");
+    expect(e.open).toHaveBeenCalledTimes(1);
+  });
+  it("remembers Back reported by the PDF before the worker receives the commit", async () => {
+    const e = await setup();
+    e.before(); e.headers();
+    await e.route.contentPdf(7, "https://example.test/document", "back_forward");
+    e.commit(); await ticks(); e.complete(); await ticks();
+    expect(e.open).not.toHaveBeenCalled();
   });
   it("recognizes the committed document after worker suspension, including when the URL has no extension", async () => {
     const e = await setup();

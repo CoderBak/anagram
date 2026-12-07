@@ -12,9 +12,9 @@ describe("Safari setup", () => {
     expect(decide(mac)).toMatchObject({ offer: "auto-inbrowser", native: false, path: "webgpu", tier: "fp32", fallback: null });
   });
 
-  it("offers the shared engine choice in a full Safari app on Apple Silicon", () => {
+  it("defaults to WebGPU and permits switching to native in a full Safari app on Apple Silicon", () => {
     expect(decide({ ...mac, nativeBridge: true }))
-      .toMatchObject({ offer: "choice", native: true, path: "webgpu", tier: "fp32", fallback: null });
+      .toMatchObject({ offer: "auto-inbrowser", native: true, path: "webgpu", tier: "fp32", fallback: null });
   });
 
   it("keeps the separate engine available when Safari cannot run WebGPU", () => {

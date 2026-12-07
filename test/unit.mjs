@@ -2269,7 +2269,9 @@ const results = await page.evaluate(() => {
       const root = sandbox.querySelector('[data-anagram="host"]').shadowRoot;
       return {
         sure: PW.verdictConfidence(verdict).toFixed(3),
-        // The dot carries the word's colour; the pill around it stays neutral.
+        human: root.querySelector(".pill").classList.contains("band-human"),
+        numberShown: getComputedStyle(root.querySelector(".num")).display !== "none",
+        round: getComputedStyle(root.querySelector(".dot")).borderRadius,
         dot: (() => { const dot = root.querySelector(".pill .dot"); return !!dot && getComputedStyle(dot).display !== "none"; })(),
         dotColour: getComputedStyle(root.querySelector(".pill .dot")).backgroundColor,
         pillColour: getComputedStyle(root.querySelector(".pill")).backgroundColor,
@@ -2277,9 +2279,13 @@ const results = await page.evaluate(() => {
         card: root.querySelector(".card").textContent,
       };
     });
-    check("a scored chip is a neutral pill with its word's colour on the dot alone",
-      seen.every((s) => s.dot && s.pillColour === seen[0].pillColour) && new Set(seen.map((s) => s.dotColour)).size >= 2,
-      JSON.stringify(seen.map((s) => [s.dot, s.dotColour, s.pillColour])));
+    const human = seen.filter(s => s.human), numbered = seen.filter(s => !s.human);
+    check("a human verdict leaves a solid green dot beside the passage", human.length > 0 && human.every(s =>
+      s.dot && !s.numberShown && s.round === "50%" && s.dotColour === "rgb(0, 160, 106)" &&
+      s.pillColour === "rgba(0, 0, 0, 0)"), JSON.stringify(human));
+    check("other scored chips keep the number and the coloured dot", numbered.every(s =>
+      s.dot && s.numberShown && s.pillColour === numbered[0].pillColour) && new Set(numbered.map(s => s.dotColour)).size >= 2,
+      JSON.stringify(numbered));
     check("the card says Unsure, and the word it is close to, only where the word is likelier wrong than right, and never a number for it",
       seen.every((s) => (Number(s.sure) < 0.5) === /^Unsure: close to \S/.test(s.unsure)) &&
       seen.some((s) => s.unsure) && seen.some((s) => !s.unsure) &&
@@ -3252,6 +3258,15 @@ for (const file of fixtureFiles) {
     const layer = (window.PW_LAYER = PW.createBadgeLayer());
     paint(layer, units);
     await tick();
+    const hit = host => host.shadowRoot.querySelector(".hit-area");
+    const parked = () => box("nadia-box").nextElementSibling;
+    const inside = () => [...box("nadia-box").querySelectorAll(HOST)];
+    const step = (button, key) => button.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true}));
+    const parkedButton = hit(parked());
+    parkedButton.focus({preventScroll: true});
+    step(parkedButton, "ArrowUp");
+    const skippedClipped = !box("nadia-box").contains(document.activeElement) &&
+      document.activeElement !== parked() && box("nadia-box").scrollTop === 0;
     const collapsed = { after: after("nadia-box"), within: within("nadia-box"), want: wanted("nadia-box"), chips: chips() };
     const guards = { tomas: after("tomas-box"), tomasIn: within("tomas-box"), priya: after("priya-box"), priyaIn: within("priya-box") };
 
@@ -3266,10 +3281,17 @@ for (const file of fixtureFiles) {
       invisible: [...box("nadia-box").querySelectorAll(HOST)].filter((h) => h.getBoundingClientRect().height === 0).length,
     };
 
+    const last = inside().at(-1);
+    hit(inside().at(-2)).focus({preventScroll: true});
+    step(hit(inside().at(-2)), "ArrowDown");
+    const reachedExpanded = document.activeElement === last;
+
     // …and closes it again: the first hidden chip parks a SECOND time (the old watcher gave
     // a chip one chance and then let it go).
     document.getElementById("nadia-more").click();
     await tick();
+    const refocused = document.activeElement === parked() && hit(parked()).tabIndex === 0 &&
+      inside().every(host => host.inert && hit(host).tabIndex === -1);
     const closed = { after: after("nadia-box"), within: within("nadia-box"), want: wanted("nadia-box"), chips: chips() };
 
     // A page that stands still moves nothing: moving a chip changes the layout, which is
@@ -3294,9 +3316,14 @@ for (const file of fixtureFiles) {
     await tick();
     const reversed = { after: after("nadia-box"), want: wanted("nadia-box"), chips: chips() };
     later.teardownAll();
-    return { collapsed, guards, opened, closed, moves, reversed, units: units.length };
+    return { skippedClipped, reachedExpanded, refocused, collapsed, guards, opened, closed, moves, reversed, units: units.length };
   });
   await cr.close();
+  results.push({
+    name: "keyboard navigation skips clipped review marks, reaches them after expansion, and returns to the parked mark on collapse",
+    ok: r.skippedClipped && r.reachedExpanded && r.refocused,
+    note: JSON.stringify([r.skippedClipped, r.reachedExpanded, r.refocused]),
+  });
   results.push({
     name: "a review the site clips: ONE chip after the box — the first unit whose own last line is out of sight — and the rest at their own anchors",
     ok: r.collapsed.after.length === 1 && r.collapsed.want !== null && r.collapsed.after[0] === r.collapsed.want &&

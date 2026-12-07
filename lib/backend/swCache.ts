@@ -1,5 +1,6 @@
+import {fittedModel} from "../fitted/release";
 // lib/backend/swCache.ts — SW-side score cache: in-memory map in front of a persistent
-// IndexedDB store (via `idb`, the thin promise wrapper).
+// browser-session store by default, or IndexedDB when persistent caching is enabled.
 //
 // Why persistent: an MV3 service worker is killed after ~30 s idle, so a memory-only
 // cache evaporates constantly and every tab re-scores paragraphs the model already
@@ -18,13 +19,14 @@
 // `persist` below. And nothing is kept forever: a row is thirty days old at the most,
 // counted from when it was written, because a cache with no end to it is a record of what
 // somebody has been reading.
+import { sessionScores } from "./sessionScores";
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import type { ScoreResult } from "../contract";
 import { detectorText, SCORING_NORMALIZATION_VERSION } from "../dom/text";
 import { digest128 } from "../hash";
 import { SCORE_CACHE_MAX_AGE_MS, type ScoreCacheMode } from "../cachePolicy";
 import { createLogger } from "../log";
-import { scoreCacheSecret } from "../settings/settings";
+import { signedScoreKeys } from "./scoreCacheKeys";
 
 const log = createLogger("swcache");
 
@@ -34,7 +36,7 @@ export interface SwCache {
    * `dim` is the complete backend identity snapshotted by router.ts modelDim. */
   keyOf(text: string, dim: string, partition?: string): string;
   /**
-   * Resolve many keys at once: memory first, then one IndexedDB transaction for the misses.
+   * Resolve many keys at once: memory first, then one batch read from the selected store.
    * `persist` false — the reader is a private tab — means the lookup itself writes nothing,
    * not even to move a memory-only verdict onto the disk.
    */
@@ -50,8 +52,9 @@ export interface SwCache {
   /** Switch persistence, deleting what the disk holds. `restored` adopts the mode a worker
    *  slept in instead, which deletes nothing. */
   setMode(mode: ScoreCacheMode, restored?: boolean): Promise<void>;
-  /** How many verdicts are on the disk — the number the options page shows. */
+  /** How many distinct verdicts the selected cache retains. */
   count(): Promise<number>;
+  flush(): Promise<void>;
 }
 
 /** Compact stored row (short field names — tens of thousands of these live in the store). */
@@ -69,6 +72,9 @@ export interface Stored {
   short?: 1;
   sl?: number[];
   allChars?: 1;
+  preprocessing?: ScoreResult["preprocessing"];
+  sourceRanges?: ScoreResult["sourceRanges"];
+  labeledChars?: number;
   t: number;
 }
 
@@ -86,7 +92,6 @@ export const MEMORY_MAX_ENTRIES = 5000;
 const MAX_ENTRIES = 20_000;
 const PRUNE_TO = 15_000;
 const PRUNE_EVERY_WRITES = 500;
-const FLUSH_MS = 250;
 /**
  * How long a verdict is kept. The model is deterministic, so a stored verdict does not go
  * stale by itself — this is retention, not freshness: a cache nothing ever leaves is a
@@ -118,6 +123,9 @@ function toStored(key: string, r: ScoreResult, at = Date.now()): Stored {
   if (r.insufficient) s.short = 1;
   if (r.documentFractionBasis) s.allChars = 1;
   if (r.sentenceLabels) s.sl = [...r.sentenceLabels];
+  if (r.preprocessing) s.preprocessing=r.preprocessing;
+  if (r.sourceRanges) s.sourceRanges=r.sourceRanges;
+  if (r.labeledChars) s.labeledChars=r.labeledChars;
   if (r.unsupported) s.u = 1;
   return s;
 }
@@ -132,6 +140,9 @@ function fromStored(s: Stored | undefined): ScoreResult | null {
   if (s.short) r.insufficient = true;
   if (s.allChars) r.documentFractionBasis = "all_labeled_characters";
   if (s.sl) r.sentenceLabels = [...s.sl];
+  if (s.preprocessing) r.preprocessing=s.preprocessing;
+  if (s.sourceRanges) r.sourceRanges=s.sourceRanges;
+  if (s.labeledChars) r.labeledChars=s.labeledChars;
   if (s.u) r.unsupported = true;
   return r;
 }
@@ -188,38 +199,6 @@ export async function upgradeScoreCache(): Promise<void> {
   if (!(await db())) throw new Error("Score cache upgrade failed");
 }
 
-/** Kept separately from the verdict database. A copy of the database alone cannot be
- * searched using candidate passages. Generate once even when two workers start together. */
-let signingKey: Promise<CryptoKey> | undefined;
-function scoreSigningKey(): Promise<CryptoKey> {
-  signingKey ??= loadScoreSigningKey().catch((error) => { signingKey = undefined; throw error; });
-  return signingKey;
-}
-
-async function loadScoreSigningKey(): Promise<CryptoKey> {
-  return navigator.locks.request("anagram-score-cache-key", async () => {
-    let encoded = await scoreCacheSecret.getValue();
-    if (encoded === null) {
-      const random = crypto.getRandomValues(new Uint8Array(32));
-      encoded = btoa(String.fromCharCode(...random));
-      await scoreCacheSecret.setValue(encoded);
-    }
-    const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
-    if (bytes.length !== 32) throw new Error("Invalid score cache key");
-    return crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  });
-}
-
-async function diskKeys(keys: string[]): Promise<string[]> {
-  const secret = await scoreSigningKey();
-  const encoder = new TextEncoder();
-  return Promise.all(keys.map(async (key) => {
-    const digest = await crypto.subtle.sign("HMAC", secret, encoder.encode(key));
-    return btoa(String.fromCharCode(...new Uint8Array(digest)));
-  }));
-}
-
-/** Delete rows from the oldest end of the timestamp index; `while` decides how far. */
 async function dropFromOldest(
   d: IDBPDatabase<ScoreDB>,
   range: IDBKeyRange | null,
@@ -247,7 +226,7 @@ export function indexedDbStore(): ScoreStore {
       const d = await db();
       if (!d) return keys.map(() => undefined);
       try {
-        const opaque = await diskKeys(keys);
+        const opaque = await signedScoreKeys(keys);
         const tx = d.transaction(STORE, "readonly");
         const rows = await Promise.all(opaque.map((k) => tx.store.get(k)));
         await tx.done;
@@ -260,7 +239,7 @@ export function indexedDbStore(): ScoreStore {
     async put(rows) {
       const d = await db();
       if (!d) throw new Error("Persistent score cache is unavailable");
-      const opaque = await diskKeys(rows.map((row) => row.key));
+      const opaque = await signedScoreKeys(rows.map((row) => row.key));
       const tx = d.transaction(STORE, "readwrite");
       rows.forEach((row, i) => { void tx.store.put({ ...row, key: opaque[i]! }); });
       await tx.done;
@@ -306,7 +285,7 @@ export function createSwCache(store: ScoreStore = indexedDbStore()): SwCache {
   const pendingWrites = new Map<string, Stored>();
   let mode: ScoreCacheMode = "persistent";
   let generation = 0;
-  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  let flushScheduled = false;
   let writesSincePrune = 0;
   let expired = false;
   let diskBlocked = false;
@@ -319,8 +298,15 @@ export function createSwCache(store: ScoreStore = indexedDbStore()): SwCache {
     writeTail = operation.catch(() => undefined);
     return operation;
   }
-  const keyOf = (text: string, dim: string, partition = ""): string =>
-    `n${SCORING_NORMALIZATION_VERSION}:${dim}:${digest128(partition)}:${digest128(detectorText(text))}`;
+  let lastDim: string | undefined, rawKeys = false;
+  const keyOf = (text: string, dim: string, partition = ""): string => {
+    if (dim !== lastDim) {
+      lastDim = dim;
+      try { const [id,ver] = JSON.parse(dim); rawKeys = fittedModel({id,ver}); }
+      catch { rawKeys=false; }
+    }
+    return `n${SCORING_NORMALIZATION_VERSION}:${dim}:${digest128(partition)}:${digest128(rawKeys ? text : detectorText(text))}`;
+  };
   const current = (seq: number): boolean => seq === generation;
   const fresh = (at: number): boolean => Number.isFinite(at) && Date.now() - at < MAX_AGE_MS;
 
@@ -350,11 +336,12 @@ export function createSwCache(store: ScoreStore = indexedDbStore()): SwCache {
     return hit;
   }
   function queueWrite(key: string, result: ScoreResult, at: number): void {
-    if (mode !== "persistent") return;
+    if (mode === "session" && !sessionScores.available) return;
     pendingWrites.set(key, toStored(key, result, at));
-    if (flushTimer === null) flushTimer = setTimeout(() => {
-      void flush().catch((error) => log.warn("persistent cache write failed", error));
-    }, FLUSH_MS);
+    if (!flushScheduled) {
+      flushScheduled = true;
+      queueMicrotask(() => { void flush().catch(error => log.warn("score cache write failed", error)); });
+    }
   }
   async function getMany(keys: string[], persist = true): Promise<Map<string, ScoreResult>> {
     const seq = generation;
@@ -368,13 +355,15 @@ export function createSwCache(store: ScoreStore = indexedDbStore()): SwCache {
         if (persist && memoryOnly.has(key)) queueWrite(key, hit.result, hit.at);
       } else misses.push(key);
     }
-    if (!misses.length || !persist || mode === "session") return out;
+    if (!misses.length || !persist) return out;
     // A read begun after clear must wait for its deletion, even if an older put is slow.
     await writeTail;
     if (!current(seq)) return new Map();
     if (diskBlocked) return out;
-    const rows = await store.get(misses);
-    if (!current(seq) || mode !== "persistent") return new Map();
+    const rows = mode === "session"
+      ? await sessionScores.get(misses).catch(() => [])
+      : await store.get(misses);
+    if (!current(seq)) return new Map();
     rows.forEach((row, index) => {
       if (!row || row.key !== misses[index] || !fresh(row.t)) return;
       const result = fromStored(row);
@@ -394,15 +383,19 @@ export function createSwCache(store: ScoreStore = indexedDbStore()): SwCache {
     if (persist) queueWrite(key, result, at);
   }
   async function flush(): Promise<void> {
-    flushTimer = null;
+    flushScheduled = false;
     const seq = generation, batch = [...pendingWrites.values()];
     pendingWrites.clear();
-    if (!batch.length) return;
+    if (!batch.length) return writeTail;
     await mutate(async () => {
-      if (!current(seq) || mode !== "persistent" || diskBlocked) return;
-      await store.put(batch);
+      if (!current(seq) || diskBlocked) return;
+      const session = mode === "session";
+      if (session) {
+        if (!await sessionScores.put(batch)) return;
+      } else await store.put(batch);
       if (!current(seq)) return; // the queued clear owns deletion of these old writes
       for (const row of batch) if (memory.get(row.key)?.at === row.t) memoryOnly.delete(row.key);
+      if (session) return;
       writesSincePrune += batch.length;
       if (writesSincePrune >= PRUNE_EVERY_WRITES) {
         writesSincePrune = 0;
@@ -414,15 +407,15 @@ export function createSwCache(store: ScoreStore = indexedDbStore()): SwCache {
   function invalidate(): number {
     generation++;
     memory.clear(); memoryOnly.clear(); pendingWrites.clear();
-    if (flushTimer !== null) clearTimeout(flushTimer);
-    flushTimer = null; writesSincePrune = 0;
+    flushScheduled = false; writesSincePrune = 0;
     return generation;
   }
   function clear(): Promise<void> {
     const seq = invalidate();
     diskBlocked = true;
     const operation = mutate(async () => {
-      await store.clear(); // failure is reported; old disk rows remain blocked from reads
+      const cleared = await Promise.allSettled([store.clear(), sessionScores.clear()]);
+      for (const result of cleared) if (result.status === "rejected") throw result.reason;
       if (current(seq)) diskBlocked = false;
     });
     clearing = operation;
@@ -448,10 +441,16 @@ export function createSwCache(store: ScoreStore = indexedDbStore()): SwCache {
       if (clearing) await clearing;
       if (diskBlocked) throw new Error("Persistent cache deletion has not been verified");
       for (const key of [...memory.keys()]) recall(key);
-      return memory.size;
+      const seq = generation;
+      await writeTail;
+      const saved = await sessionScores.keysSince(Date.now() - MAX_AGE_MS).catch(() => []);
+      if (!current(seq)) return 0;
+      if (!saved.length) return memory.size;
+      const signed = await signedScoreKeys([...memory.keys()]);
+      return current(seq) ? new Set([...signed, ...saved]).size : 0;
     }
     await writeTail;
     return store.count();
   }
-  return { keyOf, getMany, set, clear, epoch: () => generation, setMode, count };
+  return { keyOf, getMany, set, clear, epoch: () => generation, setMode, count, flush };
 }

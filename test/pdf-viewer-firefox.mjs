@@ -30,6 +30,9 @@ try{
   void page.goto(extUrl("reader.html?file=https://must-not-load.invalid/secret.pdf"),{timeout:1000}).catch(()=>{});
   await until(page,()=>!!document.querySelector("#drop:not([hidden])"));
   await choose("offline.pdf",TEST_PDF);await ready();
+  const oldOrigin=await page.evaluate(()=>{ const origin=performance.timeOrigin; setTimeout(()=>location.reload(),0); return origin; });
+  await until(page,origin=>performance.timeOrigin!==origin,{arg:oldOrigin});await ready();
+  assert.equal(await page.evaluate(()=>PDFViewerApplication._docFilename),"offline.pdf");
   const features=await page.evaluate(()=>({pages:PDFViewerApplication.pdfDocument.numPages,
     find:!!PDFViewerApplication.findController,outline:!!PDFViewerApplication.pdfOutlineViewer,
     thumbnails:!!PDFViewerApplication.viewsManager,print:PDFViewerApplication.supportsPrinting,

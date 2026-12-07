@@ -12,6 +12,7 @@ export interface ReportCounts {
   /** Of those read, how many in each word, human → AI-generated. */
   bands: number[];
   short: number;
+  excluded?: number;
   notEnglish: number;
   pending: number;
   unavailable: number;

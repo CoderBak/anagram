@@ -192,8 +192,8 @@ export interface EngineSetup {
    *  toolbar menu to say. */
   failure?: "access" | "network" | "storage" | "server" | "damaged" | "other";
   /** Why the model could not start: "load", it failed to in this browser (Retry on the setup
-   *  page may do it); "device", this device cannot run it at all. */
-  problem?: "load" | "device";
+   *  page may do it); "device", the runtime is unavailable; "memory", choose a smaller model. */
+  problem?: "load" | "device" | "memory";
 }
 
 /** popup/SW → content: force a re-scan of the active tab. */

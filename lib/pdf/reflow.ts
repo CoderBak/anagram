@@ -596,17 +596,21 @@ function makeLine(page: number, items: PdfTextItem[], index: ItemIndex): Line {
 
   const t = traced();
   let prevRight = Number.NEGATIVE_INFINITY;
+  // Read the boundary from the preceding run. Looking at the growing line after
+  // every append can make the engine flatten and copy the whole string each time.
+  let previousEnd = "";
   for (const it of sorted) {
     const gap = it.x - prevRight;
     const size = Math.max(it.height, dominant.height);
-    const solid = CJK.test(t.text.slice(-1)) && CJK.test(it.str.slice(0, 1));
+    const solid = CJK.test(previousEnd) && CJK.test(it.str.slice(0, 1));
     const needsSpace =
-      t.text !== "" &&
+      previousEnd !== "" &&
       gap > size * (solid ? CJK_SPACE_GAP : SPACE_GAP) &&
-      !/\s$/.test(t.text) &&
+      !/\s/.test(previousEnd) &&
       !/^\s/.test(it.str);
     if (needsSpace) addPlain(t, " ");
     addItem(t, page, index.get(it) ?? -1, it.str);
+    previousEnd = it.str.slice(-1);
     prevRight = it.x + it.width;
   }
   const line = collapse(t);

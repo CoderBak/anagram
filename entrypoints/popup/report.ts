@@ -23,6 +23,8 @@ function mixOf(bands: readonly number[]): HTMLElement[] {
   });
   const legend = document.createElement("ul");
   legend.className = "legend";
+  legend.setAttribute("role", "list");
+  legend.setAttribute("aria-label", t("popupPassageCounts"));
   const labels: readonly Band[] = [...BUCKET_BANDS,"assisted"];
   const slots = bands.length>4 ? (bands[1] || bands[2] ? [0,1,2,4,3] : [0,4,3]) : [0,1,2,3];
   slots.forEach(i => {
@@ -57,24 +59,12 @@ export function mountReport(host: HTMLElement, hooks: {
   const body = host.querySelector<HTMLElement>(".report-body")!;
   let previous = "";
   let previousPage = "";
-  let documentId: string | undefined;
-  const breakdown = document.createElement("details");
-  breakdown.className = "breakdown";
-  const summary = document.createElement("summary");
-  const breakdownLabel = document.createElement("span");
-  breakdownLabel.textContent = t("scoreBreakdown");
-  summary.append(breakdownLabel);
-  summary.dataset.focus = "breakdown";
   return (report, engineAway = false) => {
     if (!report) { host.hidden = true; previous = ""; heading.hidden = true; body.replaceChildren(); return; }
     const key = JSON.stringify([report, engineAway]);
     if (key === previous) return;
     previous = key;
     const focused = host.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
-    if (documentId !== report.documentId) {
-      documentId = report.documentId;
-      breakdown.open = false;
-    }
     const page = `${report.documentId}:${report.offset}`;
     const scroll = page === previousPage ? host.querySelector(".report-list")?.scrollTop ?? 0 : 0;
     previousPage = page;
@@ -87,6 +77,7 @@ export function mountReport(host: HTMLElement, hooks: {
     const read = c.read > 0;
     const foreignPage = !read && c.notEnglish > 0 && !c.pending;
     coverage.textContent = [
+      ...(c.excluded ? [t("panelCovExcluded",c.excluded)] : []),
       ...(c.short ? [t("panelCovShort", c.short)] : []),
       ...(c.lessReliable ? [t("panelCovLessReliable", c.lessReliable, MODEL_MIN_WORDS)] : []),
       ...(c.notEnglish && !foreignPage ? [t("panelCovNotEnglish", c.notEnglish)] : []),
@@ -107,12 +98,12 @@ export function mountReport(host: HTMLElement, hooks: {
     // colour said the page was that colour.
     const mix = read && (c.read >= MIN_MIX || !reading);
     // Progress and failures explain an incomplete result. Other coverage belongs with the verdict counts.
-    const coverageInBreakdown = mix && (engineAway || (!c.pending && !c.unavailable));
+    const coverageWithCounts = mix && (engineAway || (!c.pending && !c.unavailable));
     heading.hidden = !read;
     if (read) host.setAttribute("aria-labelledby", title.id);
     else host.removeAttribute("aria-labelledby");
     body.replaceChildren(foreign, scope);
-    if (!coverageInBreakdown && !coverage.hidden) body.append(coverage);
+    if (!coverageWithCounts && !coverage.hidden) body.append(coverage);
     for (const origin of report.commentOrigins) {
       const line = document.createElement("p");
       line.className = "report-comment";
@@ -127,6 +118,7 @@ export function mountReport(host: HTMLElement, hooks: {
       line.append(text, allow); body.append(line);
     }
     const list = document.createElement("ul");
+    list.setAttribute("role", "list");
     list.className = "report-list";
     list.setAttribute("aria-labelledby", title.id);
     for (const entry of report.entries) {
@@ -168,9 +160,8 @@ export function mountReport(host: HTMLElement, hooks: {
       nav.append(buttons[0]!, label, buttons[1]!); body.append(nav);
     }
     if (mix) {
-      breakdown.replaceChildren(summary, ...mixOf(c.bands));
-      if (coverageInBreakdown && !coverage.hidden) breakdown.append(coverage);
-      body.append(breakdown);
+      body.append(...mixOf(c.bands));
+      if (coverageWithCounts && !coverage.hidden) body.append(coverage);
     }
     list.scrollTop = scroll;
     if (focused) ([...host.querySelectorAll<HTMLElement>("[data-focus]")]

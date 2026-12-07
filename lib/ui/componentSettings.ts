@@ -1,8 +1,10 @@
+import nativeRelease from "../../native-release.json";
 // The local-engine panel shared by the setup page and Settings: one status line, a
 // progress bar while models download, one contextual button, and in Settings the engine's
 // controls in one line (update, stop, delete model files, uninstall, idle unload). Mounting
 // only reads status; downloads belong to the engine. Its configuration list and benchmark
 // have no place here: setup never asks for one and the engine picks its own.
+import { showPageModal } from "./modal";
 import { prependActionIcon } from "./actionIcon";
 import { engineManagement } from "./disclosure";
 import { browser } from "#imports";
@@ -88,7 +90,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
 
   const statusRow = element("div", undefined, "component-status-row"); statusRow.append(summary);
 
-  const targetVersion = browser.runtime.getManifest().version;
+  const targetVersion = nativeRelease.version;
   const updateInfo = element("p", undefined, "component-version");
   updateInfo.setAttribute("role", "status"); updateInfo.hidden = true;
 
@@ -188,6 +190,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     const op = confirming; dialog.close();
     if (op && snapshot && !acting && !componentBusy(snapshot)) run(op);
   });
+  cancelConfirm.autofocus = true;
   dialogActions.append(cancelConfirm, acceptConfirm); dialog.append(dialogTitle, dialogText, dialogActions);
   const management = engineManagement(statusRow, controls, inSettings);
   host.replaceChildren(statusRow, install, barRow, progressText, error, details, management, dialog);
@@ -206,13 +209,14 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
   let actionError = "", actionDetail = "";
   let awaitingUninstall = false, awaitingUpdate = false, removingExtension = false, scheduledCleanup = false, scheduledUpdate = false;
   let updatedVersion: string | null = null;
+  let manualUpdate = false;
   let completedUninstallReceipt: string | null = null;
   let attemptedReceipt: string | null = null;
   let confirming: "models.delete" | "component.uninstall" | undefined;
 
   void Promise.all([browser.runtime.getPlatformInfo(), safariBridge(), nativeSetupRelease.getValue()]).then(([platform, bridge, detector]) => {
     const instruction = installationCommand(platform.os, import.meta.env.BROWSER === "safari" ? "safari" : import.meta.env.BROWSER === "firefox" ? "firefox" : "chrome",
-      browser.runtime.id, browser.runtime.getManifest().version, messageLocale() === "zh-CN" ? "zh_CN" : "en", import.meta.env.ANAGRAM_INSTALLERS, bridge?.home, detector);
+      browser.runtime.id, targetVersion, messageLocale() === "zh-CN" ? "zh_CN" : "en", import.meta.env.ANAGRAM_INSTALLERS, bridge?.home, detector);
     if (destroyed) return;
     if (!instruction) { intro.textContent = t("componentUnsupportedPlatform"); commandActions.hidden = releaseNotice.hidden = true; return; }
     shell = instruction.platform;
@@ -233,7 +237,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     dialogTitle.textContent = t(deleting ? "componentDeleteModels" : "componentUninstall");
     dialogText.textContent = t(deleting ? "componentDeleteConfirm" : "componentUninstallConfirm", formatSize(snapshot.storage.models_bytes), snapshot.home);
     acceptConfirm.textContent = t(deleting ? "componentDeleteModels" : "componentUninstall");
-    dialog.showModal(); cancelConfirm.focus();
+    showPageModal(dialog);
   }
 
   /** The one thing to do about the current state, or nothing. */
@@ -244,7 +248,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     if (s.download.status === "running") return ["componentPauseDownload", "models.pause"];
     if (s.download.status === "paused") return ["componentResumeDownload", "models.download"];
     if (s.download.status === "failed") return ["panelRetry", "models.download"];
-    if (awaitingUpdate) return null;
+    if (awaitingUpdate || manualUpdate) return null;
     if (!componentBusy(s) && componentUpdateOffered(s, targetVersion)) return ["componentUpdate", "component.update"];
     if (s.state === "needs_models") return ["componentDownloadModels", "models.download"];
     if (s.state === "stopped") return ["componentResume", "engine.resume"];
@@ -262,7 +266,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     idleSelect.disabled = acting || busy || !s;
     stop.hidden = !s || !["loading", "benchmarking", "ready", "idle"].includes(s.state);
     removeModels.hidden = uninstall.hidden = !s;
-    update.hidden = !s || !componentUpdateOffered(s, targetVersion) || action?.[1] === "component.update" || awaitingUpdate;
+    update.hidden = manualUpdate || !s || !componentUpdateOffered(s, targetVersion) || action?.[1] === "component.update" || awaitingUpdate;
     update.disabled = uninstall.disabled = acting || busy;
     removeModels.disabled = acting || busy || !s || s.storage.models_bytes === 0;
     stop.disabled = acting || awaitingUpdate || s?.error?.code === "busy" || s?.operation?.status === "running" || s?.operation?.status === "scheduled";
@@ -323,7 +327,11 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     const downloading = ["running", "paused", "failed"].includes(s.download.status);
     const label = completedUninstallReceipt ? t("componentCleanupDone") : awaitingUpdate && s.operation?.status === "completed" ? t("componentUpdating") : crashed ? t("componentNeedsAttention") : componentStateLabel(s);
     summary.textContent = label;
-    install.hidden = true;
+    if (manualUpdate && !componentUpdateOffered(s, targetVersion)) {
+      manualUpdate = false;
+      actionError = actionDetail = "";
+    }
+    install.hidden = !manualUpdate;
     idleField.hidden = !s.settings;
     // A status poll can finish while a selection is waiting to be submitted.
     if (s.settings && queued !== "engine.settings") {
@@ -379,16 +387,23 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     const ac = new AbortController(); controller = ac;
     try {
       const payload = op === "engine.settings" ? {idle_unload_s: Number(idleSelect.value)} : op === "models.delete" || op === "component.uninstall" ? {confirm: true}
-        : op === "component.update" ? {version: browser.runtime.getManifest().version} : undefined;
-      let reply = await requestComponent(op ?? "status", payload, ac.signal);
-      // A component older than pinned updates refuses the version; it can only update to the latest release.
-      if (op === "component.update" && reply.kind === "rejected" && reply.code === "invalid_request" && !ac.signal.aborted)
-        reply = await requestComponent(op, undefined, ac.signal);
+        : op === "component.update" ? {version: targetVersion} : undefined;
+      const reply = await requestComponent(op ?? "status", payload, ac.signal);
       crashed = reply.kind === "ok" && await engineCrashed();
       if (destroyed || ac.signal.aborted) return;
       if (reply.kind === "rejected" && op) {
         pausing = false; awaitingUpdate = awaitingUninstall = false;
-        actionError = t("componentFailed"); actionDetail = reply.message ?? "";
+        // Older components accept only an unversioned update. Use the verified
+        // installer so a browser-only release keeps its compatible native target.
+        if (op === "component.update" && reply.code === "invalid_request") {
+          manualUpdate = true;
+          install.hidden = false;
+          showCommand(true);
+          actionError = t("componentManualUpdate");
+          actionDetail = "";
+        } else {
+          actionError = t("componentFailed"); actionDetail = reply.message ?? "";
+        }
         error.textContent = actionError; error.hidden = false; details.textContent = actionDetail; details.hidden = !actionDetail;
       } else {
         if (op && reply.kind !== "ok") { actionError = t("componentFailed"); pausing = false; }

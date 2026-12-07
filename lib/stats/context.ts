@@ -6,6 +6,7 @@ import type { ModelInfo } from "../contract";
 import { settings, cacheModeStorage } from "../settings/settings";
 import { ALL_SITES } from "../access/patterns";
 import type { ContextRow, EngineInfo } from "./model";
+import { detectorThreshold } from "../render/flagLevel";
 import { localDate } from "./model";
 import { coarseTime } from "./coarsen";
 import { readStatsConfig } from "./settings";
@@ -38,23 +39,24 @@ export async function noteStatsContext(deps: { store: LogStore; model(): ModelIn
   const config = await readStatsConfig();
   if (!config.on) return;
   const L = config.layers;
-  const [flagFrom, displayMode, underlineScope, showHighlights, cache, pdfReadAhead, autoOpenPdfs, overrides, all, granted, engine] = await Promise.all([
-    settings.flagFrom.getValue(), settings.displayMode.getValue(), settings.underlineScope.getValue(), settings.showHighlights.getValue(),
+  const [flagFrom, detectorFlagFrom, displayMode, underlineScope, showHighlights, cache, pdfReadAhead, autoOpenPdfs, overrides, all, granted, engine] = await Promise.all([
+    settings.flagFrom.getValue(), settings.detectorFlagFrom.getValue(), settings.displayMode.getValue(), settings.underlineScope.getValue(), settings.showHighlights.getValue(),
     cacheModeStorage.getValue(), settings.pdfReadAhead.getValue(), settings.autoOpenPdfs.getValue(), settings.siteOverrides.getValue(),
     browser.permissions.contains({ origins: [...ALL_SITES] }).catch(() => false),
     browser.permissions.getAll().then((p) => p.origins?.length ?? 0).catch(() => 0),
     deps.engine().catch(() => null),
   ]);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const model = deps.model();
   const row: ContextRow = {
     at: coarseTime(at, L.time), date: localDate(new Date(at)),
     extension: browser.runtime.getManifest().version,
     ...(L.device !== "none" ? await device(L.device === "exact") : {}),
     locale: { ui: browser.i18n.getUILanguage(), zone, offset: -new Date(at).getTimezoneOffset() },
-    model: deps.model() ?? undefined,
+    model: model ?? undefined,
     engine: engine ? (L.engine === "full" ? engine : L.engine === "basic" ? { kind: engine.kind } : undefined) : undefined,
     settings: {
-      flagFrom: String(flagFrom), chips: String(displayMode), underlines: showHighlights ? String(underlineScope) : "off", cache: String(cache),
+      flagFrom: model?.calibration === "anagram-detector/1" ? detectorThreshold(flagFrom, detectorFlagFrom) : flagFrom, chips: String(displayMode), underlines: showHighlights ? String(underlineScope) : "off", cache: String(cache),
       pdfReadAhead: !!pdfReadAhead, autoOpenPdfs: !!autoOpenPdfs, access: all ? "all" : "sites", granted,
       off: Object.values(overrides ?? {}).filter((v) => v === "off").length,
     },

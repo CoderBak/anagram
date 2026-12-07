@@ -145,11 +145,12 @@ class LanguageId:
         return self.model is not None
 
     def detect(self, text: str) -> tuple[str, float]:
-        pairs = self.model.f.predict(text.replace("\n", " "), 1, 0.0, "strict")
-        if not pairs:
-            return ("und", 0.0)
-        prob, label = pairs[0]
-        return (label.replace("__label__", ""), float(prob))
+        pairs = self.predict_many(text, 1)
+        return pairs[0] if pairs else ("und", 0.0)
+
+    def predict_many(self, text: str, k: int):
+        pairs = self.model.f.predict(text.replace("\n", " "), k, 0.0, "strict")
+        return [(label.removeprefix("__label__"), float(prob)) for prob, label in pairs]
 
 
 def require_model(model_dir: Path) -> None:
@@ -365,7 +366,14 @@ PageText = Annotated[str, BeforeValidator(well_formed), Field(max_length=MAX_TEX
 class Block(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Field(min_length=1, max_length=MAX_ID_CHARS)
-    text: PageText = ""
+    text: Annotated[str, BeforeValidator(well_formed), Field(max_length=CONTRACT["limits"]["fitted_text_chars"])] = ""
+    fitted: bool = False
+
+    @model_validator(mode="after")
+    def _check_length(self):
+        if not self.fitted and len(self.text) > MAX_TEXT_CHARS:
+            raise ValueError("score block exceeds the text limit")
+        return self
 
 
 class ContractRequest(BaseModel):
@@ -416,6 +424,10 @@ class ScoreResult(BaseModel):
     lang_prob: float | None = None
     unsupported: bool | None = None
     insufficient: bool | None = None
+    documentFractionBasis: str | None = None
+    labeledChars: int | None = None
+    preprocessing: dict | None = None
+    sourceRanges: list[tuple[int, int, int]] | None = None
     sentenceLabels: list[int] | None = None
     degraded: bool | None = None
 
@@ -450,6 +462,12 @@ def score_with_engine(req: ScoreRequest, engine) -> dict:
     t0 = time.time()
     texts, todo, langs, skipped = ([], [], {}, {})
     for b in req.blocks:
+        if b.fitted and not getattr(engine, "fitted", False) and len(b.text) > MAX_TEXT_CHARS:
+            raise ValueError("long documents require fitted preprocessing")
+        if getattr(engine, "fitted", False):
+            todo.append(b.id)
+            texts.append(b.text)
+            continue
         if hasattr(engine, "meta"):
             from detector import WORDS
             if len(WORDS.findall(b.text)) < engine.meta["min_words"] or not any(c.isalpha() for c in b.text):

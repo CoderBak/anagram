@@ -1,8 +1,8 @@
 :root { color-scheme: light dark; }
-body { margin: 0; font: 15px/1.55 var(--anagram-ui-font); background: light-dark(#f7f7f5, #161817); color: light-dark(#242825, #e8ece9); }
+body { margin: 0; font: 0.9375rem/1.55 var(--anagram-ui-font); background: light-dark(#f7f7f5, #161817); color: light-dark(#242825, #e8ece9); }
 .safari-engine { max-width: 36rem; margin: 0 auto; padding: clamp(16px, 3vw, 28px); }
 .safari-engine header { display: flex; align-items: center; gap: 10px; }
-.safari-engine h1 { margin: 0; font-size: 23px; line-height: 1.25; }
+.safari-engine h1 { margin: 0; font-size: 1.4375rem; line-height: 1.25; }
 .safari-engine p { margin: 8px 0 0; }
 .safari-engine nav { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 12px; }
 .safari-engine a { min-height: 26px; color: light-dark(#126441, #82dab1); text-underline-offset: .2em; }

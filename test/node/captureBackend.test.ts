@@ -25,7 +25,7 @@ vi.mock("../../lib/access/session", () => ({
 }));
 vi.mock("../../lib/capture/scheduler", () => ({createScheduler: (options: {send: typeof calls.sends[number]}) => {
   calls.sends.push(options.send);
-  return {enqueue() {}, bumpEpoch() {}, stop() {}, pause: calls.pause, resume: calls.resume, pendingCount: () => 0};
+  return {enqueue() {}, withdraw() {}, bumpEpoch() {}, stop() {}, pause: calls.pause, resume: calls.resume, pendingCount: () => 0};
 }}));
 vi.mock("../../lib/capture/observers", () => ({PLACE_WAIT_MS: 1000, createObservers: () => ({
   start() {}, stop() {}, observeUnit() {}, observeRoot() {}, dropUnit() {}, reobserve() {}, placed: () => true,

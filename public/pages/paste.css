@@ -2,23 +2,23 @@
 header.hdr #settings { align-self: center; }
 .stack, .editor, #results { display: flex; flex-direction: column; }
 .editor, #results {
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 6px;
+  padding: 9px 12px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
 }
 .editor:has(#text[hidden]) {
-  padding-block: 10px;
+  padding-block: 6px;
   border-bottom: 0;
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   box-shadow: none;
 }
 .editor { container-type: inline-size; }
-#results { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
-.reading-title { font-size: 13px; font-weight: 600; color: var(--muted-foreground); margin: 4px 0 0; }
-.count { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+#results { border-top: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+.reading-title { font-size: 0.8125rem; font-weight: 600; color: var(--muted-foreground); margin: 4px 0 0; }
+.count { font-size: 0.78125rem; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
 
 /* Grows with the text up to half the window, then scrolls so the verdict stays in view. */
 textarea.textarea {
@@ -39,7 +39,7 @@ textarea.textarea {
 .actions .btn[data-variant="ghost"]:hover .action-icon { color: var(--foreground); }
 .editor-meta { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 @media (max-width: 480px) {
-  .editor, #results { padding: 14px; }
+  .editor, #results { padding: 9px 12px; }
   .actions { gap: 6px 8px; }
   .editor .btn[data-variant="ghost"] { padding-inline: 6px; }
 }
@@ -51,7 +51,7 @@ textarea.textarea {
   .actions { column-gap: 4px; }
   .actions #edit { padding-inline: 4px; }
 }
-#status { margin: 0; font-size: 13px; color: var(--muted-foreground); }
+#status { margin: 0; font-size: 0.8125rem; color: var(--muted-foreground); }
 /* Keep the live regions available for their first message without adding a flex gap. */
 #status:empty, #copyStatus:empty {
   position: absolute;
@@ -60,12 +60,11 @@ textarea.textarea {
   overflow: hidden;
   clip-path: inset(50%);
 }
-.muted { margin: 0; font-size: 12.5px; color: var(--muted-foreground); }
+.muted { margin: 0; font-size: 0.78125rem; color: var(--muted-foreground); }
 
-/* The verdict header and collapsible class breakdown. */
-.result-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+/* The verdict and its class shares. */
 .verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.verdict h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.02em; }
+.verdict h2 { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: -0.02em; }
 .chip {
   display: inline-flex;
   align-items: center;
@@ -75,27 +74,27 @@ textarea.textarea {
   border: 1px solid rgb(0 0 0 / 0.06);
   background: var(--muted);
   color: var(--foreground);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
 }
 html.dark .chip { border-color: rgb(255 255 255 / 0.08); background: #26282d; color: #e4e6eb; }
 .chip::before, .dot { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--c); }
-.verdict .chip { font-size: 13.5px; padding: 2px 9px; font-weight: 600; }
+.verdict .chip { font-size: 0.84375rem; padding: 2px 9px; font-weight: 600; }
 .verdict .chip:empty { display: none; }
 
 
-#scoreDetails { display: grid; gap: 8px; }
+#scoreDetails { display: grid; gap: 4px; }
 .mix { display: flex; height: 5px; border-radius: 999px; overflow: hidden; background: var(--muted); }
 .mix > span { background: var(--c); }
 .mix > span + span { border-inline-start: 1.5px solid var(--card); }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 0; padding: 0; list-style: none; font-size: 0.78125rem; }
 .legend li { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .legend .lbl { min-width: 0; }
 @media (max-width: 480px) {
-  .legend { display: grid; }
-  .legend .n { margin-inline-start: auto; }
+  .legend { gap: 2px 12px; }
+  .legend li { gap: 4px; }
 }
 .legend .n { font-variant-numeric: tabular-nums; font-weight: 600; }
 
@@ -104,27 +103,27 @@ html.dark .chip { border-color: rgb(255 255 255 / 0.08); background: #26282d; co
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 }
-#reading p { margin: 0; font-size: 15px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+#reading p { margin: 0; font-size: 0.9375rem; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 #reading .read + .read { padding-top: 0; }
 #reading .read > p + p { margin-top: 8px; }
 #reading .marked { text-decoration: underline 1.8px var(--c); text-underline-offset: 4px; text-decoration-skip-ink: auto; }
 #reading .marked.b0 { text-decoration-color: color-mix(in srgb, var(--c) 50%, transparent); }
 #reading .unread > p { color: var(--muted-foreground); }
-#reading .chip { vertical-align: middle; }
-#reading .note { display: inline-block; font-size: 12px; color: var(--muted-foreground); margin-inline-start: 4px; }
+#reading .chip { vertical-align: middle; font-size: 0.625rem; line-height: 1; gap: .3em; padding: .04em .44em; border: 0; }
+#reading .chip::before { width: .6em; height: .6em; }
+#reading .chip.b0 { background: transparent; }
+#reading .chip.b0::before { width: 8px; height: 8px; forced-color-adjust: none; }
+#reading .note { display: inline-block; font-size: 0.75rem; color: var(--muted-foreground); margin-inline-start: 4px; }
 
 .export {
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  padding-top: 4px;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 .export #copy { margin-inline-start: auto; }
-.export label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted-foreground); cursor: pointer; }
+.export label { display: inline-flex; align-items: center; gap: 8px; font-size: 0.8125rem; color: var(--muted-foreground); cursor: pointer; }
 .export label:hover { color: var(--foreground); }
 [hidden] { display: none !important; }

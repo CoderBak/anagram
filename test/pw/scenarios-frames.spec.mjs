@@ -148,7 +148,7 @@ const localhostOnly = test.extend({
   build: async ({ localhostBuild }, use) => use(localhostBuild),
 });
 
-localhostOnly("a comment thread in another site's frame: not read, named and offered by the toolbar menu, allowed only from the Settings row it opens", async ({ context, page, pages, extension, nativeHost }) => {
+localhostOnly("a comment thread in another site's frame: not read, named and offered by the toolbar menu, requests just that provider from the popup", async ({ context, page, pages, extension, nativeHost }) => {
   await waitForRegistration(extension.sw);
   await context.route("https://disqus.com/**", (route) =>
     route.fulfill({ status: 200, contentType: "text/html", body: `<!doctype html><html lang="en"><body><p>${KEY_PARA("DISQUSCOMMENT")}</p></body></html>` }),
@@ -168,19 +168,17 @@ localhostOnly("a comment thread in another site's frame: not read, named and off
   await expect(offer.locator("button"), offered).toHaveAttribute("aria-label", /disqus\.com/);
   expect(nativeHost.textsSince(mark).filter((t) => t.includes("DISQUSCOMMENT")), offered).toEqual([]);
 
-  const asks = "…the offer asks for nothing by itself: its button opens Settings at the one row that can, and the site stays ungranted until the reader says yes there";
-  expect(await granted(), `${asks} (before)`).toBe(false);
-  const opened = context.waitForEvent("page");
+  expect(await granted()).toBe(false);
+  const popupPage = offer.page();
+  await popupPage.evaluate(() => {
+    chrome.permissions.request = async ({origins}) => {
+      window.asked = {origins, gesture: navigator.userActivation.isActive};
+      return false;
+    };
+  });
   await offer.locator("button").click();
-  const settings = await opened;
-  await settings.waitForLoadState("load");
-  await expect(settings.locator("#comments"), asks).toBeVisible();
-  await expect(settings.locator("#commentsState"), asks).toContainText("disqus.com");
-  await expect(settings.locator("#commentsAllow"), asks).toContainText("disqus.com");
-  await expect(settings.locator("#commentsAllow"), asks).toBeFocused();
-  expect(new URL(settings.url()).hash, asks).toBe("#comments=disqus.com");
-  expect(await granted(), `${asks} (after)`).toBe(false);
-
+  expect(await popupPage.evaluate(() => window.asked)).toEqual({origins: ["https://disqus.com/*"], gesture: true});
+  expect(await granted()).toBe(false);
   const forged = await context.newPage();
   await forged.goto(extension.url("options.html#comments=bank.example"), { waitUntil: "load" });
   await expect(forged.locator("#cacheCount"), "the Settings page has run").toHaveText(/entr(y|ies)$/);

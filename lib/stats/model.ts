@@ -19,7 +19,7 @@ export type PageKind = (typeof PAGE_KINDS)[number];
 /** Why words that were read have no verdict: under the minimum length; not in English; the
  *  engine could not read them by the time the visit ended; or the page took them away before
  *  their verdict came. */
-export const SKIP_REASONS = ["short", "language", "unavailable", "removed"] as const;
+export const SKIP_REASONS = ["short", "language", "unavailable", "removed", "excluded"] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
 /** What a paragraph of a visit came to. */
@@ -66,6 +66,7 @@ export interface Tally {
   language: number;
   unavailable: number;
   removed: number;
+  excluded?: number;
 }
 
 export function emptyTally(): Tally {
@@ -74,14 +75,14 @@ export function emptyTally(): Tally {
 
 /** Everything read, scored or not. */
 export function viewedWords(t: Tally): number {
-  return t.scored + t.short + t.language + t.unavailable + (t.removed ?? 0);
+  return t.scored + t.short + t.language + t.unavailable + (t.removed ?? 0) + (t.excluded ?? 0);
 }
 
 /** `into` plus `t`, in place. */
 export function addTally(into: Tally, t: Tally): Tally {
   into.scored += t.scored;
   if (t.missingProbabilities) into.missingProbabilities = true;
-  for (const why of SKIP_REASONS) into[why] = (into[why] ?? 0) + (t[why] ?? 0);
+  for (const why of SKIP_REASONS) if (why!=="excluded" || t[why]) into[why] = (into[why] ?? 0) + (t[why] ?? 0);
   into.argmax ??= [0, 0, 0, 0];
   for (let i = 0; i < Math.max(t.expected.length,t.units.length,t.argmax?.length ?? 0); i++) {
     into.expected[i] = (into.expected[i] ?? 0)+(t.expected[i] ?? 0);
@@ -136,7 +137,7 @@ export function addRead(t: Tally, words: number, probs: readonly number[] | null
     } else for(let i=0;i<BUCKET_COUNT;i++) t.expected[i]! += words*(probs[i] ?? 0);
     t.units[verdict?.band ?? bandOf(probs)]!++;
     t.argmax[verdict?.argmax ?? argmaxOf(probs)]!++;
-  } else if (why) t[why] += words;
+  } else if (why) t[why] = (t[why] ?? 0) + words;
   return t;
 }
 

@@ -1,6 +1,7 @@
 // The checkpoint's two decoder layer types share graphs across all their layers.
 // Only the selected embedding rows are read. Opening one layer at a time bounds
 // temporary memory when its BF16 weights are widened for ONNX Runtime.
+import { checkQwenMemory } from "./qwenMemory";
 import graphs from "../../anagramd/qwen-graphs.json";
 import { checkQwenConfig, type DetectorConfig } from "../detectorFormat";
 import type { OrtModule, OrtSession, OrtTensor } from "./session";
@@ -35,6 +36,8 @@ async function widenBF16(data: Blob): Promise<Float32Array<ArrayBuffer>> {
   return new Float32Array(bits.buffer);
 }
 
+type BodyLayer = "linear_attention" | "full_attention";
+
 export class QwenSession {
   private layers: OrtSession[] = [];
   private constructor(private ort: OrtModule, private embedding: Blob, private vocab: number) {}
@@ -42,12 +45,14 @@ export class QwenSession {
   static async create(ort: OrtModule, gpu: boolean, cfg: DetectorConfig, window: number,
                       backboneFile: Blob, headFile: Blob, signal: AbortSignal) {
     checkQwenConfig(cfg, window);
+    const kinds = cfg.layer_types as BodyLayer[];
+    checkQwenMemory(kinds);
     const vocab = cfg.vocab_size!;
     const backbone = await Weights.open(backboneFile, "BF16"), heads = await Weights.open(headFile, "F32");
     const result = new QwenSession(ort, backbone.slice("embed_tokens.weight", [vocab, 1024]), vocab);
     try {
-      for (const [index, kind] of [...cfg.layer_types, "heads"].entries()) {
-        const spec = graphs[kind as "linear_attention" | "full_attention" | "heads"];
+      for (const [index, kind] of ([...kinds, "heads"] as const).entries()) {
+        const spec = graphs[kind];
         const externalData = [];
         for (const [name, shape] of Object.entries(spec.weights)) {
           signal.throwIfAborted();
@@ -60,6 +65,7 @@ export class QwenSession {
           ? { name: "webgpu", forceCpuNodeNames: graphs.linear_attention.scanNodes }
           : { name: "webgpu" };
         result.layers.push(await ort.InferenceSession.create(bytes, {externalData, executionProviders: gpu ? [gpuProvider] : ["wasm"],
+          ...(gpu && kind !== "heads" ? {preferredOutputLocation: {result: "gpu-buffer"}} : {}),
           graphOptimizationLevel: "all", logSeverityLevel: 3, enableCpuMemArena: false, extra: {session: {disable_prepacking: "1"}}}));
       }
       return result;
@@ -73,15 +79,20 @@ export class QwenSession {
     if (!ids.length || ids.length > 512) throw new Error("Invalid Qwen window");
     const width = 1024;
     const data = new Float32Array(2 * ids.length * width);
-    const rows = new Map<number, Float32Array>();
-    for (const [i, id] of ids.entries()) {
+    const rowIndex = new Map<number, number>();
+    const slices: Blob[] = [];
+    for (const id of ids) {
       if (!Number.isSafeInteger(id) || id < 0 || id >= this.vocab) throw new Error("Invalid Qwen token ID");
-      let row = rows.get(id);
-      if (!row) {
-        row = await widenBF16(this.embedding.slice(id * width * 2, (id + 1) * width * 2));
-        rows.set(id, row);
-      }
-      data.set(row, i * width);
+      if (rowIndex.has(id)) continue;
+      rowIndex.set(id, slices.length);
+      slices.push(this.embedding.slice(id * width * 2, (id + 1) * width * 2));
+    }
+    // One asynchronous file read per window. Blob parts reference the selected rows;
+    // even a window of 512 distinct tokens reads only 1 MiB of BF16 embeddings.
+    const rows = await widenBF16(new Blob(slices));
+    for (const [i, id] of ids.entries()) {
+      const start = rowIndex.get(id)! * width;
+      data.set(rows.subarray(start, start + width), i * width);
     }
     data.copyWithin(ids.length * width, 0, ids.length * width);
     let hidden: OrtTensor = new this.ort.Tensor("float32", data, [2 * ids.length, width]);
@@ -91,15 +102,11 @@ export class QwenSession {
         hidden.dispose?.();
         hidden = outputs.result!;
       }
-      const second = (hidden.data as Float32Array).subarray(ids.length * width);
-      const pooledInput = new this.ort.Tensor("float32", second, [ids.length, width]);
+      const outputs = await this.layers.at(-1)!.run({hidden});
       try {
-        const outputs = await this.layers.at(-1)!.run({hidden: pooledInput});
-        try {
-          const floats = (name: string) => Float32Array.from(outputs[name]!.data as ArrayLike<number>);
-          return {token: floats("token"), segment: floats("segment"), mixed: floats("mixed")};
-        } finally { for (const output of Object.values(outputs)) output.dispose?.(); }
-      } finally { pooledInput.dispose?.(); }
+        const floats = (name: string) => Float32Array.from(outputs[name]!.data as ArrayLike<number>);
+        return {token: floats("token"), segment: floats("segment"), mixed: floats("mixed")};
+      } finally { for (const output of Object.values(outputs)) output.dispose?.(); }
     } finally { hidden.dispose?.(); }
   }
 

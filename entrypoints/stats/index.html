@@ -53,14 +53,14 @@
       <!-- Recording is off: a preset to turn on, and what the chosen one keeps. -->
       <section class="card" id="offCard" aria-labelledby="offTitle" hidden>
         <div class="recording-start">
-          <h2 id="offTitle" data-i18n="statsOffTitle">Recording is off</h2>
-          <div class="form-row">
-            <select id="turnOnPreset" class="select" aria-label="Record" data-i18n-aria-label="optStatsLevel" aria-describedby="turnOnHint"></select>
-            <button type="button" class="btn" data-size="sm" id="turnOn" data-i18n="statsTurnOn">Turn on</button>
+          <h2 id="offTitle" data-i18n="statsOffTitle">Reading history is off</h2>
+          <div class="recording-controls">
+            <select id="turnOnPreset" class="select" aria-label="What to save" data-i18n-aria-label="statsRecordingOptions" aria-describedby="turnOnHint turnOnWarn"></select>
+            <button type="button" class="btn" data-size="sm" id="turnOn" data-i18n="statsTurnOn">Start saving</button>
           </div>
         </div>
-        <p class="note" id="turnOnHint"></p>
-        <div id="turnOnWarn"></div>
+        <p class="note" id="turnOnHint" hidden></p>
+        <div id="turnOnWarn" aria-live="polite"></div>
       </section>
 
       <div id="content" hidden>
@@ -97,11 +97,11 @@
                 <p class="context" id="heroCompare"></p>
               </div>
               <div class="verdict-details">
-                <ul class="legend" id="heroLegend"></ul>
+                <ul role="list" class="legend" id="heroLegend"></ul>
                 <details class="breakdown" id="scoringDetails">
                   <summary><span data-i18n="statsCoverageDetails">Scoring details</span></summary>
                   <p id="coverageLine"></p>
-                  <ul class="coverage-list" id="coverageList"></ul>
+                  <ul role="list" class="coverage-list" id="coverageList"></ul>
                   <p id="topDetail" hidden><span id="topTitle"></span> <strong id="topFigure"></strong> <span id="topLine"></span></p>
                 </details>
               </div>
@@ -147,7 +147,7 @@
         </div>
 
         <details class="lens" id="lens">
-          <summary><span data-i18n="statsLens">Counting rules</span></summary>
+          <summary><span data-i18n="statsLens">Advanced counting rules</span></summary>
           <p class="note" id="levelLine"></p>
           <p class="note" id="lensNote"></p>
           <p class="note" id="estimatorNote"></p>
@@ -184,19 +184,19 @@
               </div>
               <div class="field">
                 <label for="exportPreset" data-i18n="statsExportLevel">Detail</label>
-                <select id="exportPreset" class="select"></select>
+                <select autofocus id="exportPreset" class="select"></select>
               </div>
             </div>
             <details class="table-view" id="exportDimsBox">
-              <summary><span data-i18n="statsExportFields">Recorded fields</span></summary>
+              <summary><span data-i18n="statsExportFields">Advanced export fields</span></summary>
               <div class="table-container" id="exportDims"></div>
-            </details>
-            <div class="export-groups">
               <fieldset>
                 <legend data-i18n="statsExportLink">Ids and hashes</legend>
                 <label><input type="radio" class="input" name="link" value="file" checked /> <span data-i18n="statsExportLinkFile">Unique to this export</span></label>
                 <label><input type="radio" class="input" name="link" value="stable" /> <span data-i18n="statsExportLinkStable">Consistent across exports from this browser</span></label>
               </fieldset>
+            </details>
+            <div class="export-groups">
               <fieldset>
                 <legend data-i18n="statsExportFormat">Format</legend>
                 <label><input type="radio" class="input" name="format" value="json" checked /> <span data-i18n="statsExportJson">JSON</span></label>
@@ -213,7 +213,7 @@
         <h2 id="clearTitle" data-i18n="statsClearTitle">Clear statistics?</h2>
         <p id="clearText" data-i18n="statsClearConfirm">Permanently deletes all recorded statistics.</p>
         <div class="actions">
-          <button type="button" class="btn" data-variant="outline" data-size="sm" id="clearCancel" data-i18n="buttonCancel">Cancel</button>
+          <button type="button" class="btn" data-variant="outline" data-size="sm" autofocus id="clearCancel" data-i18n="buttonCancel">Cancel</button>
           <button type="button" class="btn" data-variant="destructive" data-size="sm" id="clearConfirm" data-i18n="statsClear">Clear statistics</button>
         </div>
       </dialog>

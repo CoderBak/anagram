@@ -56,7 +56,7 @@ async function fakeSession(candidate: Candidate, model: Blob, log: string[], hol
 }
 
 interface Made { engine: Engine; store: MemoryStore; log: string[]; server: ReturnType<typeof fakeServer> }
-function make(options: { store?: MemoryStore; server?: FakeServerOptions; failing?: string[]; probe?: Candidate[]; idle?: boolean; lid?: Uint8Array; hold?: Promise<void>; wakeTimeoutMs?: number;
+function make(options: { store?: MemoryStore; server?: FakeServerOptions; failing?: string[]; probe?: Candidate[]; idle?: boolean; gpuOnly?: boolean; lid?: Uint8Array; hold?: Promise<void>; wakeTimeoutMs?: number;
   /** Blocks a session's creation (which may honour the load's abort signal, as the real one does). */
   gate?: (candidate: Candidate, signal: AbortSignal) => Promise<void>; holdScore?: Promise<void>; onScore?: () => void } = {}): Made {
   const store = options.store ?? new MemoryStore();
@@ -73,6 +73,7 @@ function make(options: { store?: MemoryStore; server?: FakeServerOptions; failin
     probe: async () => options.probe ?? candidates(),
     ...(options.wakeTimeoutMs ? { wakeTimeoutMs: options.wakeTimeoutMs } : {}),
     idle: options.idle,
+    gpuOnly: options.gpuOnly,
     onIdle: () => log.push("idle"),
   });
   return { engine, store, log, server };
@@ -132,6 +133,32 @@ describe("the engine's lifecycle", () => {
     expect(status).toMatchObject({ state: "error", error: { code: "not_ready", message: "lid.176.ftz in the extension is not the pinned file" } });
     expect(m.log).toEqual([]);
     expect(m.server.requests.map((r) => r.url)).not.toContain(expect.stringContaining("lid"));
+  });
+
+  it("retires a GPU lost during scoring and serves the next request on WASM", async () => {
+    let lose = true;
+    const m = track(make({ onScore: () => {
+      if (lose) { lose = false; throw new Error("GPU device was lost"); }
+    } }));
+    await m.engine.handle("models.download", {});
+    await ready(m.engine);
+    const request = { v: "3.0", blocks: [{ id: "a", text: "hello world" }] };
+    await fails(m.engine.handle("score", request), "not_ready", 503);
+    await ready(m.engine);
+    expect(m.log).toEqual(["create webgpu:fp32", "release webgpu:fp32", "create wasm:fp32"]);
+    expect((await m.engine.handle("score", request)).data).toMatchObject({results: [{id:"a"}]});
+  });
+
+  it("tries one fresh session after a GPU reset on a GPU-only browser", async () => {
+    const m = track(make({gpuOnly: true, onScore: () => { throw new Error("GPUDeviceLost"); }}));
+    await m.engine.handle("models.download", {});
+    await ready(m.engine);
+    const request = {v: "3.0", blocks: [{id: "a", text: "hello world"}]};
+    await fails(m.engine.handle("score", request), "not_ready", 503);
+    expect((await ready(m.engine)).state).toBe("ready");
+    await fails(m.engine.handle("score", request), "not_ready", 503);
+    expect(await ready(m.engine)).toMatchObject({state: "error", error: {code: "webgpu_unavailable"}});
+    expect(m.log).toEqual(["create webgpu:fp32", "release webgpu:fp32", "create webgpu:fp32", "release webgpu:fp32"]);
   });
 
   it("scores English through the gate and refuses the rest, in the contract's shapes", async () => {
@@ -517,8 +544,12 @@ describe("the engine's lifecycle", () => {
     let loaded!: () => void;
     const slow = track(make({ store: first.store, hold: new Promise<void>((resolve) => { loaded = resolve; }) }));
     const score = slow.engine.handle("score", { v: "3.0", blocks: [{ id: "a", text: "hello world" }] });
+    const reader = new AbortController();
+    const abandoned = slow.engine.handle("score", { v: "3.0", blocks: [{ id: "b", text: "hello world" }] }, reader.signal);
     await new Promise((r) => setTimeout(r, 120));
-    loaded();
+    reader.abort();
+    try { await expect(abandoned).rejects.toMatchObject({name: "AbortError"}); }
+    finally { loaded(); }
     expect(((await score).data as { results: Array<{ lang: string }> }).results[0]!.lang).toBe("en");
     // A load that hangs is still answered, at the bound.
     const hung = track(make({ store: first.store, wakeTimeoutMs: 60, gate: (_c, signal) => new Promise((_r, reject) => signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true })) }));
@@ -694,6 +725,19 @@ describe("the runtimes a browser offers", () => {
     expect(withJspi[0]!.reason).toMatch(/no WebGPU/);
   });
 
+  it("retries a cold adapter probe once and stops when the adapter stays unavailable", async () => {
+    wasm.Suspending = function Suspending() {};
+    const adapter = { limits: { maxStorageBufferBindingSize: 2 ** 31, maxBufferSize: 2 ** 31 } };
+    const requestAdapter = vi.fn().mockResolvedValue(null).mockResolvedValueOnce(null).mockResolvedValueOnce(adapter);
+    vi.stubGlobal("navigator", { gpu: { requestAdapter } });
+    try {
+      expect((await probeRuntimes())[0]?.available).toBe(true);
+      expect(requestAdapter).toHaveBeenCalledTimes(2);
+      expect((await probeRuntimes())[0]?.available).toBe(false);
+      expect(requestAdapter).toHaveBeenCalledTimes(4);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("takes a software WebGPU adapter for no GPU, unless the engine's own suites ask", async () => {
     wasm.Suspending = function Suspending() {};
     const limits = { maxStorageBufferBindingSize: 2 ** 31, maxBufferSize: 2 ** 31 };
@@ -722,6 +766,43 @@ describe("the runtimes a browser offers", () => {
     expect([1, 2, 4, 6, 8, 10, 16, 64].map((cores) => threads(cores))).toEqual([1, 1, 2, 4, 6, 8, 8, 8]);
     expect(threads(10, false)).toBe(1);
   });
+});
+
+it("checks a CPU-only Qwen download before requesting weights, including on retry with a cached config", async () => {
+  const {pin: releasePin} = await import("../../lib/webengine/pin");
+  const {defaultRelease} = await import("../../lib/detectorReleases");
+  const configPath = "backbone/config.json";
+  const config = new TextEncoder().encode(JSON.stringify({
+    model_type: "qwen3_5_text",
+    layer_types: Array.from({length: 24}, (_, i) => (i + 1) % 4 ? "linear_attention" : "full_attention"),
+  }));
+  // Weight files may come first in a saved release manifest.
+  const release = {...defaultRelease, files: [...defaultRelease.files].reverse().map(f => f.path === configPath
+    ? {...f, size_bytes: config.length, sha256: sha256Hex(config)} : f)};
+  const urlPath = `/${release.repository}/resolve/${release.revision}/${configPath}`;
+  const server = fakeServer({[urlPath]: config});
+  const store = new MemoryStore();
+  const create = () => new Engine({store, pin: releasePin(packaged(LID), "fp32", release), assets: ASSETS, version: "test",
+    probe: async () => candidates().filter(c => c.device === "cpu"), transport: server.fetch, retryWaits: []});
+  let engine = create();
+  vi.stubGlobal("navigator", {deviceMemory: 4});
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await engine.handle("models.download", {});
+      const status = await ready(engine);
+      expect(status).toMatchObject({state: "error", error: {code: "detector_memory", message: expect.stringMatching(/smaller detector/)}});
+      expect(engineSetup(parseComponent(status)!)).toEqual({state: "error", percent: 0, problem: "memory"});
+      expect(server.requests.map(r => new URL(r.url).pathname)).toEqual([urlPath]);
+    }
+    await engine.close();
+    engine = create();
+    const restored = parseComponent((await engine.handle("status", {})).data)!;
+    expect(engineSetup(restored)).toMatchObject({state: "error", problem: "memory"});
+    expect(server.requests).toHaveLength(1);
+  } finally {
+    await engine.close();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("switches dated releases, reuses unchanged weights and restores the last working release on failure", async () => {

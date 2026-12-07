@@ -176,13 +176,14 @@ def decoder_layer(name, attention):
 
 def classification_heads():
     g = Graph()
-    hidden = g.norm("hidden", "norm", WIDTH)
-    # Callers pass the second copy of the window here; its last token pools the passage.
+    # Keep the second copy on the decoder's device. Its last token pools the passage.
+    second = g.op("Gather", g.reshape("hidden", [2, -1, WIDTH]), g.const(1), axis=0)
+    hidden = g.norm(second, "norm", WIDTH)
     pooled = g.op("Gather", hidden, g.const([-1]), axis=0)
     token = g.project(hidden, "token", WIDTH, 3, head=True)
     segment = g.op("Add", g.project(pooled, "segment", WIDTH, 15, head=True), g.weight("segment.bias", [15]))
     mixed = g.op("Add", g.project(pooled, "mixed", WIDTH, 2, head=True), g.weight("mixed.bias", [2]))
-    return g.finish("heads", [value("hidden", ["tokens", WIDTH])],
+    return g.finish("heads", [value("hidden", ["doubled_tokens", WIDTH])],
                     [(token, "token", ["tokens", 3]), (segment, "segment", [1, 15]), (mixed, "mixed", [1, 2])])
 
 

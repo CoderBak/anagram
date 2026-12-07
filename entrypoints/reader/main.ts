@@ -46,8 +46,22 @@ function testCaps(): { autoPages?: number; rangePages?: number } | undefined {
 /** A verified opening belongs to its history entry. Returning to an earlier paper
  *  in the same tab can then restore it even after a different paper was opened. */
 const HELD_SOURCE_KEY = "anagram-reader-source";
-function holdSource(src: string): void {
-  history.replaceState({ ...history.state, [HELD_SOURCE_KEY]: src }, "");
+const HELD_FILE_KEY = "anagram-reader-file";
+// Chromium can drop a File when a history entry crosses renderer processes. Keep
+// the verified source and filename independently so recovery still knows which PDF.
+const entryNavigation = (window as Window & { navigation?: {
+  currentEntry: { getState(): { id?: string; file?: File } | undefined } | null;
+  updateCurrentEntry(options: { state: { id: string; file: File } }): void;
+} }).navigation;
+function rememberDocument(file: File, src: string | null, address: string | URL): void {
+  const state = { [HELD_SOURCE_KEY]: src, name: file.name, id: crypto.randomUUID() };
+  history.replaceState(state, "", address);
+  try {
+    if (entryNavigation?.currentEntry) entryNavigation.updateCurrentEntry({ state: { id: state.id, file } });
+    else history.replaceState({ ...state, [HELD_FILE_KEY]: file }, "");
+  } catch {
+    // The browser may impose a smaller history quota than the reader's file limit.
+  }
 }
 function heldSource(): string | null {
   if (history.state?.[HELD_SOURCE_KEY]) return history.state[HELD_SOURCE_KEY];
@@ -129,8 +143,8 @@ function rejectFile(message: string): void {
   say(message);
   if (!app.pdfDocument) drop.hidden = false;
 }
-function failure(reason: string): void {
-  say(reason === "large" ? t("readerTooLarge") : reason === "type" ? t("readerBadFile") : reason === "busy" ? t("readerBusy") : t("readerFetchFailed"));
+function failure(reason: string, canRetry = false): void {
+  say(reason === "large" ? t("readerTooLarge") : reason === "type" ? t("readerBadFile") : reason === "busy" ? t("readerBusy") : t(canRetry ? "readerFetchRetry" : "readerFetchFailed"));
   if (!app.pdfDocument) drop.hidden = false;
 }
 /** The site a document came from: the host of a web address, none for a local file. */
@@ -684,7 +698,7 @@ async function readFileBytes(file: File): Promise<Uint8Array> {
     if (fileReader === reader) fileReader = null;
   }
 }
-async function openFile(file: File): Promise<void> {
+async function openFile(file: File, restored = false, src: string | null = null): Promise<void> {
   const choice = nextFileChoice();
   rejectedFile = "";
   if (file.size > MAX_BYTES) { rejectFile(t("readerTooLarge")); return; }
@@ -697,30 +711,46 @@ async function openFile(file: File): Promise<void> {
     const bytes = await readFileBytes(file);
     if (choice !== fileChoice) return;
     const load = beginLoad();
-    history.replaceState(null, "", location.pathname);
-    try { sessionStorage.removeItem(HELD_SOURCE_KEY); } catch {}
-    await openBytes(bytes, pdfFileName(file.name) ?? "document.pdf", null, load);
-  } catch { if (choice === fileChoice) rejectFile(t("readerBadFile")); }
+    if (!restored) {
+      rememberDocument(file, src, location.pathname);
+      try { sessionStorage.removeItem(HELD_SOURCE_KEY); } catch {}
+    }
+    await openBytes(bytes, pdfFileName(file.name) ?? "document.pdf", src, load);
+  } catch {
+    if (choice !== fileChoice) return;
+    if (restored && src && await reopen(src)) return;
+    rejectFile(restored ? t("readerChooseAgain", file.name) : t("readerBadFile"));
+  }
 }
-async function openTicket(ticket: string, src: string): Promise<void> {
+async function openTicket(ticket: string, src: string, returning: boolean): Promise<void> {
   const load = beginLoad(), began = performance.now();
   const held = await claimPdfBytes(ticket, load.signal);
   performance.measure("anagram-handoff", {start: began});
   if (load.owned !== generation) return;
   const url = new URL(location.href); url.search = readerQuery(src);
-  history.replaceState(null, "", url);
-  showOriginal(src);
-  if ("failure" in held) { failure(held.failure); return; }
+  if ("failure" in held) {
+    // Reload cancels the old document's transfer. The worker can issue a fresh
+    // one only for the ticketed address it gave this tab.
+    if (returning && held.failure === "read" && await reopen(src)) return;
+    if (load.owned !== generation) return;
+    // A network interruption can outlast this attempt. Keep the ticketed
+    // address so another refresh can retry once connectivity returns.
+    if (held.failure !== "read") history.replaceState(null, "", url);
+    showOriginal(src);
+    failure(held.failure, true);
+    return;
+  }
   // The name the server gave the file, else the address's: what Download saves it as.
-  await openBytes(held.bytes, (held.name && pdfFileName(held.name)) || pdfNameFromUrl(src), src, load);
-  if (load.owned === generation && app.pdfDocument) holdSource(src);
+  const name = (held.name && pdfFileName(held.name)) || pdfNameFromUrl(src);
+  // PDF.js transfers the buffer to its worker. Take the immutable snapshot first.
+  const file = new File([held.bytes], name, { type: "application/pdf" });
+  rememberDocument(file, src, url);
+  await openBytes(held.bytes, name, src, load);
 }
 function documentAddress(raw: string | null): string | null {
   return raw ? safePdfSource(raw)?.href ?? null : null;
 }
-/** A refresh keeps the address and loses the document: read its source again, the private
- *  way every other route reads one (lib/pdf/sourceTransfer.ts), and move to the address
- *  that holds it. False when that cannot be: the reader then offers the original. */
+/** Older history entries and browsers that could not retain the file use the authorized loader. */
 async function reopen(src: string): Promise<boolean> {
   const owned = generation;
   say(t("readerLoading"));
@@ -853,14 +883,19 @@ async function main(): Promise<void> {
   // (the reader looked empty on returning to it) reads this very source again.
   const arrival = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
   const discarded = (document as Document & { wasDiscarded?: boolean }).wasDiscarded === true;
-  const returning = (arrival === "reload" || arrival === "back_forward" || discarded) && !!src && heldSource() === src;
-  if (src && ticket) await openTicket(ticket, src);
-  else if (src && returning && !params.has("err") && await reopen(src)) return;
+  const returning = (arrival === "reload" || arrival === "back_forward" || discarded) && !params.has("err");
+  const entry = history.state;
+  const snapshot = entryNavigation?.currentEntry?.getState();
+  const file = snapshot && snapshot.id === entry?.id ? snapshot.file : entry?.[HELD_FILE_KEY];
+  if (src && ticket) await openTicket(ticket, src, returning);
+  else if (returning && file instanceof File && entry?.[HELD_SOURCE_KEY] === src) await openFile(file, true, src);
+  else if (returning && src && heldSource() === src && await reopen(src)) return;
   else {
     document.title = t("readerDrop");
     drop.hidden = false;
     if (params.has("err")) failure(params.get("err")!);
     else if (src) say(t("readerReloadRequired"));
+    else if (returning && entry?.name) say(t("readerChooseAgain", entry.name));
   }
 }
 void main().catch(() => { say(t("readerBadFile")); drop.hidden = false; });

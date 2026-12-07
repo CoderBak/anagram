@@ -52,7 +52,7 @@ describe("Settings is a page of panels", () => {
   });
 
   it("groups scan settings, local data and engine maintenance in that order", () => {
-    const labels = [...html.matchAll(/<h2 [^>]*data-i18n="(\w+)"/g)].map((m) => m[1]);
+    const labels = [...html.split("<dialog", 1)[0]!.matchAll(/<h2 [^>]*data-i18n="(\w+)"/g)].map((m) => m[1]);
     expect(labels).toEqual(["optSites", "optPdfs", "optMarks", "optStats", "optCache", "optEngine"]);
     expect([...html.matchAll(/<section class="panel/g)]).toHaveLength(6);
   });
@@ -66,10 +66,10 @@ describe("Settings is a page of panels", () => {
 describe("the setup page is one page", () => {
   const html = read("entrypoints", "onboarding", "index.html");
 
-  it("has no folds and numbers its steps: the engine, where it reads, the toolbar, then the marks", () => {
+  it("discloses reading preferences and numbers its steps: the engine, where it reads, the toolbar, then the marks", () => {
     // The download is the step that takes longest and the one nothing works without, so it
     // starts first; the first step not done is open, each turning into a tick when done.
-    expect(html).not.toMatch(/<details|<summary/);
+    expect(html).toMatch(/<details[^>]*>[\s\S]*?<summary[^>]*>Reading preferences<\/summary>[\s\S]*?id="readingPreferences"/);
     const at = (id: string) => html.indexOf(`id="${id}"`);
     expect(at("engineCard")).toBeGreaterThan(0);
     expect(at("engineCard")).toBeLessThan(at("whereCard"));

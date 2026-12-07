@@ -179,7 +179,7 @@ const INVISIBLES_RE =
 const RAW_LATEX_RE = /\$[^$\n]*\\[A-Za-z]+[^$\n]*\$/g;
 
 /** Bump when the model form changes; caches from older rules must never match. */
-export const SCORING_NORMALIZATION_VERSION = "8";
+export const SCORING_NORMALIZATION_VERSION = "9";
 
 /** Closing punctuation that ends a word: not the ".5" of a number, not ":-)" in a sentence. */
 const CLOSING_RE = /[.,;:!?)]+(?=\s|$)/y;

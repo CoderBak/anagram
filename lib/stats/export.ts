@@ -298,7 +298,7 @@ function streamName(stream: object, s: EventChunk["streams"]): string {
 const r1 = (x: number): number => Math.round(x * 10) / 10;
 function tallyOut(t: VisitRow["tally"]): Record<string, unknown> {
   return { scored: t.scored, expected: t.missingProbabilities ? undefined : t.expected.map(r1), units: [...t.units], argmax: t.argmax ? [...t.argmax] : undefined,
-    short: t.short, language: t.language, unavailable: t.unavailable, removed: t.removed ?? 0 };
+    short: t.short, language: t.language, unavailable: t.unavailable, removed: t.removed ?? 0, ...(t.excluded && {excluded:t.excluded}) };
 }
 
 function uniqueBy<T>(list: T[], key: (t: T) => string): T[] {

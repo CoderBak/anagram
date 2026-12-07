@@ -18,8 +18,6 @@ import type {
 import { CONTRACT_VERSION } from "../../lib/contract";
 
 const MODEL: ModelInfo = { id: "model-a", ver: "1", calibration: "none" };
-/** Long enough for the cache's 250 ms write flush to have happened. */
-const flushed = (): Promise<void> => new Promise((r) => setTimeout(r, 400));
 
 /** The persistent layer as a plain map, so a test can see exactly what was written. */
 
@@ -65,30 +63,32 @@ describe("a private tab leaves nothing on the disk", () => {
   it("scores for a private tab and writes no row", async () => {
     const store = fakeStore();
     const client = fakeClient();
-    const router = createRouter(client, createSwCache(store));
+    const cache = createSwCache(store);
+    const router = createRouter(client, cache);
     await router.handle(req(["read in a private window"]), { private: true });
-    await flushed();
+    await cache.flush();
     expect(store.rows.size).toBe(0);
     // …and the verdict is still THERE, in this worker's memory: the same private tab
     // scrolling back does not pay for it twice.
     await router.handle(req(["read in a private window"]), { private: true });
     expect(client.calls.length).toBe(1);
-    await flushed();
+    await cache.flush();
     expect(store.rows.size).toBe(0);
   });
 
   it("scores a private read again after the worker restarts, even if the disk holds a matching key", async () => {
     const store = fakeStore();
     const client = fakeClient();
-    const router = createRouter(client, createSwCache(store));
+    const cache = createSwCache(store);
+    const router = createRouter(client, cache);
     await router.handle(req(["read in an ordinary window first"])); // an ordinary tab
-    await flushed();
     expect(store.rows.size).toBe(1);
     const written = [...store.rows.values()][0]!.t;
 
-    const freshRouter = createRouter(client, createSwCache(store));
+    const freshCache = createSwCache(store);
+    const freshRouter = createRouter(client, freshCache);
     await freshRouter.handle(req(["read in an ordinary window first"]), { private: true });
-    await flushed();
+    await freshCache.flush();
     expect(client.calls.length).toBe(2);
     expect(store.rows.size).toBe(1);
     expect([...store.rows.values()][0]!.t).toBe(written); // the read did not rewrite it
@@ -97,13 +97,13 @@ describe("a private tab leaves nothing on the disk", () => {
   it("writes it once an ordinary tab asks for the same text", async () => {
     const store = fakeStore();
     const client = fakeClient();
-    const router = createRouter(client, createSwCache(store));
+    const cache = createSwCache(store);
+    const router = createRouter(client, cache);
     await router.handle(req(["the same page, two windows"]), { private: true });
-    await flushed();
+    await cache.flush();
     expect(store.rows.size).toBe(0);
 
     await router.handle(req(["the same page, two windows"]));
-    await flushed();
     // The ordinary tab would have produced this verdict itself, so keeping it says
     // nothing about the private window that got there first.
     expect(store.rows.size).toBe(1);
@@ -113,7 +113,8 @@ describe("a private tab leaves nothing on the disk", () => {
   it("writes a batch a private and an ordinary tab are both waiting for", async () => {
     const store = fakeStore();
     const client = fakeClient();
-    const router = createRouter(client, createSwCache(store));
+    const cache = createSwCache(store);
+    const router = createRouter(client, cache);
     client.hold();
     const secret = router.handle(req(["one paragraph, two windows"]), { private: true });
     await new Promise((r) => setTimeout(r, 10)); // it has reserved the key
@@ -122,7 +123,6 @@ describe("a private tab leaves nothing on the disk", () => {
     expect(client.calls.length).toBe(1); // the second joined the first
     client.release();
     await Promise.all([secret, ordinary]);
-    await flushed();
     // The ordinary tab asked for it, so the answer is written — being deduplicated
     // against a private tab's batch must not cost it its cache entry.
     expect(store.rows.size).toBe(1);
@@ -131,7 +131,8 @@ describe("a private tab leaves nothing on the disk", () => {
   it("keeps a private joiner from putting an ordinary tab's batch back on the disk", async () => {
     const store = fakeStore();
     const client = fakeClient();
-    const router = createRouter(client, createSwCache(store));
+    const cache = createSwCache(store);
+    const router = createRouter(client, cache);
     client.hold();
     const ordinary = router.handle(req(["an ordinary read, joined"]));
     await new Promise((r) => setTimeout(r, 10));
@@ -139,13 +140,13 @@ describe("a private tab leaves nothing on the disk", () => {
     await new Promise((r) => setTimeout(r, 10));
     client.release();
     await Promise.all([ordinary, secret]);
-    await flushed();
     expect(store.rows.size).toBe(1); // the ordinary tab's row, as it would have been
   });
 });
 
 it("does not persist private work after its only public subscriber cancels", async () => {
-  const store = fakeStore(), client = fakeClient(), router = createRouter(client, createSwCache(store));
+  const store = fakeStore(), client = fakeClient(), cache = createSwCache(store);
+  const router = createRouter(client, cache);
   client.hold();
   const secret = router.handle(req(["shared until navigation"]), { private: true, documentKey: "private" });
   await new Promise((resolve) => setTimeout(resolve, 10));
@@ -154,5 +155,5 @@ it("does not persist private work after its only public subscriber cancels", asy
   await new Promise((resolve) => setTimeout(resolve, 10));
   controller.abort(); expect((await publicWork).results[0]!.degraded).toBe(true);
   client.release(); expect((await secret).results[0]!.degraded).toBeUndefined();
-  await flushed(); expect(store.rows.size).toBe(0); expect(client.calls).toHaveLength(1);
+  await cache.flush(); expect(store.rows.size).toBe(0); expect(client.calls).toHaveLength(1);
 });

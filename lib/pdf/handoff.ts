@@ -274,7 +274,7 @@ export async function readPdfFromTab(tabId:number,src:string,opts:{cap?:number;t
   });
 }
 export interface HandoffDeps {readerUrl(src:string):string;ensureInjected?(tabId:number):Promise<boolean>}
-export interface PdfHandoff {serve():void;open(tabId:number,src:string,opts:{auto:boolean}):Promise<PdfOpenResult>;reopen(tabId:number,src:string):Promise<PdfReopenResult>;forget(tabId:number):void}
+export interface PdfHandoff {serve():void;open(tabId:number,src:string,opts:{auto:boolean}):Promise<PdfOpenResult>;reopen(tabId:number,src:string,interruptedReader?:string):Promise<PdfReopenResult>;forget(tabId:number):void}
 export function createPdfHandoff(deps:HandoffDeps):PdfHandoff {
   const budget=createHandoffBudget(),store=createTicketStore(TICKET_TTL_MS,budget);
   const sourceBroker=createSourceBroker(deps.readerUrl);
@@ -377,7 +377,7 @@ export function createPdfHandoff(deps:HandoffDeps):PdfHandoff {
         const ticket=store.hold(tabId,got.chunks,got.bytes,lease,got.name);
         if(!ticket)return {ok:false,error:"busy"};
         transferred=true;
-        const reader=`${deps.readerUrl(src)}&ticket=${ticket}`;
+        const reader=sourceBroker.issueReader(tabId,src,ticket);
         tickets.set(ticket,{tabId,source:src,reader,navigating:true,loadingSeen:false,complete:false});
         // The byte store owns expiry; mirror it for source/navigation authorization.
         setTimeout(()=>discard(ticket),TICKET_TTL_MS);
@@ -394,20 +394,20 @@ export function createPdfHandoff(deps:HandoffDeps):PdfHandoff {
     },
     // A refreshed reader has no tab showing the PDF to stream from: its document is read
     // again the private way every other route reads a source (lib/pdf/sourceTransfer.ts).
-    reopen:(tabId,src)=>sourceBroker.reopen(tabId,src),
+    reopen:sourceBroker.reopen,
     forget,
   };
 }
 /** The reader's claim: the document, or why there is none. */
 /** `name`: the file name the document's response gave it, where it gave one. */
-export type ClaimedPdf={bytes:Uint8Array;name?:string}|{failure:HandoffFailure};
+export type ClaimedPdf={bytes:Uint8Array<ArrayBuffer>;name?:string}|{failure:HandoffFailure};
 export async function claimPdfBytes(ticket:string,signal?:AbortSignal):Promise<ClaimedPdf> {
   if(ticket.startsWith("s-"))return claimSourceBytes(ticket,signal);
   if(signal?.aborted || !v.safeParse(TicketSchema,ticket).success)return {failure:"read"};
   let port:ReturnType<typeof browser.runtime.connect>;
   try{port=browser.runtime.connect({name:PDF_CLAIM_PORT});}catch{return {failure:"read"};}
   return new Promise((resolve)=>{
-    let out:Uint8Array|null=null,at=0,seq=0,settled=false,name:string|undefined;
+    let out:Uint8Array<ArrayBuffer>|null=null,at=0,seq=0,settled=false,name:string|undefined;
     const abort=()=>finish({failure:"read"});
     const finish=(result:ClaimedPdf)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener("abort",abort);try{port.disconnect();}catch{}resolve(result);};
     const timer=setTimeout(abort,CLAIM_TIMEOUT_MS);signal?.addEventListener("abort",abort,{once:true});

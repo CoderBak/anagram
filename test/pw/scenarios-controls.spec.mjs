@@ -26,7 +26,7 @@ const readCard = (page) =>
     const txt = (sel) => document.querySelector(sel)?.textContent ?? null;
     return {
       status: txt("#componentSettings .component-status"),
-      access: txt("#accessState"),
+      access: document.querySelector("#accessAll")?.checked,
       install: document.getElementById("install")?.hidden === false ? txt("#install-cmd") : null,
       primary: document.getElementById("component-primary")?.hidden === false ? txt("#component-primary") : null,
       update: [...document.querySelectorAll("button")].some((b) => !b.hidden && b.textContent === "Update engine"),
@@ -43,7 +43,7 @@ test("the setup page says Ready, offers the scoped installer when the engine is 
   const ready = await readCard(page);
   // The test build already grants every site.
   expect.soft({ access: ready.access, install: ready.install, primary: ready.primary, error: !!ready.error }, up)
-    .toEqual({ access: "All sites allowed", install: null, primary: null, error: false });
+    .toEqual({ access: true, install: null, primary: null, error: false });
 
   await nativeHost.close();
   await page.reload({ waitUntil: "load" });
@@ -88,6 +88,26 @@ for (const view of ["onboarding", "options"]) test(`${view} offers the matching 
   nativeHost.setState({ component: healthy });
   await expect(info).toHaveText(`Updated to ${healthy.version}`);
   await expect(update).toHaveCount(0);
+});
+
+test("an older host that refuses a versioned update gets the pinned installer", async ({page, extension, nativeHost}) => {
+  const version = nativeHost.state().component.version;
+  nativeHost.setState({component: {...nativeHost.state().component, version: "0.1.0"}});
+  await page.addInitScript(() => {
+    const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+    window.updateTargets = [];
+    chrome.runtime.sendMessage = (message, ...rest) => {
+      if (message?.op !== "component.update") return send(message, ...rest);
+      window.updateTargets.push(message.payload);
+      return Promise.resolve({v: 1, id: "legacy", ok: false, status: 422,
+        error: {code: "invalid_request", message: "Unknown field version"}});
+    };
+  });
+  await page.goto(extension.url("options.html"));
+  await page.getByRole("button", {name: "Update engine", exact: true}).click();
+  await expect(page.locator("#install-cmd")).toBeVisible();
+  await expect(page.locator("#install-cmd")).toContainText("/v" + version + "/install.sh");
+  expect(await page.evaluate(() => window.updateTargets)).toEqual([{version}]);
 });
 
 // A rescan of an unchanged page is answered from the worker's cache and the host never hears
@@ -320,4 +340,118 @@ test("the popup with the engine gone opens Settings, and offers no terminal comm
   const settingsUrl = extension.url("options.html#engineGroup");
   await expect.poll(() => context.pages().some((p) => p.url() === settingsUrl), { message: `${down}: Settings opens` }).toBe(true);
   await expect(context.pages().find((p) => p.url() === settingsUrl).locator("#engineLabel"), `${down}: engine controls are in view`).toBeInViewport();
+});
+
+test.describe("Optional website access", () => {
+  test.use({ build: "shipping" });
+
+  test("the all-sites switch waits for permission and keeps individual sites visible when off", async ({ page, extension }) => {
+    // Playwright cannot click the browser-owned permission prompt. Keep its answer pending
+    // until the test accepts or declines it, retaining the browser's real user activation check.
+    await page.addInitScript(() => {
+      const individual = "https://example.org/*";
+      let origins = [individual];
+      chrome.permissions.getAll = async () => ({ origins: [...origins], permissions: [] });
+      chrome.permissions.request = ({ origins: requested }) => {
+        if (!navigator.userActivation.isActive) return Promise.reject(new Error("Missing user gesture"));
+        return new Promise(resolve => {
+          window.answerPrompt = accepted => {
+            if (accepted) origins.push(...requested);
+            resolve(accepted);
+          };
+        });
+      };
+      chrome.permissions.remove = async ({ origins: removed }) => {
+        origins = origins.filter(origin => !removed.includes(origin));
+        return true;
+      };
+    });
+    await page.goto(extension.url("options.html"));
+    const toggle = page.getByRole("switch", { name: "Allow all sites" });
+    const removeSites = page.getByRole("button", { name: "Remove access" });
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).not.toBeChecked();
+    await expect(removeSites).toBeVisible();
+
+    await page.locator('label[for="accessAll"]').click();
+    await expect(toggle).toBeDisabled();
+    await expect(toggle).not.toBeChecked();
+    await page.evaluate(() => window.answerPrompt(false));
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).not.toBeChecked();
+    await expect(removeSites).toBeVisible();
+
+    await toggle.focus();
+    await page.keyboard.press("Space");
+    await page.evaluate(() => window.answerPrompt(true));
+    await expect(toggle).toBeChecked();
+    await expect(removeSites).toBeHidden();
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await expect(removeSites).toBeVisible();
+    await removeSites.click();
+    await expect(removeSites).toBeHidden();
+  });
+});
+
+test("a session verdict survives a stopped worker and reload, and Clear forgets it", async ({ page, context, extension, pages, nativeHost }) => {
+  const text = PARA("SessionReload");
+  pages.serve({ "/session": PAGE("Read", `<p>${text}</p>`) });
+  const calls = () => nativeHost.textsSince().filter(t => t.includes("SessionReload")).length;
+  await page.goto(pages.url("/session"));
+  await chipsSettle(page, 1);
+  expect(calls()).toBe(1);
+  expect(await extension.worker().evaluate(async () =>
+    Object.keys(await chrome.storage.session.get(null)).some(key => key.startsWith("anagram:session-score:")))).toBe(true);
+  await extension.worker().evaluate(() => { globalThis.testWorkerMarker = true; });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("ServiceWorker.enable");
+  await cdp.send("ServiceWorker.stopAllWorkers");
+  await page.reload();
+  await chipsSettle(page, 1);
+  expect(await extension.worker().evaluate(() => Boolean(globalThis.testWorkerMarker))).toBe(false);
+  expect(calls()).toBe(1);
+  const options = await context.newPage();
+  await options.goto(extension.url("options.html"));
+  await options.evaluate(() => chrome.runtime.sendMessage({action: "clearCache"}));
+  await page.reload();
+  await chipsSettle(page, 1);
+  expect(calls()).toBe(2);
+});
+
+test.describe("sentence marks and keyboard inspection", () => {
+  test.use({nativeFixtureOptions: {
+    model: {id: "sentence-fixture", ver: "1", calibration: "anagram-detector/1"},
+    rules: [
+      {contains: "Control", result: {bucket: 2, score: 1, probs: [0, 0, 1], sentenceLabels: [2, 2]}},
+      {contains: "Affected", result: {bucket: 2, score: 1, probs: [0, 0, 1], sentenceLabels: [2, 2]}},
+      {contains: "Human", result: {bucket: 0, score: 0, probs: [1, 0, 0], sentenceLabels: [0]}},
+    ],
+  }});
+  test("an em dash keeps its underline and a human mark is keyboard accessible with one tab stop", async ({page, pages}) => {
+    const paragraph = (tag, dash) => PARA(tag).slice(0, -1) + "!" + dash + "the librarian said.";
+    pages.serve({"/keyboard-marks": PAGE("Passages", `<button id="before">Before</button><article><p>${paragraph("Control", " —")}</p><p>${paragraph("Affected", "—")}</p><p>${PARA("Human")}</p></article><button id="after">After</button>`)});
+    await page.goto(pages.url("/keyboard-marks"));
+    await chipsSettle(page, 3);
+    const marks = () => page.evaluate(() => Array.from(CSS.highlights.values()).flatMap(h => [...h].map(r => r.toString())).join(" "));
+    await expect.poll(marks).toContain("Affected");
+    expect(await marks()).toContain("Control");
+    const buttons = page.locator(".hit-area");
+    await expect(page.locator(".hit-area[tabindex='0']")).toHaveCount(1);
+    await page.locator("#before").focus();
+    await page.keyboard.press("Tab");
+    const selected = () => page.locator(".hit-area:focus");
+    await expect(selected()).toHaveCount(1);
+    const human = buttons.filter({visible: true}).and(page.getByRole("button", {name: /^Inspect passage: Human/}));
+    for (let i = 0; i < 3 && !(await human.evaluate(el => el.matches(":focus"))); i++) await page.keyboard.press("ArrowDown");
+    await expect(human).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(human).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("group", {name: "Passage verdict"})).toContainText("½ AI-assisted");
+    await page.keyboard.press("Escape");
+    await expect(human).toBeFocused();
+    await expect(human).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#after")).toBeFocused();
+  });
 });

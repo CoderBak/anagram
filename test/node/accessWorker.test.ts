@@ -194,7 +194,7 @@ describe("the registration follows the grant", () => {
     expect(env.calls.register).toEqual([["https://example.com/*"]]);
     expect(env.registered[0]).toMatchObject({
       id: "anagram-content",
-      js: [SCRIPT],
+      js: ["/content-scripts/top.js"],
       allFrames: false,
       runAt: "document_end",
       persistAcrossSessions: true,
@@ -368,7 +368,7 @@ describe("a frame's stub asks for the content script", () => {
   it("puts it in that frame's document alone, where the frame's address is granted", async () => {
     const env = environment([{ id: 1, url: "https://news.test/" }]);
     env.grant("https://example.com/*");
-    expect(await readFrame(frame())).toBe(true);
+    expect(await readFrame(frame({frameId: 0}))).toBe(true);
     expect(env.calls.injected).toEqual([{ tabId: 1, allFrames: false, func: false, documentIds: ["doc-frame"] }]);
   });
 
@@ -386,11 +386,10 @@ describe("a frame's stub asks for the content script", () => {
     expect(env.calls.injected).toHaveLength(1);
   });
 
-  it("not where the frame's address is not granted, nor for a top frame, a sandboxed frame or a closed page", async () => {
+  it("not where the frame's address is not granted, nor for a sandboxed frame or a closed page", async () => {
     const env = environment([{ id: 1, url: "https://news.test/" }, { id: 2, url: "https://example.com/", closed: true }]);
     env.grant("https://example.com/*");
     expect(await readFrame(frame({ url: "https://ads.test/slot", origin: "https://ads.test" }))).toBe(false);
-    expect(await readFrame(frame({ frameId: 0 }))).toBe(false);
     expect(await readFrame(frame({ url: "about:srcdoc", origin: "null" }))).toBe(false);
     expect(env.calls.injected).toEqual([]);
     expect(await readFrame(frame({ tab: { id: 2 } }))).toBe(false);

@@ -188,7 +188,7 @@ test("a post of mixed paragraphs is ONE chip of four paragraphs, and still one, 
 test("what the page reveals later is read: a hidden tab shown by a class flip, a <details> opened", async ({ selftest: page, nativeHost }) => {
   await page.locator("#tabbtn").click();
   await expect(chipsIn(page, "tabpanel"), "hidden tab badged after class-flip reveal").toHaveCount(1);
-  await page.locator("#details summary").click();
+  await page.locator("#details > summary").click();
   await expect(chipsIn(page, "detailswrap"), "<details> content badged after open").toHaveCount(1);
   await expect
     .poll(() => nativeHost.textsSince().some((t) => t.includes("this paragraph — long enough to clear every floor — must be")), {

@@ -1,7 +1,7 @@
+import {fittedModel} from "../../lib/fitted/release";
 import {sentenceReadout} from "../../lib/render/dist";
 import { browser } from "#imports";
 import "../../lib/ui/basecoat-vega.cdn.min.css";
-import { bindDisclosure } from "../../lib/ui/disclosure";
 import { localizePage } from "../../lib/ui/localize";
 import { followSystemTheme } from "../../lib/ui/theme";
 import { t, tn } from "../../lib/i18n";
@@ -18,6 +18,7 @@ import { ACTIONS, type BackendStatus } from "../../lib/messaging/protocol";
 import { groupBlocks } from "../../lib/plan/group";
 import { requestScores, requestTokenCounts } from "../../lib/messaging/client";
 import { cancelDocumentSession, sendDocumentMessage } from "../../lib/access/session";
+import { detectorThreshold } from "../../lib/render/flagLevel";
 import { resultBands, resultLevel, band, bandLabel, BUCKET_BANDS, flagFromOf, isFlaggedBand, isNoVerdict, type FlagFrom } from "../../lib/render/band";
 import { formatScore } from "../../lib/render/score";
 import { adoptBandColorRules } from "../../lib/render/scale";
@@ -36,9 +37,7 @@ const reading = document.getElementById("reading")!;
 const includeText = document.getElementById("includeText") as HTMLInputElement;
 const clear = document.getElementById("clear") as HTMLButtonElement;
 const wordCount = document.getElementById("words")!;
-const scoreToggle = document.getElementById("scoreToggle") as HTMLButtonElement;
 const scoreDetails = document.getElementById("scoreDetails")!;
-bindDisclosure(scoreToggle, scoreDetails);
 let generation = 0;
 let minimumWords = MIN_WORDS;
 let sentenceDetector = true;
@@ -61,7 +60,6 @@ function clearResult(): void {
   copyStatus.textContent = "";
   report = undefined;
   scoreDetails.hidden = true;
-  scoreToggle.setAttribute("aria-expanded", "false");
   includeText.checked = false;
   results.hidden = edit.hidden = true;
   input.hidden = analyze.hidden = false;
@@ -74,10 +72,10 @@ function countShown(): void {
   wordCount.textContent = n === 0 ? t("pasteMinimum", minimumWords)
     : n < minimumWords ? t("pasteProgress", n, minimumWords) : tn("pasteWords", n);
 }
-function readout(r: ScoreResult): string {
+function readout(r: ScoreResult, includeSentences = false): string {
   const label = bandLabel(band(r));
   const summary = isNoVerdict(band(r)) ? label : `${label}, ${formatScore(r.score)}, ${r.probs.map((p, i) => `${bandLabel(resultBands(r)[i]!)} ${Math.round(p * 100)}%`).join(" / ")}`;
-  return r.sentenceLabels?.length ? summary + ". " + t("detectorSentences")+" — "+sentenceReadout(r.sentenceLabels) : summary;
+  return includeSentences && r.sentenceLabels?.length ? summary + ". " + t("detectorSentences")+" — "+sentenceReadout(r.sentenceLabels) : summary;
 }
 function cancel(): void { ++generation; cancelDocumentSession(); }
 input.addEventListener("input", () => { cancel(); clearResult(); status.textContent = ""; countShown(); });
@@ -119,28 +117,31 @@ fileInput.addEventListener("change", async () => {
   }
 });
 
-analyze.addEventListener("click", async () => {
-  const text = input.value.trim();
+analyze.addEventListener("click", () => void analyzePaste());
+async function analyzePaste(discovered?: ModelInfo): Promise<void> {
+  const text = input.value;
   const seq = ++generation; clearResult();
   if (text.length > MAX_UNIT_TEXT_CHARS) { status.textContent = t("pasteTooLarge"); return; }
   analyze.disabled = true; status.textContent = t("pasteBusy");
-  const paragraphs = paragraphsOf(text);
+
   let producing: ModelInfo | null = null;
   let uncounted = false;
   try {
     const backendStatus = await readStatus();
     if (seq !== generation) return;
-    const model = backendStatus?.model;
+    const model = discovered ?? backendStatus?.model;
+    const fitted=fittedModel(model);
+    const paragraphs=fitted ? [{text,words:detectorWordCount(text)}] : paragraphsOf(text);
     const floor = backendStatus?.server?.minWords ?? MIN_WORDS;
     minimumWords = floor;
     sentenceDetector = !model || model.id === "none" || model.calibration === "anagram-detector/1";
     const words = sentenceDetector ? detectorWordCount(text, floor) : countWords(text);
     if (words < floor) { status.textContent = t("pasteShort", floor); return; }
     const blocks = sentenceDetector ? paragraphs.map(p => {
-      const text = detectorText(p.text);
+      const text = fitted ? p.text : detectorText(p.text);
       return { text, sourceChars: p.text.length, words: detectorWordCount(text, floor) };
     }) : paragraphs;
-    const plan = sentenceDetector
+    const plan = fitted ? [[0]] : sentenceDetector
       ? await groupPassages(blocks, floor, async texts => {
           if (seq !== generation) throw new Error("cancelled");
           return (await requestTokenCounts(texts, model?.id === "none" ? undefined : model ?? undefined)).counts;
@@ -167,8 +168,10 @@ analyze.addEventListener("click", async () => {
       const reply = await requestTokenCounts(texts);
       uncounted = reply.counts === null;
       return reply.counts;
-    });
+    }, async () => model ?? undefined);
     if (seq !== generation) return;
+    // After a background restart, the first score can identify a previously unknown model.
+    if (!fitted && !discovered && producing && fittedModel(producing)) return analyzePaste(producing);
     // A text whose words went uncounted was not read: the same failure as a score that was not.
     if (uncounted) throw new Error("unavailable");
     const verdicts = new Map<number, UnitVerdict>();
@@ -199,7 +202,7 @@ analyze.addEventListener("click", async () => {
     if (document.activeElement === document.body || document.activeElement === analyze) document.getElementById("summary")!.focus({ preventScroll: true });
   } catch { if (seq === generation) status.textContent = t("pasteFailed"); }
   finally { if (seq === generation) countShown(); }
-});
+}
 
 /** How much of the text was read: the paragraphs with a verdict of all of them, and why the
  *  others have none (too short to read, another language, the engine failed them). */
@@ -209,6 +212,11 @@ function unitWarning(read: Read): string {
 }
 
 function coverageLine(reads: readonly Read[], text: string): string {
+  if (reads.length===1 && reads[0]?.verdict?.result.preprocessing) {
+    const r=reads[0].verdict.result;
+    if (isNoVerdict(band(r))) return "";
+    if (r.preprocessing?.status==="adjusted") return t("coverageRetainedProse").trim();
+  }
   const count = (test: (r: Read) => boolean): number => reads.filter(test).reduce((n, r) => n + r.paragraphs.length, 0);
   const all = count(() => true);
   const scored = count((r) => !!r.verdict && !isNoVerdict(band(r.verdict.result)));
@@ -221,7 +229,8 @@ function coverageLine(reads: readonly Read[], text: string): string {
   if (failed) parts.push(t("pasteCoverageFailed", failed));
   const warning = reads.map(unitWarning).find(Boolean);
   if (warning) parts.push(warning);
-  if (hasLookalikes(text)) parts.push(t("coverageLookalikes").trim());
+  if (reads.some(r=>r.verdict?.result.preprocessing?.status==="adjusted")) parts.push(t("coverageRetainedProse").trim());
+  if (!reads.some(r=>r.verdict?.result.preprocessing) && hasLookalikes(text)) parts.push(t("coverageLookalikes").trim());
   return parts.join(", ");
 }
 
@@ -232,25 +241,28 @@ function colourOf(r: ScoreResult): string {
 /** A verdict's chip, its readout as its name. */
 function chipOf(r: ScoreResult): HTMLElement {
   const chip = document.createElement("span"); chip.className = `chip ${colourOf(r)}`;
-  chip.textContent = formatScore(r.score);
+  if (!isNoVerdict(band(r)) && band(r) !== "human") chip.textContent = formatScore(r.score);
   chip.title = readout(r);
-  chip.setAttribute("role", "img"); chip.setAttribute("aria-label", readout(r));
+  chip.setAttribute("role", "img"); chip.setAttribute("aria-label", readout(r, true));
   return chip;
 }
 
 let paintRevision = 0;
 async function show({reads, whole, coverage}: NonNullable<typeof report>): Promise<void> {
   const revision = ++paintRevision;
-  const [flagFrom, underlines, scope] = await Promise.all([
+  const [flagFrom, detectorFlagFrom, underlines, scope] = await Promise.all([
     settings.flagFrom.getValue().then(flagFromOf).catch((): FlagFrom => "heavy"),
+    settings.detectorFlagFrom.getValue().catch(() => null),
     settings.showHighlights.getValue().catch(() => true),
     settings.underlineScope.getValue().catch(() => "flagged" as const),
   ]);
   if (reads !== report?.reads || revision !== paintRevision) return;
   showWhole(whole);
+  if (!whole && reads.length===1 && reads[0]?.verdict && isNoVerdict(band(reads[0].verdict.result)))
+    document.getElementById("summary")!.textContent=bandLabel(band(reads[0].verdict.result));
   const coverageEl = document.getElementById("coverage")!;
   coverageEl.textContent = coverage;
-  coverageEl.hidden = coverage === t("pasteOneRead");
+  coverageEl.hidden = !coverage || coverage === t("pasteOneRead");
   const onlyResult = reads.length === 1 && reads[0]!.paragraphs.length === 1 ? reads[0]!.verdict?.result : undefined;
   const sameScore = onlyResult && whole && band(onlyResult) === band(whole) && formatScore(onlyResult.score) === formatScore(whole.score);
   const headlineScore = document.getElementById("score")!;
@@ -271,7 +283,7 @@ async function show({reads, whole, coverage}: NonNullable<typeof report>): Promi
     if (!r || isNoVerdict(band(r))) block.classList.add("unread");
     else block.classList.add(colourOf(r));
     const stretches = underlines ? (read.verdict?.stretches ?? []).filter(({result}) =>
-      !isNoVerdict(band(result)) && (scope === "all" || isFlaggedBand(band(result), flagFrom))) : [];
+      !isNoVerdict(band(result)) && (scope === "all" || isFlaggedBand(band(result), result.probs.length === 3 ? detectorThreshold(flagFrom, detectorFlagFrom) : flagFrom))) : [];
     let offset = 0;
     let next = 0;
     read.paragraphs.forEach((paragraph, i) => {
@@ -326,6 +338,7 @@ function refreshMarks(): void {
   if (report) void show(report);
 }
 settings.flagFrom.watch(refreshMarks);
+settings.detectorFlagFrom.watch(refreshMarks);
 settings.showHighlights.watch(refreshMarks);
 settings.underlineScope.watch(refreshMarks);
 
@@ -339,7 +352,7 @@ function showWhole(r: ScoreResult | null): void {
   const score = document.getElementById("score")!;
   score.className = r ? `chip ${colourOf(r)}` : "chip";
   score.textContent = r ? formatScore(r.score) : "";
-  scoreToggle.hidden = !r;
+  scoreDetails.hidden = !r;
   document.getElementById("estimate")!.textContent = r ? scoreExplanation(r) : "";
   const mix = document.getElementById("mix")!, legend = document.getElementById("legend")!;
   const shares = r?.probs ?? [];
@@ -366,10 +379,10 @@ document.getElementById("copy")!.addEventListener("click", async () => {
   const lines = [t("reportPrivateTitle"), `Anagram ${browser.runtime.getManifest().version}, contract ${CONTRACT_VERSION}`, report.coverage, t("reportCaveat")];
   if (report.whole) lines.push(scoreExplanation(report.whole));
   if (report.model) lines.push(JSON.stringify(report.model));
-  if (report.whole) lines.push(readout(report.whole));
+  if (report.whole) lines.push(readout(report.whole, true));
   report.reads.forEach((read, index) => {
     const r = read.verdict?.result;
-    lines.push(`${index + 1}. ${r ? readout(r) : t("pasteTooShortToRead")}${r?.truncated ? ` (${t("reportUnread")})` : ""}${read.paragraphs.length > 1 ? ` (×${read.paragraphs.length})` : ""}`);
+    lines.push(`${index + 1}. ${r ? readout(r, true) : t("pasteTooShortToRead")}${r?.truncated ? ` (${t("reportUnread")})` : ""}${read.paragraphs.length > 1 ? ` (×${read.paragraphs.length})` : ""}`);
     if (includeText.checked) lines.push(read.text);
   });
   try {

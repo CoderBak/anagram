@@ -130,12 +130,13 @@ def plan(pin, profile):
 
 def normalize(text):
     text = unicodedata.normalize("NFC", text).translate(
-        str.maketrans("‘’‚′“”„″   ", "''''\"\"\"\"   ", "\u200b\u200c\u200d\ufeff")
+        str.maketrans("‘’‚′“”„″", "''''\"\"\"\"")
     )
-    text = re.sub(r"\s*—\s*", " -- ", text)
     text = re.sub(r"(?<=\w)–(?=\w)", "-", text)
-    text = re.sub(r"\s*–\s*", " - ", text).replace("…", "...")
-    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]{2,}", " ", re.sub(r"[ \t]+\n", "\n", text))).strip()
+    # Start the optional padding at a whitespace boundary so long indents take linear time.
+    text = re.sub(r"(?:(?<!\s)\s+)?([—–])\s*", lambda m: " -- " if m[1] == "—" else " - ", text).replace("…", "...")
+    text = text.translate(str.maketrans("   ", "   ", "\u200b\u200c\u200d\ufeff"))
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]{2,}", " ", re.sub(r"(?<![ \t])[ \t]+\n", "\n", text))).strip()
 
 
 def check_metadata(meta, crf, pin):
@@ -182,11 +183,13 @@ class Detector:
 
         plain_tree(root)
         self.pin, self.lid = pin, lid
+        from fitted_releases import FITTED_RELEASES
+        self.fitted = pin["release"] in FITTED_RELEASES
         self.meta = json.loads((root / "model.json").read_text())
         self.crf = json.loads((root / "crf.json").read_text())
         check_metadata(self.meta, self.crf, pin)
         self.max_length = self.meta["window"] + 2
-        self.version = pin["revision"] + "-ort-cpu-crf3"
+        self.version = pin["revision"] + ("-ort-cpu-fit040" if self.fitted else "-ort-cpu-crf3")
         self.tokenizer = Tokenizer.from_file(str(root / "tokenizer/tokenizer.json"))
         cfg = json.loads((root / "backbone/config.json").read_text())
         architecture = self.meta.get("architecture", "modernbert")
@@ -212,6 +215,9 @@ class Detector:
         self.bias = np.asarray(self.crf["alpha"]) + self.crf["delta"]
 
     def count_tokens(self, texts):
+        if self.fitted:
+            from fitted_detector import count_inputs
+            return count_inputs(texts, self.tokenizer, self.meta["window"])
         cleaned = [normalize(t) for t in texts]
 
         def count(t):
@@ -231,13 +237,20 @@ class Detector:
         return results
 
     def _one(self, text):
+        if self.fitted:
+            from fitted_detector import score
+            return score(text, self._passage, self.lid)
+        return self._passage(text)
+
+    def _passage(self, text, fitted=False):
         import numpy as np
 
-        if len(WORDS.findall(text)) < self.meta["min_words"] or not any(c.isalpha() for c in text):
+        if not fitted and (len(WORDS.findall(text)) < self.meta["min_words"] or not any(c.isalpha() for c in text)):
             return dict(
                 bucket=0, probs=[1 / 3] * 3, score=0, tokens=0, truncated=False, insufficient=True
             )
-        text = normalize(text)
+        if not fitted:
+            text = normalize(text)
         encoded = self.tokenizer.encode(text, add_special_tokens=False)
         ids, offsets = encoded.ids, np.asarray(encoded.offsets)
         n, width, stride = len(ids), self.meta["window"], self.meta["stride"]
@@ -323,7 +336,7 @@ class Detector:
         shares = counts / max(1, len(labels))
         h, a, g = counts
         bucket = (0 if 10*h >= 9*len(labels) else 2 if 5*(2*g+a) >= 8*len(labels) else 1) if all_chars else int(shares.argmax())
-        return dict(
+        result = dict(
             **({"documentFractionBasis": "all_labeled_characters"} if all_chars else {}),
             sentenceLabels=[int(path[a]) for a in visible_starts],
             bucket=bucket,
@@ -332,6 +345,8 @@ class Detector:
             tokens=n,
             truncated=False,
         )
+
+        return (result, path[owner]) if fitted else result
 
     def info(self):
         from engine import CONTRACT_VERSION, APP_VERSION

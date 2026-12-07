@@ -203,6 +203,15 @@ const GROUPS = [
     title: "The in-browser engine",
     intro: "The in-browser engine, which scores inside the browser when it is the engine chosen (lib/webengine/, entrypoints/engine/), ships ONNX Runtime Web under vendor/engine/, the emoji names used by the legacy EditLens pipeline, and fastText's language identifier. Its model files are downloaded once, verified, and kept in the browser's own storage; the detector releases are listed under the component package below.",
     components: () => [
+      {"name": "markdown-it", "version": "15.0.3", "url": "https://github.com/markdown-it/markdown-it", "licence": "MIT", "copyright": "Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin.", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/markdown-it/LICENSE"], "packages": ["markdown-it"], "chunk": "filter.min.mjs"},
+      {"name": "htmlparser2", "version": "10.1.0", "url": "https://github.com/fb55/htmlparser2", "licence": "MIT", "copyright": "See the bundled license below.", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/htmlparser2/LICENSE"], "packages": ["htmlparser2"], "chunk": "filter.min.mjs"},
+      {"name": "mdurl", "version": "2.1.0", "url": "https://github.com/markdown-it/mdurl", "licence": "MIT", "copyright": "Copyright (c) 2015 Vitaly Puzrin, Alex Kocharin.", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/mdurl/LICENSE"], "packages": ["mdurl"], "chunk": "filter.min.mjs"},
+      {"name": "uc.micro", "version": "3.0.0", "url": "https://github.com/markdown-it/uc.micro", "licence": "MIT", "copyright": "See the bundled license below.", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/uc.micro/LICENSE.txt"], "packages": ["uc.micro"], "chunk": "filter.min.mjs"},
+      {"name": "linkify-it", "version": "6.1.0", "url": "https://github.com/markdown-it/linkify-it", "licence": "MIT", "copyright": "Copyright (c) 2015 Vitaly Puzrin.", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/linkify-it/LICENSE"], "packages": ["linkify-it"], "chunk": "filter.min.mjs"},
+      {"name": "punycode.js", "version": "2.3.1", "url": "https://github.com/mathiasbynens/punycode.js", "licence": "MIT", "copyright": "See the bundled license below.", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/punycode.js/LICENSE-MIT.txt"], "packages": ["punycode.js"], "chunk": "filter.min.mjs"},
+      {"name": "entities", "version": "8.1.0", "url": "https://github.com/fb55/entities", "licence": "BSD-2-Clause", "copyright": "Copyright (c) Felix Böhm", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/entities/LICENSE"], "packages": ["entities"], "chunk": "filter.min.mjs"},
+      {"name": "entities", "version": "7.0.1", "url": "https://github.com/fb55/entities", "licence": "BSD-2-Clause", "copyright": "Copyright (c) Felix Böhm", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/htmlparser2/node_modules/entities/LICENSE"], "packages": ["entities"], "chunk": "filter.min.mjs"},
+      { name:"Anagram training-input filter", version:"0.4.0 (3c1c990)", url:"https://huggingface.co/CoderBak/anagram-detectors/tree/3c1c9908066659bf5f99b6766495c0dbb7bf7352", licence:"MIT (parser adaptations)", copyright:"ExecutableBookProject, Vitaly Puzrin and Alex Kocharin", where:"The native preprocessing source and the browser Markdown source-position adapter.", notice:["anagramd/anagram_filter/THIRD_PARTY_NOTICES"] },
       { name: "hash-wasm", version: npm("hash-wasm"), url: "https://github.com/Daninet/hash-wasm",
         licence: "MIT", copyright: "Copyright (c) 2020 Dani Biró",
         where: "The browser engine worker uses its packaged SHA-256 implementation to verify streamed model files.",
@@ -387,7 +396,7 @@ function excerpt(entry, copyright) {
 
 const fence = (text) => {
   if (text.includes("```")) throw new Error("A licence text contains a code fence");
-  return "```text\n" + text + "\n```";
+  return "```text\n" + text.replace(/^[ \t]+$/gm, "") + "\n```";
 };
 
 export function render() {

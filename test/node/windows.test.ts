@@ -273,3 +273,26 @@ it("sends the most a batch can hold in requests the worker takes, four of them a
   expect(REQUEST_CHARS * 6 + REQUEST_BLOCKS * 100).toBeLessThanOrEqual(900_000);
   expect(requestSlices([{id: "one", text: "x".repeat(10)}], (b) => b.text.length)).toHaveLength(1);
 });
+
+it("maps sentence labels onto original UTF-16 offsets around normalized punctuation", () => {
+  for (const separator of ["!", "…", ".”", "?’"]) {
+    for (const dash of ["—", "–", " — "]) {
+      const first = "🪶 Cafe\u0301" + separator;
+      const last = dash + "The author replied.";
+      const text = first + last;
+      const result = {id: "test", bucket: 2, probs: [0, 0, 1], score: 1, sentenceLabels: [0, 2]};
+      const verdict = unitVerdict("test", text.length, [{start: 0, end: text.length, result}], text);
+      expect(verdict.stretches.map(span => [text.slice(span.start, span.end), span.result.bucket])).toEqual([[first, 0], [last, 2]]);
+    }
+  }
+});
+
+it.each([
+  ["🪶 She said “Wait!\u200b”", "—the librarian listened."],
+  ["The forecast changed\n\n—today it is sunny.", " We walked."],
+])("keeps source offsets when normalization removes a separator", (first, second) => {
+  const source = first + second;
+  const result = {id: "u", bucket: 2, score: 1, probs: [0, 0, 1], sentenceLabels: [0, 2]};
+  const read = unitVerdict("u", source.length, [{start: 0, end: source.length, result}], source);
+  expect(read.stretches.map(s => [source.slice(s.start, s.end), s.result.bucket])).toEqual([[first, 0], [second, 2]]);
+});

@@ -14,7 +14,7 @@ describe("toolbar result pagination", () => {
   });
 });
 
-it("shows an incomplete scan immediately and keeps routine coverage in the breakdown", ({ onTestFinished }) => {
+it("shows scan progress ahead of verdict counts and routine coverage directly after them", ({ onTestFinished }) => {
   const { document } = parseHTML(readFileSync(new URL("../../entrypoints/popup/index.html", import.meta.url), "utf8"));
   vi.stubGlobal("document", document);
   onTestFinished(() => { vi.unstubAllGlobals(); });
@@ -34,6 +34,5 @@ it("shows an incomplete scan immediately and keeps routine coverage in the break
   expect(visibleNote()).toContain("1 unavailable");
   report.counts.unavailable = 0;
   paint(report);
-  expect(visibleNote()).toBeUndefined();
-  expect(host.querySelector("details .report-coverage")?.textContent).toBe("1 too short");
+  expect(host.querySelector(".legend + .report-coverage")?.textContent).toBe("1 too short");
 });

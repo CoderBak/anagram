@@ -9,7 +9,7 @@
 // `requestAccess` must be called from inside the user's click, with nothing awaited
 // before it — both browsers refuse a request that is not part of a user gesture.
 import { browser } from "#imports";
-import { ALL_SITES, summarize, type AccessSummary } from "./patterns";
+import { summarize, type AccessSummary } from "./patterns";
 
 /** What is granted right now, in the terms the pages show it in. */
 export async function accessSummary(): Promise<AccessSummary> {
@@ -36,11 +36,7 @@ export function requestAccess(origins: string[]): Promise<boolean> {
   return browser.permissions.request({ origins }).catch(() => false);
 }
 
-/** Give back every site: the all-sites grant and any single site granted on its own.
- *  Per-site RULES are untouched — they are settings, not access. */
-export async function withdrawAccess(): Promise<boolean> {
-  const { all, sites } = await accessSummary();
-  const origins = [...(all ? ALL_SITES : []), ...sites];
-  if (origins.length === 0) return true;
+/** Give back the requested website grants. Per-site rules are separate settings. */
+export function withdrawAccess(origins: string[]): Promise<boolean> {
   return browser.permissions.remove({ origins }).catch(() => false);
 }

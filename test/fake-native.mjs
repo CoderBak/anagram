@@ -13,12 +13,11 @@ export const FAKE_MODEL = { id: "fake-editlens", ver: "test", calibration: "edit
 const BUCKETS = ["human", "lightly-edited", "heavily-edited", "ai-generated"];
 const FLAT = [0.25, 0.25, 0.25, 0.25];
 
-/** The extension's own version. The fake reports it as the component's `app_version`, so a
- *  suite sees a component exactly as new as the build under test and nothing asks for an
- *  update unless the suite asked for an old component on purpose. */
 export const EXTENSION_VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ).version;
+
+const NATIVE_VERSION = JSON.parse(readFileSync(new URL("../native-release.json", import.meta.url), "utf8")).version;
 
 /** cyrb53 — same 53-bit hash the extension uses for cache keys. */
 export function cyrb53(str, seed = 0) {
@@ -109,7 +108,7 @@ export function readyRuntime() {
       phase: "ready", current_id: null, completed: 0, total: 0, results: [] } };
 }
 export function readyComponent(home) {
-  return { schema_version: 1, version: EXTENSION_VERSION, home, state: "ready", runtime: readyRuntime(),
+  return { schema_version: 1, version: NATIVE_VERSION, home, state: "ready", runtime: readyRuntime(),
     storage: { models_bytes: 100 }, error: null, operation: null,
     download: { status: "completed", bytes_received: 100, total_bytes: 100, file: null, error: null } };
 }
@@ -132,7 +131,7 @@ export async function createNativeFixture(options = {}) {
   fixtureHomes.add(home);
   const stateFile = join(home, "state.json"), logFile = join(home, "requests.jsonl");
   atomicWrite(stateFile, { enabled: true, latency: [60, 160], model: FAKE_MODEL,
-    contract: CONTRACT, appVersion: EXTENSION_VERSION, rules: [], component: readyComponent(home), ...options });
+    contract: CONTRACT, appVersion: NATIVE_VERSION, rules: [], component: readyComponent(home), ...options });
   writeFileSync(logFile, "");
   const requests = () => readFileSync(logFile, "utf8").split("\n").filter(Boolean).map(JSON.parse);
   /** Every text sent to be scored, in the order the host received it, from the start of the run. */

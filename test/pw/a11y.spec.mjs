@@ -519,6 +519,14 @@ for (const scheme of ["light", "dark"]) {
       const page = await open(extension.url(spec.path), { scheme, viewport: spec.viewport });
       await spec.prepare(page);
       await settle(page, scheme);
+      const crowded = await page.locator(".btn, #choose").evaluateAll(buttons =>
+        buttons.filter(button => {
+          if (!button.checkVisibility() || !button.getBoundingClientRect().height) return false;
+          const css = getComputedStyle(button);
+          return css.backgroundClip !== "padding-box" || parseFloat(css.borderTopWidth) < 4 || parseFloat(css.borderBottomWidth) < 4;
+        }).map(button => button.id || button.textContent.trim()),
+      );
+      expect(crowded, "action buttons leave space above and below their visible surface").toEqual([]);
       await axe.scan(page, `${spec.name} [${scheme}]`);
       // Names, rings and hit targets do not change with the colour scheme.
       if (scheme === "light") judgeStops(axe, spec.name, await tabWalk(page, { max: 80 }));
@@ -667,13 +675,13 @@ for (const scheme of ["light", "dark"]) {
     const flaggedTags = [...AI_TAGS, ...HEAVY_TAGS];
     await expect.poll(async () => (await menuReport(menu))?.rows.length, { message: "the menu's report lists the flagged rows" }).toBe(flaggedTags.length);
     const shown = await menuReport(menu);
-    expect.soft(shown.title, "the keyboard fixture's three AI-generated and three heavily edited paragraphs are the list's rows (flagged from Heavily edited, the default)").toBe(`Flagged passages (${flaggedTags.length}/${KEY_TAGS.length})`);
+    expect.soft(shown.title, "the keyboard fixture's three AI-generated and three heavily edited paragraphs are the list's rows (flagged from Heavily edited, the default)").toBe(`${flaggedTags.length} flagged, ${KEY_TAGS.length} checked`);
     for (const row of shown.rows) expect.soft(row, "each row is named with its verdict, its score and its text").toMatch(/^(AI-generated|Heavily edited), (0\.\d\d|1\.0): \S/);
     const listName = await menu.evaluate(() => window.__a11y.name(document.querySelector("#pageReport .report-list")));
     expect.soft(listName, "the list is named by the title that counts it").toBe(shown.title);
     await settle(menu, scheme);
     await axe.scan(menu, `toolbar menu with the flagged list [${scheme}]`);
-    await menu.locator("#pageReport summary").click();
+    await expect(menu.getByRole("list", { name: "Passages by verdict" })).toBeVisible();
     await ourTextContrast(axe, menu, `toolbar menu's report [${scheme}]`, "#pageReport");
     if (scheme !== "light") return;
 
@@ -813,7 +821,7 @@ test("the toolbar menu over a page while the fixture is down", async ({ nativeHo
 // not set up: a fresh profile's own download, cancelled. On a device with no choice a fresh
 // profile starts that download by itself, so Hugging Face resolves to nothing here (NO_MODEL_HOSTS).
 test.describe("the in-browser engine's setup", () => {
-  test.use({ build: join(TEST_DIR, "..", "output-test", "devices", "linux-cpu-chrome"), launch: { args: [NO_MODEL_HOSTS] } });
+  test.use({ build: join(TEST_DIR, "..", "output-test", "devices", "linux-nvidia-chrome"), launch: { args: [NO_MODEL_HOSTS] } });
   const painted = (page) => page.waitForFunction(() => (document.querySelector("#componentSettings .component-status")?.textContent ?? "Starting…") !== "Starting…", null, { timeout: 15000 });
 
   for (const scheme of ["light", "dark"]) {
@@ -879,7 +887,7 @@ test.describe("the in-browser engine's setup", () => {
 const device = (name, granted = false) => join(TEST_DIR, "..", "output-test", "devices", `${name}-chrome${granted ? "-granted" : ""}`);
 const choiceUp = (page, selector) => page.waitForFunction((s) => { const el = document.querySelector(s); return !!el && el.getClientRects().length > 0; }, selector, { timeout: 15000 });
 
-for (const [name, what, selector] of [["apple-silicon", "the choice of engines", "#engine-pick-inbrowser"], ["linux-2gb", "a device that cannot run the model", ".engine-cannot"]]) {
+for (const [name, what, selector] of [["linux-cpu", "the choice of engines", "#engine-pick-inbrowser"], ["linux-2gb", "a device that cannot run the model", ".engine-cannot"]]) {
   test.describe(`the setup page: ${what}`, () => {
     test.use({ build: device(name), launch: { args: [NO_MODEL_HOSTS] } });
     for (const scheme of ["light", "dark"]) {
@@ -895,7 +903,7 @@ for (const [name, what, selector] of [["apple-silicon", "the choice of engines",
 }
 
 test.describe("the setup page: the local engine refused", () => {
-  test.use({ build: device("apple-silicon"), launch: { args: [NO_MODEL_HOSTS] } });
+  test.use({ build: device("linux-cpu"), launch: { args: [NO_MODEL_HOSTS] } });
   test("a refused permission, back at the choice", async ({ extension, open, axe }) => {
     // The browser's prompt, which no automation can click, answered No.
     const page = await open(extension.url("onboarding.html"), { viewport: { width: 1100, height: 900 },

@@ -30,10 +30,10 @@ Step 1 decides how Anagram runs its model. Either way the model runs on this com
 Setup selects the recommended Hugging Face release and shows the size of its model files.
 If several releases are available, you can choose another before starting the download.
 
-- **On most computers**, the model runs inside the browser. When there is only one model
+- **With compatible WebGPU**, the model runs inside the browser. When there is only one model
   and one engine available, setup starts the download automatically. With Data Saver on
   or too little disk space, setup waits for you to choose **Download model**.
-- **On an Apple Silicon Mac or a Linux PC with an NVIDIA graphics card**,
+- **On a supported desktop running inference on its CPU**,
   choose **In-browser engine** to download the model in your browser. If you choose
   **Local engine**, allow Anagram to connect to it when your browser asks.
   Open **View command** to see what you would run. **Copy command** copies it to your clipboard.
@@ -77,7 +77,7 @@ page in front of you once. Google Play Books, Libby and VitalSource Bookshelf sh
 in a frame from a second address, and the switch asks for both; a reader granted with an
 older version shows as off until you switch it on again.
 
-- A chip shows the dominant authorship class. Hover over it to see the shares of text labeled human, AI-assisted and AI-generated. The score adds the AI-generated share and half the AI-assisted share. Expand **Sentence labels** to see the classifications in reading order. On mixed passages, underlines follow the aligned sentences. For a passage read in overlapping passes, each pass has its own numbered list.
+- A green dot means the detector rated the passage human-written. Other scored passages keep their numbered chip. Hover or tap either mark to see the verdict alongside the human, AI-assisted and AI-generated shares. The score adds the AI-generated share and half the AI-assisted share. On mixed passages, the colored underlines show which sentences received each rating. Tab to a mark, use the up and down arrows to move between marks, and press Enter or Space to open a verdict. Escape returns to the mark.
 - The current release assesses English prose with at least 50 words. Anagram groups short neighboring paragraphs from the same voice when possible.
 - Under **Settings → Paragraph marks**, choose whether to flag AI-generated paragraphs alone or include AI-assisted paragraphs.
 
@@ -92,8 +92,7 @@ older version shows as off until you switch it on again.
   itself.
 - To pin Anagram beside the address bar, follow the steps for your browser in Setup.
 - Open the toolbar menu to see the flagged paragraphs on the current page. Click a passage
-  to jump to it, or select **Rescan** to read the page again. **Score breakdown** shows the
-  verdict counts and coverage details. Use **Scan this site automatically** to apply the same choice on future visits.
+  to jump to it, or select **Rescan** to read the page again. The counts below the list show how many passages received each verdict. Use **Scan this site automatically** to apply the same choice on future visits.
   Choose which paragraphs show score labels under **Paragraph marks** in Settings.
   The toolbar icon shows the flagged count.
 - Right-click a selection to score just that text. Alt+Shift+P shows or hides the marks
@@ -102,7 +101,7 @@ older version shows as off until you switch it on again.
 - PDFs open in Anagram's reader from the toolbar menu (**Read this PDF**) or a right-click
   on a link; **Open a PDF…** at the foot of the toolbar menu opens the reader empty,
   and **Analyze text** accepts English text of at least 50 words. Blank lines separate paragraphs.
-  The headline gives the overall verdict. Expand **Score breakdown** for the class shares.
+  The overall verdict and the shares for each category appear together.
   When the detector gives different sentences different labels, each marked sentence uses its
   own label’s color. **Paragraph marks** in Settings controls which underlines appear. To read a file from your computer,
   choose it in the reader or drop it onto the page. **Open** lets you switch files, and
@@ -128,8 +127,8 @@ older version shows as off until you switch it on again.
   page margin only when that line is full. The **Anagram** button in the reader's toolbar
   opens the toolbar menu, whose report is the document read so far, pages scrolled past
   included, and says how many pages that is; a row of its list takes you back to its page.
-  Where the browser does not allow opening the menu, the button reads the document. Refreshing a reader tab that
-  shows a document keeps it: it is read again from its source.
+  Where the browser does not allow opening the menu, the button reads the document. Refreshing the reader reopens the same PDF, including a file you chose or dropped.
+  The tab can restore the open copy offline. Protected documents ask for the password again.
   On Google Docs, choose **Analyze document** in the toolbar menu to open the reading
   view. The toolbar menu also offers **Close reading mode** or **Back to editor**.
 
@@ -152,9 +151,7 @@ The engine unloads the model after five minutes without work by default and relo
 
 The default headline is the estimated AI-generated share of scored reading. Under **How it counts**, choose **AI-assisted or AI-generated** to include both. Dates with older readings also offer the historical heavy-editing measure.
 
-Anagram can keep a record of how much of what you read reads as AI-generated. It is off until
-you choose what to keep, in Settings under Reading history (the menu explains what the selected choice keeps), or
-on the statistics page:
+Open **Reading statistics** from the setup page or **Statistics** from the toolbar menu. Reading history starts off. **Start saving** keeps daily totals on this device. Choose a different level from the menu beside **Start saving**, or use **Reading history** in Settings. The available levels are:
 
 - **Daily totals**: each day's words read, how they read from human to AI-generated, and on
   what kind of page (feeds, articles, forums, documents, other).
@@ -183,7 +180,7 @@ paragraphs are kept, **How it counts** on the statistics page counts them anothe
 another time on screen, by how much of a paragraph was shown, in a focused window only, once a
 day or once ever, and by paragraphs or time. If some history has only totals, the page shows how many baseline words the new rule leaves out.
 
-The statistics page opens to the last seven days. The toolbar’s **Today** link opens the current day.
+The statistics page opens to the last seven days. The toolbar’s **Statistics** button opens the current day.
 Select the displayed dates to choose a month or a custom range. **Reading activity** shows the
 scored total and daily volume. Choose **Share** to compare verdict percentages on days with
 different volumes. Select a bar or a date in **View table** to inspect that day. **Back to range** restores the period.

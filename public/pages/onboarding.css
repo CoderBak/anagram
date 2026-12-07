@@ -1,20 +1,33 @@
 .page { max-width: 720px; }
+.page > .setup-header {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 3px 12px;
+  margin-block-end: 10px;
+}
+.setup-header .brand { display: flex; align-items: center; gap: 8px; }
+.setup-header .note { margin: 0; }
+@media (max-width: 600px) {
+  .page > .setup-header { grid-template-columns: 1fr auto; }
+  .setup-header .note { grid-column: 1 / -1; }
+}
 .stack { display: flex; flex-direction: column; }
 .stack > .card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 9px 14px;
+  gap: 4px;
+  padding: 5px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--card);
   box-shadow: var(--shadow-card);
 }
 .stack > .step { border-radius: 0; box-shadow: none; }
+.stack > .step:not(#pinCard) { border-bottom: 0; }
 .stack > .step:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .stack > .step + .step { border-top: 0; }
 #pinCard { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
-.stack > .card > header, .stack > .card > section { padding-inline: 0; }
+.stack > .card > header, .stack > .card > section { padding: 0; }
 @media (min-width: 581px) { .stack > .step > section { padding-inline-start: 26px; } }
 .stack > .card > header h2 {
   margin: 0;
@@ -23,7 +36,7 @@
   letter-spacing: -0.015em;
   font-weight: 600;
 }
-.card > section { display: flex; flex-direction: column; gap: 8px; }
+.card > section { display: flex; flex-direction: column; gap: 4px; }
 #tryParagraph { flex: none; }
 
 /* Step numbers and completion marks share one narrow column. */
@@ -36,7 +49,7 @@
   height: 18px;
   flex: none;
   font-family: var(--anagram-mono-font);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
@@ -51,7 +64,7 @@ html.dark .step.done .num {
 .num svg { display: none; width: 12px; height: 12px; }
 .step.done .num span { display: none; }
 .step.done .num svg { display: block; }
-.step-note { margin: 0; font-size: 13px; color: var(--muted-foreground); }
+.step-note { margin: 0; font-size: 0.8125rem; color: var(--muted-foreground); }
 
 /* One step at a time: a closed step is its header alone. */
 .step:not(.open) > section { display: none; }
@@ -68,46 +81,52 @@ html.dark .step.done .num {
   color: var(--muted-foreground);
   cursor: pointer;
 }
-.step-toggle:hover { background: var(--accent); color: var(--foreground); }
+.step-toggle:hover { background-color: var(--accent); color: var(--foreground); }
 .step-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .step-toggle svg { width: 15px; height: 15px; transition: transform 0.15s; }
 .step.open .step-toggle svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .step-toggle svg { transition: none; } }
 
 /* The reference card: quiet pills matching the in-page chips. */
-#verdictCard { gap: .75rem; margin-block-start: .75rem; padding-block: .75rem; }
+#verdictCard { gap: 4px; margin-block-start: 8px; padding-block: 6px; }
 .marks-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; }
 #readingPreferences { display: flex; flex-wrap: wrap; gap: .75rem 1rem; }
 #readingPreferences .field { display: grid; align-content: end; gap: .5rem; flex: 1 1 max-content; min-inline-size: 0; }
 #readingPreferences label { color: var(--muted-foreground); font-weight: 500; }
 #readingPreferences select { inline-size: 100%; min-inline-size: 0; }
-.marks-guide { border-block-start: 1px solid var(--border); padding-block-start: .75rem; }
-.words { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px; }
+.card > .marks-guide { flex-flow: row wrap; align-items: baseline; gap: 4px 14px; }
+.words { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.8125rem; }
 .word { display: inline-flex; align-items: center; gap: 6px; color: var(--foreground); }
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1.5px 6px;
+  gap: .3em;
+  padding: .04em .44em;
   border-radius: 999px;
-  border: 1px solid rgb(0 0 0 / 0.06);
   background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
-  line-height: 1.3;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-html.dark .chip { border-color: rgb(255 255 255 / 0.08); background: #26282d; color: #d4d6dc; }
-.chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
-.note { margin: 0; font-size: 12.5px; color: var(--muted-foreground); }
+html.dark .chip { background: #26282d; color: #d4d6dc; }
+.word .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); forced-color-adjust: none; }
+.chip .dot { width: 6px; height: 6px; }
+.note { margin: 0; font-size: 0.78125rem; color: var(--muted-foreground); }
 .links {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 18px;
-  margin: 10px 0 0;
+  margin: 6px 0 0;
   padding-inline: 2px;
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   color: var(--muted-foreground);
 }
 .links a { display: inline-flex; align-items: center; min-height: 24px; }
+
+.setup-options[open] > summary { margin-bottom: 6px; }
+.setup-options:has(.setup-model[hidden]) { display: none; }
+#engineBody .engine-choice-card { padding-block: 3px; }
+#engineBody .engine-choice-card .download-size { color: var(--muted-foreground); font-size: .8125rem; }
+#engineBody .download-action { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }

@@ -11,6 +11,7 @@ import { settings } from "../settings/settings";
 import { FILE_ORIGIN, getFileAccess, openFileAccessSettings, requestFileAccess } from "../pdf/fileAccess";
 import { bindConfirmedToggle } from "./confirmedToggle";
 import { FILE_URL_ACCESS_SUPPORTED } from "../surface";
+import { switchInput } from "./switchInput";
 import "./rows.css";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -18,14 +19,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
-}
-
-function switchInput(id: string): HTMLInputElement {
-  const input = el("input");
-  input.id = id; input.className = "input"; input.type = "checkbox";
-  input.setAttribute("switch", "");
-  input.setAttribute("role", "switch");
-  return input;
 }
 
 /** Append the rows to `host` (a `.rows` container); `readAhead`, Settings', adds the switch for

@@ -1,5 +1,6 @@
 // test/node/scheduler.test.ts — the 3-lane scheduler's idle signal and pause/resume.
 import { describe, expect, it, vi } from "vitest";
+import { parseHTML } from "linkedom";
 import { createScheduler } from "../../lib/capture/scheduler";
 import type { Unit } from "../../lib/types";
 
@@ -10,6 +11,114 @@ const score = (u: Unit): { id: string } => ({ id: u.id });
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 describe("scheduler", () => {
+  it("holds one active and one waiting revision through 10,000 paragraph replacements", async () => {
+    const { document } = parseHTML("<html><body><article data-message-id='reply'></article></body></html>");
+    const message = document.querySelector("article")!;
+    function revision(i: number): Unit {
+      const p = document.createElement("p");
+      p.textContent = String(i);
+      message.replaceChildren(p);
+      return { ...unit(i), parts: [{ container: p, nodes: [p.firstChild as Text] }], container: p };
+    }
+    const started: string[] = [];
+    let finish!: () => void;
+    const s = createScheduler({
+      batchCharBudget: 1, maxInFlight: 4, render() {},
+      async send(units, lane) {
+        started.push(lane + "/" + units[0]!.id);
+        await new Promise<void>(resolve => { finish = resolve; });
+        return units.map(score);
+      },
+    });
+    s.enqueue(revision(0), "viewport");
+    await tick();
+    let peak = 0;
+    for (let i = 1; i <= 10_000; i++) {
+      const u = revision(i);
+      s.requeue(u, "near");
+      s.enqueue(u, "background"); // idle prefetch cannot demote the pending revision
+      peak = Math.max(peak, s.pendingCount());
+    }
+    expect(peak).toBe(2);
+    expect(started).toEqual(["viewport/u0"]);
+    finish();
+    await tick();
+    expect(started).toEqual(["viewport/u0", "near/u10000"]);
+    finish();
+    await tick();
+    expect(s.pendingCount()).toBe(0);
+  });
+
+  it("preserves independent runs and drops just the withdrawn revision, even in a paused lane", async () => {
+    const { document } = parseHTML("<html><body><article data-message-id='one'><p>same<br>same</p><p>same</p></article></body></html>");
+    const [p, other] = Array.from(document.querySelectorAll("p"));
+    const make = (i: number, container: Element, node = container.firstChild): Unit => ({
+      ...unit(i, "same"), parts: [{ container, nodes: [node as Text] }], container,
+    });
+    const a = make(1, p!), b = make(2, p!, p!.lastChild), c = make(3, other!);
+    const sent: string[] = [];
+    const s = createScheduler({
+      batchCharBudget: 800, maxInFlight: 4, render() {},
+      async send(units) { sent.push(...units.map(u => u.id)); return units.map(score); },
+    });
+    s.pause();
+    for (const u of [a, b, c]) s.enqueue(u, "viewport");
+    const revised = make(4, p!);
+    s.enqueue(revised, "viewport");
+    s.withdraw(a); // a late removal of an old revision cannot remove the new one
+    s.withdraw(c);
+    s.resume();
+    await tick();
+    expect(sent).toEqual(["u4", "u2"]);
+  });
+
+  it("drops a waiting paragraph removed just before the active score finishes", async () => {
+    const { document } = parseHTML("<html><body><article data-message-id='reply'><p>draft</p></article></body></html>");
+    const p = document.querySelector("p")!;
+    const sent: string[] = [];
+    const active = Promise.withResolvers<void>();
+    const s = createScheduler({
+      batchCharBudget: 1, maxInFlight: 4, render() {},
+      async send(units) { sent.push(...units.map(u => u.id)); await active.promise; return units.map(score); },
+    });
+    const parts = [{ container: p, nodes: [p.firstChild as Text] }];
+    s.enqueue({ ...unit(1), parts }, "viewport");
+    await tick();
+    s.enqueue({ ...unit(2), parts }, "viewport");
+    p.remove(); // the wrapper still exists and capture has not heard the removal yet
+    active.resolve();
+    await tick();
+    expect(sent).toEqual(["u1"]);
+    expect(s.pendingCount()).toBe(0);
+  });
+
+  it("retiring a view drops its waiting revision while the old request still occupies a slot", async () => {
+    const { document } = parseHTML("<html><body><p>chat</p></body></html>");
+    const p = document.querySelector("p")!;
+    const revision = (i: number): Unit => ({...unit(i), parts: [{container: p, nodes: [p.firstChild as Text]}]});
+    const finishes: Array<() => void> = [];
+    const renders: string[] = [];
+    const s = createScheduler({
+      batchCharBudget: 1, maxInFlight: 1,
+      async send(units) { await new Promise<void>(resolve => finishes.push(resolve)); return units.map(score); },
+      render(verdicts) { renders.push(...verdicts.map(v => v.id)); },
+    });
+    s.enqueue(revision(1), "viewport");
+    await tick();
+    s.enqueue(revision(2), "viewport");
+    s.bumpEpoch();
+    s.enqueue(revision(3), "viewport");
+    await tick();
+    expect(finishes).toHaveLength(1);
+    expect(s.pendingCount()).toBe(2);
+    finishes.shift()!();
+    await tick();
+    finishes.shift()!();
+    await tick();
+    expect(renders).toEqual(["u3"]);
+    expect(s.pendingCount()).toBe(0);
+  });
+
   it("fires onIdle only once every batch has fully settled, with pendingCount() 0", async () => {
     const idleSeen: number[] = [];
     const rendered: string[] = [];

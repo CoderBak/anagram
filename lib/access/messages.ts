@@ -31,12 +31,12 @@ const pdfUrl = v.pipe(v.string(), v.check((s) => safePdfSource(s) !== null));
  *  may not ask the worker what else is granted. */
 const commentOrigin = v.pipe(v.string(), v.check(isCommentOrigin));
 const { blocks: MOST_BLOCKS, text_chars: MOST_TEXT, token_texts: MOST_TOKEN_TEXTS, token_chars: MOST_CHARS, id_chars: MOST_ID } = CONTRACT_LIMITS;
-const Block = v.strictObject({id:v.pipe(v.string(),v.minLength(1),v.maxLength(MOST_ID)),text:v.pipe(v.string(),v.maxLength(MOST_TEXT))});
+const Block = v.strictObject({id:v.pipe(v.string(),v.minLength(1),v.maxLength(MOST_ID)),text:v.pipe(v.string(),v.maxLength(CONTRACT_LIMITS.fitted_text_chars)),fitted:v.optional(v.literal(true))});
 export const ScoreRequestSchema = v.pipe(v.strictObject({
   v:v.literal(CONTRACT_VERSION), session:v.pipe(v.string(),v.minLength(1),v.maxLength(64)),
   priority:v.picklist(["viewport","near","background"]),
   blocks:v.pipe(v.array(Block),v.minLength(1),v.maxLength(MOST_BLOCKS)),
-}),v.check((r) => new Set(r.blocks.map((b)=>b.id)).size === r.blocks.length, "duplicate block IDs"),
+}),v.check((r) => r.blocks.every(b=>b.fitted || b.text.length<=MOST_TEXT) && new Set(r.blocks.map((b)=>b.id)).size === r.blocks.length, "duplicate block IDs"),
   v.check((r) => r.blocks.reduce((n,b)=>n+b.text.length,0) <= MOST_CHARS,"request too large"),
   v.check((r) => new TextEncoder().encode(JSON.stringify(r)).byteLength <= 900_000,"encoded request too large"));
 const TokenTexts = v.pipe(v.array(v.pipe(v.string(),v.maxLength(MOST_TEXT))),v.minLength(1),v.maxLength(MOST_TOKEN_TEXTS),
@@ -127,7 +127,7 @@ export function permitsMessage(role: CallerRole, msg: WorkerMessage, sender: Acc
     case ACTIONS.SCORE_BATCH: case ACTIONS.COUNT_TOKENS: return role === "content" || role === "reader" || role === "paste";
     case ACTIONS.GET_TOP_HOST: return role === "content";
     // A frame's stub, which has no session yet: the reader it asks for opens one.
-    case ACTIONS.READ_FRAME: return role === "content" && sender.frameId !== 0;
+    case ACTIONS.READ_FRAME: return role === "content";
     case ACTIONS.UPDATE_BADGE: return (role === "content" || role === "reader") && sender.frameId === 0;
     case ACTIONS.GET_BACKEND_STATUS: return true;
     case ACTIONS.COMMENT_ACCESS: return role === "content" && sender.frameId === 0;

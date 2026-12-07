@@ -1,4 +1,4 @@
-import { browser } from "#imports";
+import nativeRelease from "../../native-release.json";
 import { CONTRACT_VERSION, modelDim, type ModelInfo, type ScoreBlock, type ScoreClient, type ScanPriority, type ScoredBatch, type TokenCounts } from "../contract";
 import type { BackendStatus } from "../messaging/protocol";
 import { componentIsBehind, parseHealth, parseScoreResponse, parseTokenCounts } from "./scoreProtocol";
@@ -7,9 +7,6 @@ import { engineTransport } from "./engines";
 import { NativeTransportError, RECONNECT_MS } from "./transport";
 
 const NONE: ModelInfo = {id:"none", ver:"0", calibration:"none"};
-function extensionVersion(): string {
-  try { return browser.runtime.getManifest().version; } catch { return ""; }
-}
 type Request = (op: NativeOperation, payload?: NativePayload, signal?: AbortSignal) => Promise<NativeReply>;
 export class NativeScoreError extends Error {
   constructor(public readonly status: number, public readonly code: string, message: string) {
@@ -67,7 +64,7 @@ export class NativeScoreClient implements ScoreClient {
           this.observeModel(h.model);
           this.current = {active:"server",model:{...h.model},
             server:{ok:true,checkedAt:Date.now(),device:h.device,dtype:h.dtype,interleavesPasses:h.interleaves_passes,minWords:h.min_words,
-              outdated:componentIsBehind(h.app_version,extensionVersion())}};
+              outdated:componentIsBehind(h.app_version,nativeRelease.version)}};
         } else {
           // Idle is unload-for-memory, not an explicit stop. Preserve known provenance;
           // a subsequent score is allowed to wake the engine, health never wakes it. The
@@ -111,7 +108,7 @@ export class NativeScoreClient implements ScoreClient {
     if (!this.isUp() && this.current.active === "down") throw new Error("Local inference is not ready");
     const generation = this.generation;
     try {
-      const reply = await this.request("score",{v:CONTRACT_VERSION, ...(priority && { priority }), blocks:blocks.map(({id,text}) => ({id,text}))}, signal);
+      const reply = await this.request("score",{v:CONTRACT_VERSION, ...(priority && { priority }), blocks:blocks.map(({id,text,fitted}) => fitted ? {id,text,fitted} : {id,text})}, signal);
       if (!reply.ok) throw new NativeScoreError(reply.status, reply.error?.code ?? "inference_failed", reply.error?.message ?? "Local inference failed");
       const batch = parseScoreResponse(reply.data, blocks);
       if (generation !== this.generation) throw new NativeScoreError(409, "cancelled", "Runtime changed during inference");

@@ -13,15 +13,14 @@ import { PortTransport, type NativePort } from "../backend/portTransport";
 import type { EngineTransport } from "../backend/transport";
 import { WORKER_URL, workerInit } from "./assets";
 import { EngineHost } from "./host";
-import { ENGINE_PORT } from "./protocol";
+import { ENGINE_PORT, LOAD_WAIT_MS } from "./protocol";
 import { tierQuery } from "./tier";
 import { engineTierChoice } from "./tierStore";
 import { IS_SAFARI } from "../surface";
 import { closeSafariEngine, safariEnginePort, safariEngineRunning } from "./safariTab";
 
 const OFFSCREEN_PATH = "/engine.html";
-/** The overall bound on a request that waits for the model to load: about five minutes. */
-export const LOAD_WAIT_MS = 300_000;
+export { LOAD_WAIT_MS } from "./protocol";
 
 interface OffscreenApi {
   createDocument(options: { url: string; reasons: string[]; justification: string }): Promise<void>;

@@ -146,6 +146,48 @@ test("the chip sits in the text: at the inline end of an RTL line, scaled with t
   expect.soft(vertical, "vertical-rl paragraph badged in-flow").toBe(true);
 });
 
+test("inline passage marks preserve the site's line spacing, including when a mark wraps", async ({ fixtures: page }) => {
+  const result = await page.evaluate((sel) => {
+    const paragraph = document.querySelector("#tight");
+    const host = paragraph.querySelector(sel);
+    const pill = host.shadowRoot.querySelector(".pill");
+    const text = document.createRange();
+    text.selectNodeContents(paragraph);
+    text.setEndBefore(host);
+    const failures = [];
+    let wrapped = 0;
+    let shared = 0;
+    // Compare the very same text with the mark hidden and shown. Changing the width
+    // by a few pixels includes lines where only the mark moves onto the next line.
+    for (const font of ["11px/12px Arial", "16px/18px Arial", "19px/30px Georgia", "22px/34px Georgia"]) {
+      paragraph.style.font = font;
+      const leading = parseFloat(getComputedStyle(paragraph).lineHeight);
+      for (const width of [217, 231, 268, 295, 320, 343, 389, 410]) {
+        paragraph.style.width = width + "px";
+        host.classList.add("pg-hidden");
+        const before = paragraph.getBoundingClientRect().height;
+        const lines = [...text.getClientRects()];
+        host.classList.remove("pg-hidden");
+        const marked = [...text.getClientRects()];
+        const last = marked.at(-1);
+        const mark = pill.getBoundingClientRect();
+        const onNextLine = mark.top + mark.height / 2 - last.top - last.height / 2 > leading / 2;
+        if (onNextLine) wrapped++;
+        else shared++;
+        const added = paragraph.getBoundingClientRect().height - before;
+        const moved = marked.length !== lines.length || marked.some((r, i) => Math.abs(r.top - lines[i].top) > 0.5);
+        if (moved || Math.abs(added - (onNextLine ? leading : 0)) > 0.5) {
+          failures.push({ font, width, onNextLine, moved, added });
+        }
+      }
+    }
+    return { failures, shared, wrapped };
+  }, BADGE_SEL);
+  expect(result.shared).toBeGreaterThan(0);
+  expect(result.wrapped).toBeGreaterThan(0);
+  expect(result.failures).toEqual([]);
+});
+
 test("shadow DOM: an open root's own paragraph, a slotted one, and one appended into the root after the scan", async ({ fixtures: page }) => {
   const counts = () =>
     page.evaluate((sel) => ({
@@ -203,14 +245,27 @@ test("copying: a selection never carries the chip's number, and the card's Copy 
 });
 
 test("a chip after a paragraph's closing link sits outside it, and clicking it never navigates", async ({ fixtures: page }) => {
-  const r = await page.evaluate((sel) => {
-    const host = document.querySelector(`#linkend ${sel}`);
-    const insideLink = !!host.closest("#lastlink");
-    host.click();
-    return { insideLink, hash: location.hash };
-  }, BADGE_SEL);
-  expect(r.insideLink, "badge escapes trailing <a>; click does not navigate").toBe(false);
-  expect(r.hash, "badge escapes trailing <a>; click does not navigate").not.toBe("#never-navigate");
+  const host = page.locator(`#linkend ${BADGE_SEL}`);
+  await page.locator("#linkend").evaluate(p => { p.style.lineHeight = "30px"; });
+  await host.scrollIntoViewIfNeeded();
+  const hit = await host.evaluate(el => {
+    const pill = el.shadowRoot.querySelector(".pill").getBoundingClientRect();
+    const x = pill.left + pill.width / 2;
+    const y = pill.top - 2;
+    const link = document.querySelector("#lastlink");
+    const last = [...link.getClientRects()].at(-1);
+    return {
+      x, y, mark: document.elementFromPoint(x, y) === el,
+      link: document.elementFromPoint(last.right - 1, last.top + last.height / 2) === link,
+      insideLink: !!el.closest("a"),
+    };
+  });
+  expect(hit.insideLink).toBe(false);
+  expect(hit.link, "the mark leaves the trailing link clickable").toBe(true);
+  expect(hit.mark, "the area just above the visible mark can open its card").toBe(true);
+  await page.mouse.click(hit.x, hit.y);
+  await expect(host.locator(".card.open")).toBeVisible();
+  expect(new URL(page.url()).hash).not.toBe("#never-navigate");
 });
 
 test("a chip on a dark card is dark and the next one on the light page is light, an oklch() background included", async ({ fixtures: page }) => {

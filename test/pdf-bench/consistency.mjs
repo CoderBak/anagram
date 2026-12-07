@@ -218,7 +218,10 @@ function prepareHome(python, kit, lid) {
   mkdirSync(join(home, "app"), { recursive: true });
   mkdirSync(join(home, "models", "editlens_roberta-large"), { recursive: true });
   writeFileSync(join(home, ".native-component.json"), JSON.stringify({ schema_version: 1, host: "dev.coderbak.anagram", home }));
-  for (const name of APP_FILES) copyFileSync(join(DAEMON, name), join(home, "app", name));
+  for (const name of APP_FILES) {
+    mkdirSync(dirname(join(home, "app", name)), { recursive: true });
+    copyFileSync(join(DAEMON, name), join(home, "app", name));
+  }
   const link = (from, to) => {
     mkdirSync(dirname(to), { recursive: true });
     try { linkSync(from, to); } catch { copyFileSync(from, to); }

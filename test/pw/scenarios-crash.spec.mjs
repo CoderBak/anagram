@@ -82,6 +82,23 @@ function unnecessaryResends(host, mark) {
 // silicon; less here, and the same shape).
 const STARTUP_MS = 1500;
 
+test("closing an article tab with a wedged native score lets another tab finish", async ({ page, pages, context, nativeHost }) => {
+  test.setTimeout(90_000);
+  nativeHost.setState({ interleavesPasses: false, rules: [{ contains: "WEDGED", delayMs: 120_000 }] });
+  pages.serve({ "/old": PARAS("WEDGED", 1), "/next": PARAS("NEXT-TAB", 1) });
+  await page.goto(pages.url("/old"));
+  const sent = tag => nativeHost.requests().filter(r => r.op === "score" && r.payload.blocks.some(b => b.text.includes(tag)));
+  await expect.poll(() => sent("WEDGED").length).toBe(1);
+  const next = await context.newPage();
+  await next.goto(pages.url("/next"));
+  await page.close();
+  await expect.poll(async () => allVerdicts(await chipStates(next)), { timeout: 65_000 }).toBe(true);
+  expect(sent("WEDGED")).toHaveLength(1);
+  const visible = sent("NEXT-TAB");
+  expect(visible).toHaveLength(1);
+  expect(visible[0].pid).not.toBe(sent("WEDGED")[0].pid);
+});
+
 test.describe("the engine dies once", () => {
   test.describe(() => {
     test.use({ hostState: { crash: { skip: 1, times: 1, delayMs: 250 }, startupMs: STARTUP_MS } });

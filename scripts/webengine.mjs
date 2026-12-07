@@ -37,6 +37,7 @@
 //
 //   node scripts/webengine.mjs      rebuild public/vendor/engine/
 import { build } from "esbuild";
+import { packageOfModule, bundledPackages } from "./notices.mjs";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -93,8 +94,28 @@ export async function vendorWebEngine(root) {
     stdin: { contents: 'export { createSHA256 } from "hash-wasm"', resolveDir: root },
     bundle: true, minify: true, format: "esm", outfile: join(out, "sha256.min.mjs"),
   });
+  const filterFile = "filter.min.mjs";
+  const filter = await build({
+    entryPoints:[join(root,"lib/fitted/filter.ts")], bundle:true, format:"esm", minify:true,
+    outfile:join(out,filterFile), metafile:true, target:["chrome110","firefox128","safari27"],
+    // Only the streaming parser is needed. The public entry also initializes DOM utilities.
+    plugins:[{name:"streaming-html", setup(build) {
+      build.onResolve({filter:/^htmlparser2$/},()=>({path:"html-tokenizer",namespace:"filter"}));
+      build.onLoad({filter:/./,namespace:"filter"},()=>({
+        contents:'export {default as Tokenizer} from "./Tokenizer.js"',
+        resolveDir:dirname(fileURLToPath(import.meta.resolve("htmlparser2"))),
+      }));
+    }}],
+  });
+  const packages = bundledPackages();
+  for (const output of Object.values(filter.metafile.outputs)) for (const [file, input] of Object.entries(output.inputs)) {
+    const pkg = packageOfModule(file);
+    if (input.bytesInOutput && pkg && packages.get(pkg)?.chunk!==filterFile)
+      throw new Error(`Missing local filter notice for ${pkg}`);
+  }
   const { metafile } = await build({
     plugins: [{ name: "packaged-hash", setup(builder) {
+      builder.onResolve({ filter: /\/fitted\/filter$/ }, () => ({path:"./filter.min.mjs", external:true}));
       builder.onResolve({ filter: /^hash-wasm$/ }, () => ({ path: "./sha256.min.mjs", external: true }));
     } }],
     entryPoints: [join(root, "lib", "webengine", "worker.ts")],
@@ -108,7 +129,7 @@ export async function vendorWebEngine(root) {
   });
   const foreign = Object.values(metafile.outputs).flatMap((o) => Object.keys(o.inputs)).filter((id) => id.includes("node_modules/"));
   if (foreign.length > 0) throw new Error(`${ENGINE_DIR}/worker.min.mjs bundles code from node_modules, which needs a notice and its own chunk:\n  ${foreign.join("\n  ")}`);
-  const sizes = [...ORT_FILES, "worker.min.mjs", "sha256.min.mjs", LID.name].map((name) => `${name} ${(statSync(join(out, name)).size / 1024).toFixed(0)} kB`);
+  const sizes = [...ORT_FILES, "worker.min.mjs", "sha256.min.mjs", filterFile, LID.name].map((name) => `${name} ${(statSync(join(out, name)).size / 1024).toFixed(0)} kB`);
   console.log(`${ENGINE_DIR}/  ${sizes.join(", ")} (onnxruntime-web ${version})`);
 }
 

@@ -342,8 +342,12 @@ export class FastText {
 
   /** FastText::predictLine with k = 1 and threshold 0: the top label and its probability, or null. */
   predict(text: string): Prediction | null {
+    return this.predictMany(text,1)[0] ?? null;
+  }
+
+  predictMany(text: string, k: number): Prediction[] {
     const words = this.line(text);
-    if (words.length === 0) return null;
+    if (words.length === 0) return [];
     // Model::computeHidden: the average of the input rows.
     const hidden = new Float32Array(this.dim);
     for (const row of words) this.input.addRowToVector(hidden, row);
@@ -353,14 +357,13 @@ export class FastText {
     // the same score replaces an earlier one, as the C++ heap does.
     const osz = this.nlabels;
     const floor = stdLog(0);
-    let bestScore = Number.NEGATIVE_INFINITY;
-    let bestLeaf = -1;
+    const best: Array<{score:number;node:number}> = [];
     const dfs = (node: number, score: number): void => {
-      if (score < floor) return;
-      if (bestLeaf >= 0 && score < bestScore) return;
+      if (score < floor || (best.length===k && score<best[k-1]!.score)) return;
       if (this.left[node] === -1 && this.right[node] === -1) {
-        bestScore = score;
-        bestLeaf = node;
+        const i=best.findIndex(item=>item.score<=score);
+        best.splice(i<0?best.length:i,0,{score,node});
+        if(best.length>k) best.pop();
         return;
       }
       // C++: f = 1. / (1 + std::exp(-f)) on a float f, so expf and a float sum, then a double division.
@@ -370,9 +373,10 @@ export class FastText {
       dfs(this.right[node]!, fround(score + stdLog(f)));
     };
     dfs(2 * osz - 2, 0);
-    if (bestLeaf < 0) return null;
-    const label = new TextDecoder().decode(this.entries[this.nwords + bestLeaf]!.word);
-    // FastText::predictLine: std::exp on the float score, so a float probability.
-    return { label: label.startsWith(LABEL_PREFIX) ? label.slice(LABEL_PREFIX.length) : label, prob: fround(Math.exp(bestScore)) };
+    const decoder=new TextDecoder();
+    return best.map(({score,node})=>{
+      const label=decoder.decode(this.entries[this.nwords+node]!.word);
+      return {label:label.startsWith(LABEL_PREFIX)?label.slice(LABEL_PREFIX.length):label,prob:fround(Math.exp(score))};
+    });
   }
 }

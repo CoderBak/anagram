@@ -26,6 +26,7 @@
 // the CPU provider, with as many threads as wasmThreads allows (one, unless the page is
 // cross-origin isolated and SharedArrayBuffer exists). A session that fails to build on
 // the GPU falls back to the CPU provider on its own.
+import { requestGpuAdapter, type AdapterSource } from "../gpuAdapter";
 import type { DetectorMeta } from "../detectorFormat";
 import { QwenSession } from "./qwenSession";
 import {detectorGraph, type DetectorConfig} from "./detectorGraph";
@@ -103,14 +104,6 @@ export interface OrtModule {
   Tensor: new (type: string, data: BigInt64Array | Float32Array, dims: number[]) => OrtTensor;
 }
 
-interface GpuAdapterLike {
-  limits: { maxStorageBufferBindingSize: number; maxBufferSize: number };
-  info?: { vendor?: string; architecture?: string; description?: string; isFallbackAdapter?: boolean };
-  features?: { has(name: string): boolean };
-  /** Where browsers carried it before GPUAdapterInfo did. */
-  isFallbackAdapter?: boolean;
-}
-
 const NO_JSPI = "This browser has no WebAssembly JSPI, which the runtime needs";
 
 /** The candidates on this browser, most preferred first. `softwareGpu` takes a software
@@ -121,13 +114,13 @@ export async function probeRuntimes({ softwareGpu = false, tier = "fp32" }: { so
   const needed = fp16 ? EMBEDDING_BYTES_FP16 : EMBEDDING_BYTES;
   const precision = fp16 ? "FP16" : "FP32";
   const webgpu: Candidate = { id: fp16 ? WEBGPU_FP16_ID : WEBGPU_ID, label: `GPU (WebGPU, ${precision})`, device: "gpu", runtime: "onnxruntime-web/webgpu", precision: tier, experimental: false, available: false, reason: null };
-  const gpu = (globalThis.navigator as { gpu?: { requestAdapter(o?: unknown): Promise<GpuAdapterLike | null> } }).gpu;
+  const gpu = (globalThis.navigator as { gpu?: AdapterSource }).gpu;
   const jspi = hasJspi();
   if (!jspi) webgpu.reason = NO_JSPI;
   else if (!gpu) webgpu.reason = "This browser offers no WebGPU here";
   else {
     try {
-      const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" });
+      const adapter = await requestGpuAdapter(gpu);
       if (!adapter) webgpu.reason = "No WebGPU adapter";
       else if ((adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter) === true && !softwareGpu) {
         webgpu.reason = "The only WebGPU adapter is a software one, slower than the processor";
@@ -179,8 +172,24 @@ function loadRuntime(assets: RuntimeAssets): Promise<OrtModule> {
 export interface SessionInfo { candidate: Candidate; createMs: number; firstRunMs: number }
 
 /** One loaded model on one execution provider. */
+type RuntimeGpuDevice = { lost: Promise<unknown> };
+const deviceHealth = new WeakMap<RuntimeGpuDevice, { lost: boolean }>();
+
 export class Session implements Backend {
-  private constructor(private readonly ort: OrtModule, private session: OrtSession | null, readonly info: SessionInfo, private qwen?: QwenSession) {}
+  private constructor(private readonly ort: OrtModule, private session: OrtSession | null, readonly info: SessionInfo, private qwen?: QwenSession) {
+    if (info.candidate.device !== "gpu") return;
+    const device = ort.env.webgpu.device as RuntimeGpuDevice | undefined;
+    if (!device?.lost) return;
+    const existing = deviceHealth.get(device);
+    if (existing) { this.gpuHealth = existing; return; }
+    const health = { lost: false };
+    this.gpuHealth = health;
+    deviceHealth.set(device, health);
+    void device.lost.then(() => { health.lost = true; });
+  }
+
+  private gpuHealth?: { lost: boolean };
+  get gpuLost(): boolean { return this.gpuHealth?.lost === true; }
 
   /**
    * Build the session from the model file, which the runtime reads as it needs it and

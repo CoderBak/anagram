@@ -1,3 +1,6 @@
+import {proseLanguage} from "../fitted/language";
+import {fittedRelease} from "../fitted/release";
+import type {Prepared} from "../fitted/filter";
 // lib/webengine/engine.ts — the local component, in a Web Worker.
 //
 // What anagramd/native_component.py and anagramd/engine.py are for the native host, for
@@ -5,7 +8,7 @@
 // model on the runtime lib/webengine/session.ts picks, answers the contract's operations
 // with the native host's shapes, errors and status numbers, and lets the model go after
 // the same idle time. One engine per worker; lib/webengine/worker.ts feeds it requests.
-import { InferencePassQueue, yieldToMessages } from "./scheduling";
+import { InferencePassQueue } from "./scheduling";
 import { IDLE_UNLOAD_RULE, validIdleUnload, type ScanPriority, type ScoreResult } from "../contract";
 import { downloadFile, DownloadFailed, DownloadPaused, mirrorOf, noRoomFor, outOfSpace, readPackaged } from "./download";
 import { FastText } from "./fasttext";
@@ -19,6 +22,8 @@ import { pin as releasePin } from "./pin";
 import { validRelease, type DetectorRelease } from "../detectorReleases";
 import { checkDetector, detectorScore, enoughDetectorWords, normalizeDetector, type DetectorMeta, type Crf } from "./detectorScore";
 import { Tokenizer } from "./tokenizer";
+import type { DetectorConfig } from "../detectorFormat";
+import { checkQwenMemory, QWEN_MEMORY_ERROR, reportedMemoryGiB } from "./qwenMemory";
 
 /** The preprocessing this engine performs, named in the model version. */
 const PIPELINE_REV = "pre1";
@@ -95,10 +100,12 @@ export interface EngineInit {
   idle?: boolean;
   /** Called when the model has been let go while idle, so the worker can be ended. */
   onIdle?: () => void;
+  /** Loading the local model can block the worker inside the runtime. */
+  onModelLoad?: (running: boolean) => void;
 }
 
 /** What the engine needs of a session: the forward pass, its identity and a release. */
-export type LoadedSession = Pick<Session, "logits" | "info" | "device" | "release">;
+export type LoadedSession = Pick<Session, "logits" | "info" | "device" | "release"> & { readonly gpuLost?: boolean };
 
 interface TextFiles {
   tokenizer: Tokenizer;
@@ -113,6 +120,12 @@ interface Loaded { detector?: {meta:DetectorMeta;crf:Crf;session:Session}; sessi
 const CANNOT_RUN = { code: "cannot_run", message: "This device cannot run the model: the lighter version failed and the full one does not fit" };
 
 const asText = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 2000);
+// Download failures persist their message across restarts. Restore the actionable
+// status code for both a cached refusal and a freshly rejected CPU fallback.
+function modelError(code: string, message: string) {
+  return {code: message === QWEN_MEMORY_ERROR ? "detector_memory" : code, message};
+}
+
 
 export class Engine {
   private readonly store: FileStore;
@@ -131,6 +144,7 @@ export class Engine {
   private candidates: Candidate[] = [];
   private runtimeState: RuntimeState = "idle";
   private runtimeError: string | null = null;
+  private retriedGpu = false;
   private activeId: string | null = null;
   private loaded: Loaded | null = null;
   private readingText?: { pin: Pin; result: Promise<TextFiles> };
@@ -203,7 +217,7 @@ export class Engine {
         const message = typeof said === "string" && said ? said.slice(0, 2000) : "Retry the model download to continue setup";
         this.state = "needs_models";
         this.download = { ...this.download, status: "failed", error: message, ...this.totals() };
-        this.error = { code: "download_failed", message };
+        this.error = modelError("download_failed", message);
         return;
       }
       if (this.settings.download_pending && !this.settings.engine_stopped) { this.beginDownload(); return; }
@@ -304,31 +318,38 @@ export class Engine {
     let viaMirror: string | null = null;
     try {
       if (!this.pin.release) await this.dropOtherFiles();
-      for (const file of this.pin.files) {
+      const memoryGiB = reportedMemoryGiB();
+      const config = this.pin.release && memoryGiB !== undefined
+        ? this.pin.files.find(f => f.path === "backbone/config.json") : undefined;
+      // Check the verified configuration before fetching a large checkpoint, including on resume.
+      const files = config ? [config, ...this.pin.files.filter(f => f !== config)] : this.pin.files;
+      for (const file of files) {
         this.download = { ...this.download, phase: "downloading", file: file.path ?? file.name, detail: viaMirror };
-        if (this.settings.verified[file.name] === file.sha256 && (await this.store.size(file.name)) === file.size_bytes) {
-          received += file.size_bytes;
-          this.download = { ...this.download, bytes_received: received };
-          continue;
+        const cached = this.settings.verified[file.name] === file.sha256 && (await this.store.size(file.name)) === file.size_bytes;
+        if (!cached) {
+          await downloadFile(this.store, file, {
+            signal, transport: this.init.transport, retryWaits: this.init.retryWaits, route,
+            onPhase: (phase) => { this.download.phase = phase; },
+            onProgress: (bytes) => {
+              const now = Math.min(total, received + bytes);
+              // Bytes arriving again end a retry's notice.
+              this.download = { ...this.download, bytes_received: now, detail: now > this.download.bytes_received ? viaMirror : this.download.detail };
+            },
+            onNotice: (message) => {
+              if (mirrorOf(message)) viaMirror = message;
+              this.download = { ...this.download, detail: message };
+            },
+          });
+          this.settings.verified[file.name] = file.sha256;
+          await this.writeSettings();
         }
-        await downloadFile(this.store, file, {
-          signal, transport: this.init.transport, retryWaits: this.init.retryWaits, route,
-          onPhase: (phase) => { this.download.phase = phase; },
-          onProgress: (bytes) => {
-            const now = Math.min(total, received + bytes);
-            // Bytes arriving again end a retry's notice.
-            this.download = { ...this.download, bytes_received: now, detail: now > this.download.bytes_received ? viaMirror : this.download.detail };
-          },
-          onNotice: (message) => {
-            if (mirrorOf(message)) viaMirror = message;
-            this.download = { ...this.download, detail: message };
-          },
-        });
-        this.settings.verified[file.name] = file.sha256;
-        await this.writeSettings();
         received += file.size_bytes;
         this.download = { ...this.download, bytes_received: received };
-        await this.refreshStorage();
+        if (!cached) await this.refreshStorage();
+        if (file === config) {
+          const cfg: DetectorConfig = await this.modelJson(this.pin, "backbone/config.json");
+          if (cfg.model_type === "qwen3_5_text") checkQwenMemory(cfg.layer_types, memoryGiB);
+        }
       }
       this.download = { ...this.download, status: "completed", phase: "complete", bytes_received: total, file: null, detail: null };
       this.settings.download_pending = false;
@@ -349,7 +370,7 @@ export class Engine {
       this.settings.download_pending = false;
       this.settings.download_failed = true;
       this.settings.download_error = message;
-      this.error = { code: "download_failed", message };
+      this.error = modelError("download_failed", message);
       this.state = "error";
       await this.writeSettings().catch(() => {});
       if(await this.restoreRelease()) this.startRuntime();
@@ -457,6 +478,7 @@ export class Engine {
     let modelFailed = false;
     let fallbackNext = false;
     this.loading = (async () => {
+      this.init.onModelLoad?.(true);
       try {
         const files = new Map(this.pin.files.map((f) => [f.name, f]));
         const entryFor = (path:string) => this.pin.files.find(f=>f.path===path)!;
@@ -466,7 +488,7 @@ export class Engine {
         ]);
         const lid = new FastText(lidBytes);
         // Tokenizer offsets and extraction order affect sentence labels in cached verdicts.
-        const version = release ? release.revision+"-crf4" : this.modelVersion(files, bytes, lidBytes);
+        const version = release ? release.revision+(fittedRelease(release.release)?"-crf4-fit040":"-crf4") : this.modelVersion(files, bytes, lidBytes);
         const entry = release ? entryFor("backbone/model.safetensors") : files.get(modelFileName(this.tier))!;
         let session: LoadedSession | null = null;
         let lastError: unknown = null;
@@ -545,8 +567,9 @@ export class Engine {
         this.runtimeState = "error";
         this.runtimeError = asText(error);
         if (this.state === "loading" || this.state === "ready") this.state = "error";
-        this.error = { code: "not_ready", message: this.runtimeError };
+        this.error = modelError("not_ready", this.runtimeError);
       } finally {
+        this.init.onModelLoad?.(false);
         this.loading = null;
         if (this.loadAbort === abort) this.loadAbort = null;
         if (fallbackNext && !this.closed) this.beginDownload();
@@ -619,17 +642,22 @@ export class Engine {
   }
 
   /** runtime_controller.wake_and_wait: an idle engine loads again; a score waits for it, bounded. */
-  private async wakeAndWait(): Promise<void> {
+  private async wakeAndWait(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     if (this.loaded) return;
     if (this.state !== "idle" && this.state !== "loading") throw new EngineError("not_ready", "The local engine is not ready; open component settings", 503);
     if (this.state === "idle") { this.state = "loading"; }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<"timeout">(resolve => {
-      timer = setTimeout(() => resolve("timeout"), this.init.wakeTimeoutMs ?? WAKE_TIMEOUT_MS);
-    });
-    const result = await Promise.race([this.load(), timeout]).finally(() => clearTimeout(timer));
-    if (result === "timeout" || !this.loaded) {
-      throw new EngineError("not_ready", "The idle engine is still loading or was stopped; retry when it is ready", 503);
+    const wait = Promise.withResolvers<"timeout">();
+    const cancel = () => wait.reject(signal?.reason);
+    const timer = setTimeout(() => wait.resolve("timeout"), this.init.wakeTimeoutMs ?? WAKE_TIMEOUT_MS);
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      const result = await Promise.race([this.load(), wait.promise]);
+      if (result === "timeout" || !this.loaded)
+        throw new EngineError("not_ready", "The idle engine is still loading or was stopped; retry when it is ready", 503);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
     }
   }
 
@@ -691,7 +719,7 @@ export class Engine {
 
   // ---- operations -----------------------------------------------------------------------------
 
-  async handle(op: EngineOperation, payload: Record<string, unknown>, signal?: AbortSignal, onPass?: () => void): Promise<{ status: number; data: unknown }> {
+  async handle(op: EngineOperation, payload: Record<string, unknown>, signal?: AbortSignal, onPass?: (running: boolean) => void): Promise<{ status: number; data: unknown }> {
     await this.start();
     switch (op) {
       case "status":
@@ -732,10 +760,14 @@ export class Engine {
         const { texts } = parseTokensPayload(payload);
         const { tokenizer, meta } = await this.countingTools();
         if (!meta) return { status: 200, data: countTokens(tokenizer, texts) };
-        const clean = texts.map(normalizeDetector);
+        const filter = fittedRelease(meta.release_id) ? await import("../fitted/filter") : null;
+        const clean = texts.map(t => filter ? filter.countingInputs(t) : [normalizeDetector(t)]);
+        const count = (inputs: string[], prefix: string) =>
+          inputs.reduce((total,text)=> total+(text ? tokenizer.encode(prefix+text,false).length : 0),0);
+
         return { status: 200, data: {
-          alone: clean.map(t => tokenizer.encode(t, false).length),
-          following: clean.map(t => t ? tokenizer.encode(" " + t, false).length : 0),
+          alone: clean.map(inputs => count(inputs,"")),
+          following: clean.map(inputs => count(inputs," ")),
           window: meta.window,
         } };
       }
@@ -743,7 +775,7 @@ export class Engine {
         const { priority = "viewport" } = payload;
         if (priority !== "viewport" && priority !== "near" && priority !== "background")
           throw new EngineError("invalid_request", "Invalid score priority", 422);
-        return { status: 200, data: await this.score(parseScorePayload(payload).blocks, priority, signal, onPass) };
+        return { status: 200, data: await this.score(parseScorePayload(payload,fittedRelease(this.pin.release?.release)).blocks, priority, signal, onPass) };
       }
       case "warm":
         // A page the engine will read is opening (lib/backend/warmup.ts): a model let go while
@@ -802,6 +834,7 @@ export class Engine {
       }
       case "engine.resume": {
         checkPayloadKeys(payload);
+        this.retriedGpu = false;
         if (this.cannotRun) return { status: 200, data: this.status() };
         if (this.init.gpuOnly) {
           this.candidates = await this.probeFor(this.tier);
@@ -915,7 +948,7 @@ export class Engine {
     return { tokenizer: this.loaded!.tokenizer, meta: this.loaded!.detector?.meta };
   }
 
-  private async score(blocks: Array<{ id: string; text: string }>, priority: ScanPriority, signal?: AbortSignal, onPass?: () => void) {
+  private async score(blocks: Array<{ id: string; text: string }>, priority: ScanPriority, signal?: AbortSignal, onPass?: (running: boolean) => void) {
     if (this.releasing || this.closed || this.settings.engine_stopped || this.operation?.status === "running")
       throw new EngineError("not_ready", "The engine is stopped or stopping", 503);
     if (this.pendingScores >= MAX_PENDING_SCORES) throw new EngineError("busy", "Too many pending score requests", 409);
@@ -924,52 +957,74 @@ export class Engine {
       if (generation !== this.scoreGeneration) throw new EngineError("cancelled", "The model was stopped or changed", 409);
       signal?.throwIfAborted();
     };
-    const beforePass = async () => {
-      if (signal) await yieldToMessages();
+    const pass = <T>(work: () => Promise<T>) => this.passes.run(priority, async () => {
       check();
-    };
-    const pass = <T>(work: () => Promise<T>) =>
-      this.passes.run(priority, () => { check(); return work(); }, !!signal);
+      onPass?.(true);
+      const session = this.loaded!.session;
+      try {
+        if (session.gpuLost) throw new Error("GPU device lost");
+        const result = await work();
+        if (session.gpuLost) throw new Error("GPU device lost");
+        return result;
+      } catch (error) {
+        if (session.device !== "webgpu" || generation !== this.scoreGeneration || signal?.aborted ||
+            !(session.gpuLost || /device[ _-]*(?:(?:is|was|has been) )?lost/i.test(asText(error)))) throw error;
+        // Retire all work using this session. releaseModel waits for this pass too.
+        const candidate = session.info.candidate;
+        if (!this.init.gpuOnly || this.retriedGpu) {
+          candidate.available = false;
+          candidate.reason = "GPU device lost";
+        }
+        this.retriedGpu = true;
+        this.state = "loading";
+        this.runtimeState = "loading";
+        const released = this.releaseModel();
+        const next = this.scoreGeneration;
+        void released.then(() => {
+          if (next === this.scoreGeneration && this.state === "loading" && !this.gpuUnavailable()) this.startRuntime();
+        });
+        throw new EngineError("not_ready", "GPU device lost. The engine is recovering.", 503);
+      } finally { onPass?.(false); }
+    }, signal);
     const turn = Promise.resolve().then(async () => {
       check();
-      await this.wakeAndWait();
+      await this.wakeAndWait(signal);
       check();
       const loaded = this.loaded!;
       this.lastActivity = this.now();
       // engine.score_with_engine: the language gate first, then one scoring pass over what passed it.
-      const todo: Array<{ id: string; text: string; lang: string; prob: number }> = [];
+      const todo: Array<{ id: string; text: string; lang: string; prob: number; prepared?: Prepared }> = [];
       const results = new Map<string, ScoreResult>();
+      const filter = loaded.detector && fittedRelease(this.pin.release?.release) ? await import("../fitted/filter") : null;
       for (const block of blocks) {
-        if (loaded.detector && !enoughDetectorWords(block.text, loaded.detector.meta.min_words)) {
-          results.set(block.id,{id:block.id,bucket:0,probs:[1/3,1/3,1/3],score:0,tokens:0,truncated:false,insufficient:true});
+        const prepared = filter?.prepareFitted(block.text);
+        if (prepared ? !prepared.passages.length : loaded.detector && !enoughDetectorWords(block.text, loaded.detector.meta.min_words)) {
+          results.set(block.id,{id:block.id,bucket:0,probs:[1/3,1/3,1/3],score:0,tokens:0,truncated:false,insufficient:true,...(prepared && {preprocessing:prepared.info})});
           continue;
         }
         if (!block.text.trim()) continue;
-        const detected = loaded.lid.predict(block.text.replace(/\n/g, " ")) ?? { label: "und", prob: 0 };
+        const detected = prepared ? proseLanguage(prepared.passages.map(v=>v.text).join("\n\n"),(s,k)=>loaded.lid.predictMany(s,k)) : loaded.lid.predict(block.text.replace(/\n/g, " ")) ?? { label: "und", prob: 0 };
         if (!SUPPORTED_LANGUAGES.includes(detected.label)) {
           results.set(block.id, { id: block.id, bucket: 0, probs: new Array<number>(loaded.detector ? 3 : N_BUCKETS).fill(1 / (loaded.detector ? 3 : N_BUCKETS)), score: 0, tokens: 0, truncated: false,
-            lang: detected.label, lang_prob: pyRound(detected.prob, 3), unsupported: true });
+            lang: detected.label, unsupported: true, ...(prepared ? {preprocessing:prepared.info} : {lang_prob:pyRound(detected.prob,3)}) });
           continue;
         }
-        todo.push({ id: block.id, text: block.text, lang: detected.label, prob: detected.prob });
+        todo.push({ id: block.id, text: block.text, prepared, lang: detected.label, prob: detected.prob });
       }
       const detector = loaded.detector;
       const scored = detector ? await (async () => {
         const out = [];
-        const run = async (ids: number[]) => {
-          const heads = await pass(() => detector.session.heads(ids));
-          onPass?.();
-          return heads;
-        };
+        const run = (ids: number[]) => pass(() => detector.session.heads(ids));
         for (const block of todo) {
-          out.push(await detectorScore(block.text, loaded.tokenizer, detector.meta, detector.crf, run));
+          out.push(await detectorScore(block.text, loaded.tokenizer, detector.meta, detector.crf, run, block.prepared));
         }
         return out;
-      })() : todo.length ? await pass(() => scoreTexts(loaded.session, loaded.tokenizer, todo.map((b) => b.text), signal, beforePass)) : [];
+      })() : todo.length ? await scoreTexts(loaded.session, loaded.tokenizer, todo.map((b) => b.text), signal, pass) : [];
       check();
+      if (todo.length && loaded.session.device === "webgpu") this.retriedGpu = false;
       todo.forEach((block, i) => {
         const r = scored[i]!; // one result per text, in order (scoreTexts)
-        results.set(block.id, { id: block.id, ...r, lang: block.lang, lang_prob: pyRound(block.prob, 3) });
+        results.set(block.id, { id: block.id, ...r, lang: block.lang, ...(!block.prepared && {lang_prob:pyRound(block.prob,3)}) });
       });
       this.lastActivity = this.now();
       return {

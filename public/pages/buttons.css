@@ -1,0 +1,26 @@
+/* Paint inside the native hit box. Variant colours, keyboard focus and clicks
+   still belong to the button itself, including the space above and below the label. */
+.btn { min-block-size: var(--control-height, 32px); }
+@media (pointer: coarse) {
+  :is(button, a).btn { min-block-size: max(44px, var(--control-height, 32px)); }
+  /* The extra 12px for touch surrounds the visible control equally on both sides. */
+  :root { --button-inset-block: 10px; }
+}
+@media (forced-colors: none) {
+  :is(button, a):is(.btn, .text-action, .disclosure-action, .step-toggle) {
+    box-sizing: border-box;
+    background-clip: padding-box;
+    border: solid transparent;
+    border-width: var(--button-inset-block, 4px) 1px;
+    border-radius: calc(var(--radius, 5px) + 1px) / calc(var(--radius, 5px) + var(--button-inset-block, 4px));
+  }
+  .btn[data-variant="outline"] { position: relative; }
+  .btn[data-variant="outline"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--button-outline, var(--input));
+    border-radius: var(--radius);
+    pointer-events: none;
+  }
+}

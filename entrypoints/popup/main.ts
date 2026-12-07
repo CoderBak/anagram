@@ -37,7 +37,7 @@ import { decide } from "../../lib/device";
 import { readDeviceInputs } from "../../lib/ui/deviceInputs";
 import { timeLeft } from "../../lib/ui/size";
 import { detectDocsPage } from "../../lib/docs";
-import { commentHost } from "../../lib/access/commentFrames";
+import { isCommentOrigin } from "../../lib/access/commentFrames";
 import { sendTabControl } from "../../lib/messaging/tabControl";
 import type { PageReport } from "../../lib/capture/pageReport";
 import { mountReport } from "./report";
@@ -74,8 +74,7 @@ const paintReport = mountReport(reportEl, {
   jump: (documentId, id) => { noteUi("jump"); void runPageControl({ action: ACTIONS.JUMP_TO_RESULT, documentId, id }); },
   page: (next) => { offset = next; void refreshStatus(currentTab?.id); },
   allow: (origin) => {
-    void browser.tabs.create({ url: `${browser.runtime.getURL("/options.html")}#comments=${encodeURIComponent(commentHost(origin))}` });
-    window.close();
+    if (isCommentOrigin(origin)) void requestAccess([origin]).then(() => refreshStatus(currentTab?.id));
   },
 });
 
@@ -206,7 +205,7 @@ function paint(): void {
       statusEl.textContent = setup.state === "downloading" ? (left === null ? t("popupSetupDownloading", setup.percent) : t("popupSetupDownloadingLeft", setup.percent, timeLeft(left)))
         : setup.state === "paused" ? t("popupSetupPaused", setup.percent)
         : setup.state === "failed" ? t(SETUP_FAILURE[setup.failure ?? "other"])
-        : setup.state === "error" ? t(setup.problem === "device" ? "popupEngineCannotRun" : "popupEngineLoadFailed")
+        : setup.state === "error" ? t(setup.problem === "memory" ? "detectorNeedsMemory" : setup.problem === "device" ? "popupEngineCannotRun" : "popupEngineLoadFailed")
         : t(setup.state === "loading" ? "engineLoading" : "popupSetupNeeded");
       break;
     }
@@ -281,7 +280,7 @@ const SETUP_FAILURE: Record<NonNullable<EngineSetup["failure"]>, MessageKey> = {
 /** The setup button's words: start it, watch it, carry on with it, or see why the model did
  *  not start (the setup page says what to do, and has Retry). */
 function setupLabel(setup: EngineSetup): MessageKey {
-  if (setup.state === "error") return "engineSeeWhy";
+  if (setup.state === "error") return setup.problem === "memory" ? "setupModelOptions" : "engineSeeWhy";
   return setup.state === "needed" ? "engineSetUp" : setup.state === "downloading" || setup.state === "loading" ? "engineShowProgress" : "engineContinueSetup";
 }
 
@@ -516,8 +515,8 @@ async function init(): Promise<void> {
         void refreshBackend(true);
         return;
       case "setup":
-        // The setup page, where the download is started and followed.
-        void browser.tabs.create({ url: browser.runtime.getURL("/onboarding.html") });
+        const target = facts.setup?.problem === "memory" ? "#installedDetector" : "";
+        void browser.tabs.create({ url: browser.runtime.getURL("/onboarding.html") + target });
         window.close();
         return;
       case "rescan":

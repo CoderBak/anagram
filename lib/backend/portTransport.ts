@@ -16,10 +16,11 @@
 // no batch answered in between, the engine is given up on: scoring is refused without
 // starting it until retry().
 //
-// Queue deadlines begin at admission. An updated native host can also admit a viewport
-// request alongside a background one. Both engines run only one model pass at a time.
+// Waiting for a turn does not consume the model's execution budget. An updated native host
+// can also admit a viewport request alongside a background one. Only one model pass runs at a time.
 import { MAX_NATIVE_BYTES, isRecord, parseNativeReply, type NativeOperation, type NativePayload, type NativeReply } from "./nativeProtocol";
 import { NativeTransportError, RECONNECT_MS, type EngineTransport } from "./transport";
+import { nextPassIndex, PRIORITY } from "../inferencePriority";
 
 export const CRASH_LIMIT = 4;
 export const CRASH_WINDOW_MS = 120_000;
@@ -29,17 +30,17 @@ export const RESTART_BACKOFF_MS = 250;
  *  often, for at most this long, and what waits for it is sent once it has. */
 const RESTART_POLL_MS = 250;
 const RESTART_WAIT_MS = 60_000;
+/** Let a timed-out native score return or acknowledge cancellation before replacing its port. */
+const CANCEL_GRACE_MS = 5000;
 /** Reads: asking one twice changes nothing, so what died with its engine is asked again. */
 const REPLAYABLE = new Set<NativeOperation>(["score", "tokens", "health", "status", "runtime"]);
 /** What is refused once the engine was given up on. Setup and Settings still reach it. */
 const ENGINE_WORK = new Set<NativeOperation>(["score", "tokens", "health"]);
-/** What an engine works through one at a time, in the order it came, each op a lane of its
- *  own (counting tokens never waits behind a score batch). */
+/** Score and token requests have independent lanes so counting never waits behind a score. */
 const LANES = new Set<NativeOperation>(["score", "tokens"]);
 
-/** A place in a lane, including native scores awaiting dispatch. `timer` runs only for a
- *  cancelled request whose turn it is, which nobody waits for but the requests behind it. */
-interface Turn { id: string; timeout: number; timer?: ReturnType<typeof setTimeout> }
+/** A place in a lane. Its timer covers a posted request after its caller cancels or times out. */
+interface Turn { id: string; rank: number; timeout: number; timer?: ReturnType<typeof setTimeout> }
 
 export interface NativePort {
   postMessage(message: unknown): void;
@@ -86,11 +87,12 @@ export class PortTransport implements EngineTransport {
   /** The current port has answered something: its engine was running, not failing to start. */
   private answered = false;
   private nativePasses = false;
+  private nativeTurns = 0;
   private expedited: string | null = null;
   /** What the current engine was given and has not answered, whether or not anybody still
    *  waits for it (a cancelled batch is still being worked on). */
   private working = new Set<string>();
-  /** Each lane's requests on the current connection, in arrival order. */
+  /** The head owns a turn. Waiting requests retain arrival order until selected. */
   private lanes = new Map<NativeOperation, Turn[]>();
   private pending = new Map<string, Pending>();
   private sequence = 0;
@@ -125,6 +127,7 @@ export class PortTransport implements EngineTransport {
     this.port = port;
     this.answered = false;
     this.nativePasses = false;
+    this.nativeTurns = 0;
     this.expedited = null;
     this.working.clear();
     this.clearLanes();
@@ -178,12 +181,13 @@ export class PortTransport implements EngineTransport {
    *  it worked, or while work waited for it to load, crashed; any other close means it is
    *  not there (not installed, stopped, failing to start), which the next request after
    *  RECONNECT_MS finds out again. */
-  private lost(port: NativePort, message: string): void {
+  private lost(port: NativePort, message: string, stalled = false): void {
     if (this.port !== port) return;
     this.port = null;
     this.clearLanes();
-    const outstanding = this.working.size > 0 || [...this.pending.values()].some((request) => request.port === null);
-    if (this.answered && outstanding) { this.crashed(port); return; }
+    const outstanding = stalled ? this.pending.size > 0 :
+      this.working.size > 0 || [...this.pending.values()].some((request) => request.port === null);
+    if ((this.answered || stalled) && outstanding) { this.crashed(port); return; }
     this.stopRestart();
     this.connectionError = message;
     this.retryAt = Date.now() + RECONNECT_MS;
@@ -287,10 +291,11 @@ export class PortTransport implements EngineTransport {
       const target = port ?? (this.restarting ? null : this.connectPort());
       return new Promise((resolve, reject) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let deadline = 0;
         let timerVersion = 0;
         const abort = () => {
           settle(new NativeTransportError("cancelled", "Request cancelled"));
-          if (request.port) this.keepTurn(id);
+          if (request.port) this.keepTurn(id, deadline);
           else this.passTurn(id);
         };
         const disarm = () => { timerVersion++; clearTimeout(timer); };
@@ -306,10 +311,11 @@ export class PortTransport implements EngineTransport {
           }
         };
         const began = Date.now();
-        /** Out of time: the engine may still be at it, but the next in its lane starts its own. */
-        const expire = () => { settle(new NativeTransportError("native_timeout", "Local component did not answer in time")); this.passTurn(id); };
+        /** Release the caller at its deadline. The host may still own the active model pass. */
+        const expire = () => { settle(new NativeTransportError("native_timeout", "Local component did not answer in time")); this.expireTurn(id); };
         const arm = () => {
           disarm();
+          deadline = Date.now() + timeout;
           const version = timerVersion;
           timer = setTimeout(() => {
             const wait = this.messages.loadWaitMs;
@@ -354,7 +360,9 @@ export class PortTransport implements EngineTransport {
         return;
       }
       this.lanes.set(request.op, lane);
-      lane.push({id: request.message.id, timeout: request.timeout});
+      const priority = request.message.payload.priority;
+      const rank = PRIORITY[priority === "background" || priority === "near" ? priority : "viewport"];
+      lane.push({id: request.message.id, timeout: request.timeout, rank});
       if (limit && lane.length > 1) { this.expediteViewport(lane); return; }
     }
     this.send(port, request, !lane || lane.length === 1);
@@ -376,6 +384,7 @@ export class PortTransport implements EngineTransport {
   }
 
   private send(port: NativePort, request: Pending, startTimer: boolean): void {
+    if (request.op === "score" && this.messages.scoreQueueLimit) this.nativeTurns++;
     request.port = port;
     this.working.add(request.message.id);
     if (startTimer) request.arm();
@@ -404,22 +413,41 @@ export class PortTransport implements EngineTransport {
   /** The head of `lane` is what the engine works on now: its timeout starts. A request
    *  cancelled meanwhile is still worked on, and keeps the lane's time for it. */
   private startTurn(lane: Turn[]): void {
+    if (lane.length && this.messages.scoreQueueLimit && lane === this.lanes.get("score")) {
+      // The second handler may already be running a viewport score. It keeps its original timer.
+      const active = this.expedited;
+      const index = active ? lane.findIndex(turn => turn.id === active) : nextPassIndex(lane, this.nativeTurns);
+      if (index > 0) lane.unshift(lane.splice(index, 1)[0]!);
+      if (active && index >= 0) { this.expedited = null; return; }
+    }
     const head = lane[0];
     if (!head) return;
     const request = this.pending.get(head.id);
     if (request?.port) request.arm();
     else if (request && this.port) this.send(this.port, request, true);
-    else if (head.timer === undefined) head.timer = setTimeout(() => this.passTurn(head.id), head.timeout);
+    else if (head.timer === undefined) head.timer = setTimeout(() => this.expireTurn(head.id), head.timeout);
   }
 
-  /** A cancelled request leaves `pending` but not its lane: the engine has it. If it was the
-   *  one being worked on, the lane times it from here. */
-  private keepTurn(id: string): void {
+  /** Keep the active request's deadline after its caller leaves. */
+  private keepTurn(id: string, deadline: number): void {
     for (const lane of this.lanes.values()) {
       const turn = lane.find(t => t.id === id);
       if (turn && (lane[0] === turn || this.expedited === id) && turn.timer === undefined)
-        turn.timer = setTimeout(() => this.passTurn(id), turn.timeout);
+        turn.timer = setTimeout(() => this.expireTurn(id), Math.max(0, deadline - Date.now()));
     }
+  }
+
+  private expireTurn(id: string): void {
+    const port = this.port;
+    const turn = this.messages.scoreQueueLimit && this.lanes.get("score")?.find(item => item.id === id);
+    if (!port || !turn || !this.working.has(id)) { this.passTurn(id); return; }
+    // Sending the next batch to a blocked native process would just consume its timeout too.
+    // A real reply, including a cancellation acknowledgement for the original score, clears this timer.
+    turn.timer = setTimeout(() => {
+      if (this.port !== port || !this.working.has(id)) return;
+      this.lost(port, "The local engine did not finish its timed-out score", true);
+      try { port.disconnect(); } catch { /* already closed */ }
+    }, CANCEL_GRACE_MS);
   }
 
   private clearLanes(): void {

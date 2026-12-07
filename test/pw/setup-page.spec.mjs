@@ -31,6 +31,20 @@ async function openScripted(extension, path, state, options = {}, viewport = { w
 }
 
 test.describe("the setup page", () => {
+  test("a new reader can discover statistics before setup and choose whether to save", async ({ extension }) => {
+    const setup = await openScripted(extension, "onboarding.html", "needed", {}, { width: 320, height: 640 });
+    const link = setup.getByRole("link", { name: "Reading statistics" });
+    await expect(link).toBeInViewport();
+    await expect(link).toHaveAccessibleDescription("Save daily totals on this device.");
+    await link.focus();
+    await setup.keyboard.press("Enter");
+    await expect(setup).toHaveURL(extension.url("stats.html"));
+    await expect(setup.getByRole("heading", { name: "Reading history is off" })).toBeVisible();
+    await expect(setup.getByRole("button", { name: "Start saving" })).toBeVisible();
+    await setup.goBack();
+    await expect(link).toBeInViewport();
+  });
+
   test("a pending extension update is visible above setup and settings with the in-browser engine", async ({ extension, storage }) => {
     const setup = await openScripted(extension, "onboarding.html", "ready_gpu");
     await expect(setup.locator("#engineCard")).toHaveClass(/done/);
@@ -45,19 +59,21 @@ test.describe("the setup page", () => {
     await expect(settings.locator("#extensionUpdate")).toBeHidden();
     await expect(notice).toBeHidden();
   });
-  test.use({ build: device("apple-silicon"), launch: { args: [NO_MODEL_HOSTS] } });
+  test.use({ build: device("linux-cpu"), launch: { args: [NO_MODEL_HOSTS] } });
 
-  test("reading preferences stay visible during setup and follow edits in either tab", async ({ extension, storage }) => {
+  test("reading preferences open during setup and follow edits in either tab", async ({ extension, storage }) => {
     await storage.set({ flagFrom: "heavy", displayMode: "flagged", showHighlights: false, underlineScope: "all" });
     const setup = await openScripted(extension, "onboarding.html", "needed");
     const settings = await openScripted(extension, "options.html", "needed");
-    const flag = setup.getByLabel("Flag paragraphs", { exact: true });
+    await setup.locator("#verdictCard summary").click();
+    const flag = setup.getByLabel("Flag", { exact: true });
     await expect(flag).toBeVisible();
     await expect(flag).toHaveValue("ai");
     await expect(setup.getByLabel("Score labels")).toHaveValue("flagged");
     await expect(setup.getByLabel("Underlines")).toHaveValue("off");
     await flag.selectOption("light");
-    await expect(settings.getByLabel("Flag paragraphs", { exact: true })).toHaveValue("light");
+    await expect.poll(() => storage.get(["flagFrom", "detectorFlagFrom"])).toEqual({flagFrom: "heavy", detectorFlagFrom: "light"});
+    await expect(settings.getByLabel("Flag", { exact: true })).toHaveValue("light");
     await settings.getByLabel("Score labels").selectOption("all");
     await expect(setup.getByLabel("Score labels")).toHaveValue("all");
     await setup.getByLabel("Underlines").selectOption("flagged");
@@ -73,6 +89,7 @@ test.describe("the setup page", () => {
     const setup = await openScripted(extension, "onboarding.html", "needed");
     const button = setup.locator("#component-primary");
     await expect(button).toBeVisible();
+    await setup.locator("#verdictCard summary").click();
     for (const width of [960, 640, 390, 320]) {
       await setup.setViewportSize({ width, height: 900 });
       const status = await setup.locator(".component-status").boundingBox();
@@ -132,7 +149,7 @@ test.describe("the setup page", () => {
         numbers: [...document.querySelectorAll(".step .num")].map((n) => n.textContent.trim()),
         // Every permission control lives in the second step.
         inWhere: ["site-access", "autoOpenPdfs", "local-pdfs"].map((id) => at("whereCard").contains(at(id))),
-        folds: document.querySelectorAll("details").length,
+        openOptions: document.querySelectorAll("details.setup-options[open]").length,
         done: [...document.querySelectorAll(".step")].map((s) => s.classList.contains("done")),
       };
     });
@@ -141,7 +158,7 @@ test.describe("the setup page", () => {
     await expect(page.locator("#whereTitle")).toContainText("optional");
     expect(order.numbers).toEqual(["1", "2", "3"]);
     expect(order.inWhere, "site access and both PDF rows are in the second step").toEqual([true, true, true]);
-    expect(order.folds, "no collapsed fold anywhere").toBe(0);
+    expect(order.openOptions, "optional settings start collapsed").toBe(0);
     // The test build may read every site; no engine is set up and nothing is pinned.
     expect(order.done).toEqual([false, true, false]);
     // One step open at a time, the first not done; a header opens or closes its own, which stays so.
@@ -176,12 +193,13 @@ test.describe("the setup page", () => {
     await expect(page.locator("#engine-pick-inbrowser")).toBeVisible();
   });
 
-  test("the choice quotes no speed and no memory", async ({ extension }) => {
+  test("the CPU choice explains the local option without quoting a hardware benchmark", async ({ extension }) => {
     const page = await openScripted(extension, "onboarding.html", "needed", { engine: null });
     await painted(page);
     await page.locator("#engine-pick-inbrowser").waitFor();
     const text = await page.locator("#engineCard").innerText();
-    expect(text, "no ms, no GB of memory, no comparison").not.toMatch(/\bms\b|memory|faster|slower|M4/i);
+    expect(text).toContain("Run on your CPU with a one-time Terminal install.");
+    expect(text).not.toMatch(/\d+\s*ms\b|M4/i);
     expect(await page.locator(".engine-cost").count()).toBe(0);
     expect(await page.locator(".engine-choice .engine-note:visible").count(), "the M4 note is gone").toBe(0);
   });
@@ -192,7 +210,7 @@ test.describe("the setup page", () => {
       await painted(page);
       await expect(page.locator(".engine-keepopen")).toHaveCount(1);
       expect(await page.locator(".engine-keepopen").isVisible()).toBe(shown);
-      if (shown) await expect(page.locator(".engine-keepopen")).toHaveText("You can close this page while the browser downloads the model.");
+      if (shown) await expect(page.locator(".engine-keepopen")).toHaveText("You can close this tab. Keep the browser open until the download finishes.");
     });
   }
 
@@ -410,6 +428,7 @@ test.describe("first download with several detector releases", () => {
       };
     }, { recommended: release, other });
     await page.goto(extension.url("onboarding.html"));
+    await page.getByText("Model options", { exact: true }).click();
     const row = page.locator(".setup-model");
     await expect(row.getByRole("status")).toHaveText("Checking releases…");
     await expect(row.getByRole("status")).toBeVisible();
@@ -444,19 +463,47 @@ test.describe("first download with several detector releases", () => {
       };
     }, {recommended:release, smaller});
     await page.goto(extension.url("onboarding.html"));
+    await page.getByText("Model options", {exact:true}).click();
     const select = page.getByLabel("Detector", {exact:true}).filter({visible:true});
     await expect(select).toHaveValue(release.revision);
-    await expect(select.locator("selectedcontent")).toHaveText(`Recommended (${release.release})`);
+    await expect(select.locator("selectedcontent")).toHaveText("Recommended (Ettin 400M · 2026-11-14)");
     const files = page.locator(".setup-model").getByRole("link", { name: "View on Hugging Face" });
     await expect(files).toHaveAttribute("href", `https://huggingface.co/${release.repository}/tree/${release.revision}`);
-    await expect(page.locator("#engine-pick-inbrowser")).toContainText("1.6 GB");
+    await expect(page.locator("#setup-download-size")).toHaveText("1.6 GB");
     await select.selectOption(smaller.revision);
-    await expect(select.locator("selectedcontent")).toHaveText(smaller.release);
+    await expect(select.locator("selectedcontent")).toHaveText("200M · 2026-12-01");
     await expect(files).toHaveAttribute("href", `https://huggingface.co/${smaller.repository}/tree/${smaller.revision}`);
-    await expect(page.locator("#engine-pick-inbrowser")).toContainText("704 MB");
+    await expect(page.locator("#setup-download-size")).toHaveText("704 MB");
     expect(await page.evaluate(() => window.chosenRelease)).toBeUndefined();
     await page.locator("#engine-pick-inbrowser").click();
     expect(await page.evaluate(() => window.chosenRelease)).toEqual(smaller);
+  });
+});
+
+test.describe("model memory in Setup", () => {
+  test.use({ build: device("linux-4gb-f16"), launch: {args: [NO_MODEL_HOSTS]} });
+  test("a 4 GB GPU device can return to the smaller model before any download", async ({ extension }) => {
+    const page = await extension.context.newPage();
+    const qwen = {...release, revision: "b".repeat(40), release: "2026-11-28-0.8b-qwen3.5_research", minBrowserMemoryGiB: 8};
+    await page.addInitScript(({recommended, qwen}) => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = (msg, ...args) => {
+        if (msg.action === "detectorCatalog") return Promise.resolve({ok: true, value: msg.setup
+          ? {choices:[recommended,qwen], recommended, listed:true} : qwen});
+        if (msg.action === "setEngine") window.started = true;
+        return send(msg, ...args);
+      };
+    }, {recommended:release, qwen});
+    await page.goto(extension.url("onboarding.html"));
+    await page.getByText("Model options", {exact:true}).click();
+    const models = page.locator("#setup-model");
+    await models.selectOption(qwen.revision);
+    await expect(models.locator("option:checked")).toHaveText("Qwen 3.5 0.8B · 2026-11-28");
+    await expect(page.getByText("Choose a smaller model. This one needs more memory.", {exact:true})).toBeVisible();
+    await expect(page.locator("#engine-pick-inbrowser")).toBeHidden();
+    expect(await page.evaluate(() => window.started)).toBeUndefined();
+    await models.selectOption(release.revision);
+    await expect(page.locator("#engine-pick-inbrowser")).toBeVisible();
   });
 });
 
@@ -476,6 +523,23 @@ test.describe("the popup", () => {
       }
       await page.close();
     }
+  });
+
+  test("a model that needs more memory points to the model picker", async ({extension}) => {
+    const message = "Choose a smaller model. This one needs more memory.";
+    const setup = await openScripted(extension, "onboarding.html", "detector_memory");
+    await expect(setup.getByRole("alert").filter({hasText: message})).toBeVisible();
+    await expect(setup.locator("#componentSettings").getByRole("button", {name: "Retry"})).toHaveCount(0);
+    const picker = setup.locator("#installedDetector");
+    await picker.getByRole("combobox").selectOption(release.release + "@" + release.revision);
+    await expect(picker.getByRole("button", {name: /^Download/})).toBeEnabled();
+    expect(await setup.evaluate(() => window.__engineOps)).not.toContain("models.select");
+    const popup = await openScripted(extension, "popup.html", "detector_memory", {}, {width: 360, height: 600});
+    await expect(popup.locator("#status")).toHaveText(message);
+    await expect(popup.locator("#action")).toHaveText("Model options");
+    const opened = extension.context.waitForEvent("page");
+    await popup.locator("#action").click();
+    await expect(await opened).toHaveURL(/onboarding\.html#installedDetector$/);
   });
 
   test("says why a downloaded model did not start, and offers the setup page that has Retry", async ({ extension }) => {
@@ -503,6 +567,8 @@ test.describe("the popup", () => {
     await expect(popup.locator("#analyzeText")).toHaveText("Analyze text");
     const pdfButton = await popup.locator("#openReader").boundingBox();
     const textButton = await popup.locator("#analyzeText").boundingBox();
+    const statsButton = await popup.getByRole("button", { name: "Statistics" }).boundingBox();
+    expect(statsButton.y).toBe(pdfButton.y);
     expect(textButton.y).toBe(pdfButton.y);
     expect(textButton.x).toBeGreaterThanOrEqual(pdfButton.x + pdfButton.width);
     expect(await popup.locator(".btn:visible:not([data-variant])").count(), "the new entries are secondary: at most one filled button").toBeLessThanOrEqual(1);

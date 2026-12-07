@@ -43,9 +43,58 @@ const selectionCard = (page) =>
     return {
       verdict: card.querySelector(".verdict")?.textContent ?? "",
       read: !!card.querySelector(".dist"),
+      wordCounts: [...card.querySelectorAll(".head .word-count")].map(el => el.textContent),
       rows: Object.fromEntries([...card.querySelectorAll(".row")].map((r) => [r.querySelector(".k")?.textContent, r.querySelector(".v")?.textContent])),
     };
   }, BADGE_SEL);
+
+test.describe("the three-class selection card", () => {
+  const first = "The library opened half an hour early on Saturday. Before the first ferry arrived our librarian spread a set of old postcards across the long oak table beside the window.";
+  const next = "By ten, the reading room was full of neighbors comparing the drawings with photographs they had brought from home, and the children had started their own map of the harbor.";
+  test.use({nativeFixtureOptions: {model: {id: "mixed", ver: "1", calibration: "anagram-detector/1"},
+    rules: [{contains: "library", result: {bucket: 1, score: .5, probs: [.5, 0, .5], sentenceLabels: [0, 0, 2]}}]}});
+  test("a mixed inline card shows its words when the reader turns underlines off", async ({page, pages, storage}) => {
+    const text = first + " " + next;
+    pages.serve({"/mixed-passage": PAGE("Harbor notes", "<article><p>" + text + "</p></article>")});
+    await page.goto(pages.url("/mixed-passage"));
+    await chipsSettle(page, 1);
+    const hit = page.locator(".hit-area");
+    await hit.focus();
+    await hit.press("Enter");
+    const card = page.getByRole("group", {name: "Passage verdict"});
+    await expect(card).toBeFocused();
+    await expect(card.locator(".excerpt")).toHaveCount(0);
+    await storage.set({showHighlights: false});
+    const summary = card.locator(".excerpt summary");
+    await expect(summary).toHaveText("Show marked text");
+    await expect(card.locator(".excerpt p")).toHaveCount(0);
+    await summary.focus();
+    await summary.press("Enter");
+    await expect(card.locator(".excerpt p")).toHaveText(text);
+    await expect(card.locator(".excerpt .b3")).toHaveText(next);
+    await storage.set({showHighlights: true});
+    await expect(card.locator(".excerpt")).toHaveCount(0);
+    await expect(card).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(hit).toBeFocused();
+  });
+
+  test("mixed selections can reveal the exact words and hide them again", async ({page, pages, tell}) => {
+    const text = first + " " + next;
+    pages.serve({"/mixed-selection": PAGE("Harbor notes", '<textarea id="draft">' + text + '</textarea>')});
+    await page.goto(pages.url("/mixed-selection"));
+    await analyzeSelection(page, tell);
+    const detail = page.locator(".excerpt");
+    await expect(detail.locator("summary")).toHaveText("Show marked text");
+    await expect(detail.locator("p")).toHaveCount(0);
+    await detail.locator("summary").click();
+    await expect(detail.locator(".b0").first()).toContainText("The library");
+    await expect(detail.locator(".b3")).toHaveText(next);
+    expect(await detail.locator("p").textContent()).toBe(text);
+    await detail.locator("summary").click();
+    await expect(detail.locator("p")).toBeHidden();
+  });
+});
 
 // The listener used to be attached after the await, so for as long as the host took the
 // button did nothing. The marker text sits in a <textarea>, so the only request it can make is
@@ -77,11 +126,13 @@ test("selection card: a long selection is analyzed whole, in overlapping passes 
   await analyzeSelection(page, tell);
   const whole = "selection card: a long selection is analyzed whole, in overlapping passes — the word count appears once";
   await expect.poll(async () => (await selectionCard(page))?.read, { message: whole }).toBe(true);
-  const { rows } = await selectionCard(page);
+  const { rows, wordCounts } = await selectionCard(page);
   const blocks = piecesOf(nativeHost.textsSince(mark), WINDOWED_TEXT);
   const note = `${whole}: ${JSON.stringify({ rows, blocks: blocks.map((t) => t.length) })}`;
   const passRow = Object.keys(rows).find((k) => /^Read in \d+ passes$/.test(k));
-  expect.soft(Number(rows["Words selected"]), note).toBeGreaterThan(600);
+  const segments = new Intl.Segmenter("en", { granularity: "word" }).segment(WINDOWED_TEXT);
+  const words = Array.from(segments).filter(segment => segment.isWordLike).length;
+  expect.soft(wordCounts, note).toEqual([`${words} words`]);
   expect.soft(rows["Words analyzed"], note).toBeUndefined();
   expect.soft(passRow, note).toBe(`Read in ${blocks.length} passes`);
   expect.soft(rows[passRow], note).toMatch(new RegExp(`^(\\.\\d\\d|1\\.0)(,\\s(\\.\\d\\d|1\\.0)){${blocks.length - 1}}$`));
@@ -183,7 +234,7 @@ test("dense text: counted tokens plan a dense paragraph into passes; one the eng
       if (!root?.querySelector(".card .head")) return null;
       return {
         rows: Object.fromEntries([...root.querySelectorAll(".card .row")].map((r) => [r.querySelector(".k").textContent, r.querySelector(".v").textContent])),
-        foot: root.querySelector(".card .foot").textContent,
+        foot: root.querySelector(".card > .foot")?.textContent ?? "",
       };
     }, { sel: BADGE_SEL, id });
   const dense = "dense text: counted tokens plan a dense paragraph into passes; one the engine still cuts is re-read in two halves, and says so";
@@ -263,7 +314,7 @@ keyboard("the toolbar menu lists the flagged paragraphs as buttons named with th
   const list = "the toolbar menu's flagged list: named buttons under a counting title, the count on the badge, Enter on a row jumps";
   await expect.poll(() => badgeOf(extension, page), { message: `${list} (the toolbar badge)` }).toBe("4");
   const menu = await popupOver(page);
-  await expect.poll(() => menuReport(menu), { message: list }).toMatchObject({ title: "Flagged passages (4/4)" });
+  await expect.poll(() => menuReport(menu), { message: list }).toMatchObject({ title: "4 flagged, 4 checked" });
   const shown = await menuReport(menu);
   expect.soft(shown.rows, list).toHaveLength(4);
   for (const row of shown.rows) expect.soft(row, `${list} (a row's name: verdict, score, text)`).toMatch(/^(Heavily edited|AI-generated), (0\.\d\d|1\.0): \S/);
@@ -274,7 +325,7 @@ keyboard("the toolbar menu lists the flagged paragraphs as buttons named with th
       buttons: [...(list?.querySelectorAll(".report-result") ?? [])].every((b) => b.tagName === "BUTTON" && b.tabIndex === 0),
     };
   });
-  expect.soft(named, `${list} (the list is named by its title, and every row is a button in the tab order)`).toEqual({ by: "Flagged passages (4/4)", buttons: true });
+  expect.soft(named, `${list} (the list is named by its title, and every row is a button in the tab order)`).toEqual({ by: "4 flagged, 4 checked", buttons: true });
   const at = await flaggedAt(page);
   await menu.locator(".report-result").nth(1).focus();
   // The row takes the reader there and the menu closes itself, at times before the key is let
@@ -284,7 +335,7 @@ keyboard("the toolbar menu lists the flagged paragraphs as buttons named with th
   await expect.poll(() => flashedAt(page), { message: `${list} (the second row lands on the second flagged paragraph)` }).toBe(at[1]);
 });
 
-keyboard("the browser sizes the toolbar popup to its report, including the expanded breakdown", async ({ keys: page, extension }) => {
+keyboard("the browser sizes the toolbar popup to its report, including its visible verdict counts", async ({ keys: page, extension }) => {
   const observer = await extension.context.newPage();
   await observer.goto(extension.url("options.html"));
   await page.bringToFront();
@@ -296,13 +347,10 @@ keyboard("the browser sizes the toolbar popup to its report, including the expan
     if (!popup?.document.querySelector(".report-result")) return null;
     const root = popup.document.documentElement;
     // Chromium may add a native vertical scrollbar outside the 300px content area.
-    return { width: root.getBoundingClientRect().width, height: popup.innerHeight, fits: root.scrollWidth <= root.clientWidth };
+    const counts = popup.document.querySelector("#pageReport .legend");
+    return { width: root.getBoundingClientRect().width, countsVisible: !!counts?.offsetHeight, fits: root.scrollWidth <= root.clientWidth };
   });
-  await expect.poll(layout).toMatchObject({ width: 300, fits: true });
-  const collapsed = await layout();
-  await observer.evaluate(() => chrome.extension.getViews({ type: "popup" })[0].document.querySelector("#pageReport summary").click());
-  await expect.poll(async () => (await layout())?.height).toBeGreaterThan(collapsed.height);
-  await expect.poll(layout).toMatchObject({ width: 300, fits: true });
+  await expect.poll(layout).toMatchObject({ width: 300, countsVisible: true, fits: true });
 });
 
 keyboard("next/prev-flagged walk the flagged paragraphs in document order and wrap around", async ({ keys: page, tell }) => {
@@ -348,24 +396,19 @@ keyboard("a flagged paragraph inserted above the others comes first in the toolb
 keyboard("the report's title says flagged out of read, with no coverage line on a page read whole, and no Copy report or Turn off button", async ({ keys: page }) => {
   const title = "the report's title says flagged out of read, with no coverage line on a page read whole, and no Copy report or Turn off button";
   const menu = await popupOver(page);
-  // Four flagged, every paragraph of the page read: "(4/4)". Nothing on the page is short.
-  await expect.poll(() => menuReport(menu), { message: title }).toMatchObject({ title: "Flagged passages (4/4)" });
-  const summary = menu.locator("#pageReport summary");
-  const legend = menu.locator("#pageReport .legend");
-  await expect(legend).toBeHidden();
-  await summary.focus();
-  await menu.keyboard.press("Enter");
+  // All four paragraphs were checked and flagged. Nothing on the page is short.
+  await expect.poll(() => menuReport(menu), { message: title }).toMatchObject({ title: "4 flagged, 4 checked" });
+  const legend = menu.getByRole("list", { name: "Passages by verdict" });
   await expect(legend).toBeVisible();
   const shown = await menuReport(menu);
   expect.soft(shown.notes, `${title} (nothing short: no coverage line)`).toEqual([]);
   expect.soft(shown.bands.reduce((a, n) => a + n, 0), `${title} (the four counts under the bar are what was read)`).toBe(4);
   expect.soft(await menu.locator("#pageReport").textContent(), title).not.toMatch(/Copy report|Turn off on/);
+  await menu.locator(".report-result").first().focus();
   await page.locator("#k4").evaluate((p) => p.remove());
-  await expect(menu.locator("#reportTitle")).toHaveText("Flagged passages (3/3)");
+  await expect(menu.locator("#reportTitle")).toHaveText("3 flagged, 3 checked");
   await expect(legend).toBeVisible();
-  await expect(summary).toBeFocused();
-  await menu.keyboard.press("Space");
-  await expect(legend).toBeHidden();
+  await expect(menu.locator(".report-result").first()).toBeFocused();
 });
 
 test("the report's coverage line: what was too short to score, and what was scored under 75 words is less reliable", async ({ page, pages }) => {
@@ -386,10 +429,8 @@ test("the report's coverage line: what was too short to score, and what was scor
   // Read: the 60-word and the 90-word paragraph. The 12-word one was not scored at all.
   await expect.poll(async () => (await menuReport(menu))?.bands.reduce((a, n) => a + n, 0), { message: cov }).toBe(2);
   const shown = await menuReport(menu);
-  expect.soft(shown.title, cov).toMatch(/^(Flagged passages \(\d\/2\)|Nothing flagged on this page\.)$/);
-  const coverage = menu.locator("details .report-coverage");
-  await expect(coverage).toBeHidden();
-  await menu.locator("#pageReport summary").click();
+  expect.soft(shown.title, cov).toMatch(/^(\d flagged, 2 checked|Nothing flagged on this page\.)$/);
+  const coverage = menu.locator("#pageReport .report-coverage").filter({ hasText: "1 too short" });
   await expect(coverage).toBeVisible();
   expect.soft(shown.notes, cov).toEqual(["1 too short, 1 under 75 words"]);
   expect.soft(shown.notes.join(" "), cov).not.toMatch(/\bread\b/);

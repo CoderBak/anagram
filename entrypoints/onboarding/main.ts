@@ -1,3 +1,4 @@
+import nativeRelease from "../../native-release.json";
 // Setup page, three numbered steps and how to read the marks: the engine and its model download
 // (the engine card decides which engine this device runs, or lets the person choose, and its
 // panel reports its own lifecycle, lib/ui/engineCard.ts), where Anagram reads, and keeping it in
@@ -82,10 +83,10 @@ mountEngineCard({
   // An engine that keeps dying is not done, whatever its last snapshot says.
   onUpdate: (engine, reply, crashed) => {
     installedDetector.hidden = reply?.kind !== "ok";
-    if (reply) updateDetector(reply);
+    if (reply) updateDetector(reply, engine);
     const ready = !crashed && engineReady(engine, reply);
     const native = engine === "native" && reply?.kind === "ok" ? reply.snapshot : null;
-    const update = native && componentUpdateOffered(native, browser.runtime.getManifest().version);
+    const update = native && componentUpdateOffered(native, nativeRelease.version);
     if (native?.operation?.name === "update" && !chosen.has(steps[0]!)) chosen.set(steps[0]!, true);
     done("engineCard", ready && !update);
     document.getElementById("tryParagraph")!.hidden = !ready;

@@ -11,6 +11,7 @@
 // Benchmarks, updates and uninstalling belong to the local engine and are not here.
 // The setup page keeps it to a status line and the bar; Settings' row (`settings`) says the
 // status in words and puts Delete model files and the idle unload beside the engine switch.
+import { showPageModal } from "./modal";
 import { engineManagement } from "./disclosure";
 import { browser } from "#imports";
 import { t, type MessageKey } from "../i18n";
@@ -127,6 +128,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
   const dialogActions = element("div", undefined, "component-actions");
   const keep = makeButton("buttonCancel", () => dialog.close(), "outline");
   const accept = makeButton("componentDeleteModels", () => { dialog.close(); if (confirming) run("models.delete"); }); accept.id = "engine-confirm";
+  keep.autofocus = true;
   dialogActions.append(keep, accept); dialog.append(dialogTitle, dialogText, dialogActions);
   const statusRow = element("div", undefined, "component-status-row");
   statusRow.append(summary);
@@ -170,7 +172,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     dialogText.textContent = what === "cancel" ? t("engineCancelConfirm", formatSize(bytes)) : t("engineDeleteConfirm", formatSize(bytes));
     keep.textContent = t(what === "cancel" ? "engineKeepDownloading" : "buttonCancel");
     accept.textContent = t(what === "cancel" ? "engineCancelDownload" : "componentDeleteModels");
-    dialog.showModal(); keep.focus();
+    showPageModal(dialog);
   }
 
   /** Set up, Resume and Retry: the room on disk first, then the download. */
@@ -227,7 +229,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
       case "paused": setPrimary("componentResumeDownload", download); break;
       case "failed": setPrimary("panelRetry", download); break;
       case "stopped": setPrimary("componentResume", () => run("engine.resume")); break;
-      case "error": if (snapshot?.error?.code === "cannot_run") setPrimary(null); else setPrimary("panelRetry", () => run("engine.resume")); break;
+      case "error": if (s.reason === "memory" || snapshot?.error?.code === "cannot_run") setPrimary(null); else setPrimary("panelRetry", () => run("engine.resume")); break;
       default: setPrimary(null);
     }
     // A running download can always be cancelled; a stopped one once it left bytes on disk.
@@ -298,11 +300,13 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     // The lighter model failed here and the full one does not fit: the setup page's "cannot run".
     if (!problem && s?.stage === "error" && snapshot?.error?.code === "cannot_run") problem = t("engineCannotRun");
     if (!problem && s?.stage === "error" && snapshot?.error?.code === "webgpu_unavailable") problem = t("safariWebGpuRequired");
+    const needsSmallerModel = s?.stage === "error" && s.reason === "memory";
+    if (!problem && needsSmallerModel) problem = t("detectorNeedsMemory");
     if (!problem && s) problem = failureText(s) || (s.stage === "error" ? t("engineLoadFailed") : "");
     if (!problem && !s && everConnected) problem = t("engineUnavailable");
     error.textContent = problem; error.hidden = !problem;
     details.textContent = actionDetail || (s?.stage === "failed" ? snapshot?.download.error ?? "" : s?.stage === "error" ? snapshot?.error?.message ?? "" : "");
-    details.hidden = !details.textContent;
+    details.hidden = !details.textContent || (needsSmallerModel && !actionDetail);
     paintButtons();
   }
 

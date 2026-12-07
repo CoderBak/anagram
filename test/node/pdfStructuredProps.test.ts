@@ -305,7 +305,9 @@ describe("structured reading of a hostile structure", () => {
     const items: PdfTextItem[] = Array.from({ length: 200_000 }, (_, i) => ({ str: "w", x: 72 + i * 5.5, y: 100, width: 5, height: 10, fontName: "f" }));
     const began = performance.now();
     const blocks = readReflowed([{ page: 1, width: 612, height: HEIGHT, items }]);
-    expect(blocks.length).toBeGreaterThan(0);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]!.text).toBe("w".repeat(items.length));
+    expect(blocks[0]!.runs).toHaveLength(items.length);
     // 2 s alone on a laptop, 10 s on a CI runner beside the other files: the bound is for a reflow
     // that grows with the square of the runs, which would take hours here.
     expect(performance.now() - began).toBeLessThan(30_000);

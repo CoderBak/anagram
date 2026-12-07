@@ -119,7 +119,8 @@ test("the Docs reading overlay re-reads the document in place, and a failed re-r
 });
 
 test("Analyze document follows the selected Docs tab and shows counts only after reading", async ({ context, page, tell }) => {
-  const baseUrl = "https://docs.google.com/document/d/ANAGRAMTABFIXTURE";
+  const baseUrl = "https://docs.google.com/document/u/1/d/ANAGRAMTABFIXTURE";
+  await context.route("https://docs.google.com/document/d/ANAGRAMTABFIXTURE/**", route => route.fulfill({status: 403, body: "Different account"}));
   const tabs = { "t.0": "FIRSTTAB", "t.second": "SECONDTAB", "t.nested": "NESTEDTAB" };
   const editor = `<html lang="en"><title>Tabbed document</title><canvas></canvas><div role="tree">
     <div id="chapter-container-t.0"><div role="treeitem" aria-label="Introduction"></div></div>

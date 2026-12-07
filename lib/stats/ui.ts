@@ -115,4 +115,44 @@ export function layerTable(idPrefix: string, onChange: (layers: Layers, hashed: 
   };
 }
 
-export { PRESET_IDS };
+/** Keep the everyday choices first in the native menu. Research levels are explicitly
+ * grouped and retain their original values for saved settings and export templates. */
+export function recordingOptions(dailyLabel = presetLabel("daily")): (HTMLOptionElement | HTMLOptGroupElement)[] {
+  const research = document.createElement("optgroup");
+  research.label = t("statsResearchOptions");
+  const options: HTMLOptionElement[] = [];
+  for (const id of PRESET_IDS) {
+    const option = new Option(id === "daily" ? dailyLabel : presetLabel(id), id);
+    if (id === "daily" || id === "pages") options.push(option);
+    else research.append(option);
+  }
+  return [...options, research];
+}
+
+/** Expanding the menu is a view preference. Only selecting an actual preset changes recording. */
+export function recordingMenu(select: HTMLSelectElement, initial: "daily" | "off", dailyLabel = presetLabel("daily")) {
+  let expanded = false;
+  let current: string = initial;
+  function show(value: string) {
+    current = value;
+    expanded ||= !["off", "daily", "pages"].includes(value);
+    const options = recordingOptions(dailyLabel);
+    select.replaceChildren(
+      ...(initial === "off" ? [new Option(presetLabel("off"), "off")] : []),
+      ...options.filter(option => expanded || option.tagName === "OPTION"),
+      ...(expanded ? [] : [new Option(t("statsResearchOptions") + "…", "research-options")]),
+      ...(value === "custom" ? [new Option(presetLabel("custom"), "custom")] : []),
+    );
+    select.value = value;
+  }
+  show(current);
+  select.addEventListener("change", event => {
+    if (select.value !== "research-options") { current = select.value; return; }
+    event.stopImmediatePropagation();
+    expanded = true;
+    show(current);
+    // Some browsers require another click after the native picker closes.
+    try { select.showPicker?.(); } catch { /* The expanded choices are available on the next open. */ }
+  });
+  return show;
+}

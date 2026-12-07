@@ -18,6 +18,8 @@ export const ENGINE_OPERATIONS = [
   "models.select", "models.download", "models.pause", "models.delete", "engine.stop", "engine.resume", "engine.settings", "warm",
 ] as const;
 export type EngineOperation = typeof ENGINE_OPERATIONS[number];
+/** Overall wait for browser engine initialization or a model that is still loading. */
+export const LOAD_WAIT_MS = 300_000;
 /** The name of the runtime port between the background and the offscreen document. */
 export const ENGINE_PORT = "anagram-engine";
 export const ENGINE_READY = "anagram-engine-ready";
@@ -27,7 +29,7 @@ export const ENGINE_FAILED = "anagram-engine-failed";
 export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 export const MAX_RESPONSE_BYTES = 1024 * 1024 - 1024;
 export const {
-  blocks: MAX_BLOCKS, text_chars: MAX_TEXT_CHARS, token_texts: MAX_TOKEN_TEXTS,
+  blocks: MAX_BLOCKS, text_chars: MAX_TEXT_CHARS, fitted_text_chars: MAX_FITTED_TEXT_CHARS, token_texts: MAX_TOKEN_TEXTS,
   token_chars: MAX_TOKEN_CHARS, id_chars: MAX_ID_CHARS,
 } = CONTRACT_LIMITS;
 const IDENTIFIER = /^[A-Za-z0-9_.:-]{1,96}$/;
@@ -73,7 +75,7 @@ function contractMajor(v: unknown): void {
 }
 
 /** engine.ScoreRequest: the blocks, with the model's limits, or a 422. */
-export function parseScorePayload(payload: Record<string, unknown>): ScorePayload {
+export function parseScorePayload(payload: Record<string, unknown>, fitted=false): ScorePayload {
   contractMajor(payload.v);
   const blocks = payload.blocks ?? [];
   if (!Array.isArray(blocks) || blocks.length > MAX_BLOCKS) throw new EngineError("invalid_request", "Invalid score request", 422);
@@ -81,7 +83,7 @@ export function parseScorePayload(payload: Record<string, unknown>): ScorePayloa
   const out: ScorePayload["blocks"] = [];
   for (const block of blocks) {
     if (!isRecord(block) || typeof block.id !== "string" || block.id.length < 1 || block.id.length > MAX_ID_CHARS ||
-        (block.text !== undefined && typeof block.text !== "string") || (typeof block.text === "string" && block.text.length > MAX_TEXT_CHARS) ||
+        (block.text !== undefined && typeof block.text !== "string") || (typeof block.text === "string" && block.text.length > (fitted && block.fitted===true ? MAX_FITTED_TEXT_CHARS : MAX_TEXT_CHARS)) ||
         seen.has(block.id)) {
       throw new EngineError("invalid_request", "Invalid score request", 422);
     }

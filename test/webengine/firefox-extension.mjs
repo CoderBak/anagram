@@ -18,6 +18,7 @@
 //     which the setup page started downloading at install, and which answers the contract after
 //     Cancel; a device with a choice downloads nothing before a pick.
 import { launch } from "puppeteer-core";
+import { DOWNLOAD_BYTES } from "./model-server.mjs";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,7 +90,7 @@ const engineOf = async (page) => (await page.evaluate(() => browser.runtime.send
 
 // ---- the local installation choice --------------------------------------------------------------------
 
-await withFirefox(deviceBuild("linux-nvidia", DEVICES["linux-nvidia"], { browser: "firefox" }), async (open) => {
+await withFirefox(deviceBuild("linux-cpu", DEVICES["linux-cpu"], { browser: "firefox" }), async (open) => {
   const setup = await open("onboarding.html");
   const offered = await until(async () => (await shown(setup, "#engine-pick-native")) || (await shown(setup, ".engine-cannot")));
   const seen = await setup.evaluate(() => ({ title: document.getElementById("engineTitle")?.textContent,
@@ -127,7 +128,7 @@ await withFirefox(deviceBuild("linux-nvidia", DEVICES["linux-nvidia"], { browser
 
 {
   // A device with no choice: the setup page starts the download at install.
-  let auto = deviceBuild("linux-cpu", DEVICES["linux-cpu"], { browser: "firefox" });
+  let auto = deviceBuild("linux-nvidia", DEVICES["linux-nvidia"], { browser: "firefox" });
   const home = mkdtempSync(join(tmpdir(), "anagram-ff-shipped-"));
   if (HF) {
     // What the shipped package asks for: no host at all (the test build requires every site).
@@ -164,12 +165,12 @@ await withFirefox(deviceBuild("linux-nvidia", DEVICES["linux-nvidia"], { browser
       const s = await again.evaluate(() => ({ line: document.querySelector("#componentSettings .component-status")?.textContent ?? "", button: document.getElementById("component-primary")?.textContent ?? "" }));
       return /Not set up yet/.test(s.line) ? s : null;
     });
-    check("Settings says setup is needed and offers the download", /1\.4 GB/.test(seen?.button ?? ""), JSON.stringify(seen));
+    check("Settings says setup is needed and offers the download", seen?.button === `Download model (${(DOWNLOAD_BYTES / 1e9).toFixed(1)} GB)`, JSON.stringify(seen));
   }, { hf: HF });
   rmSync(home, { recursive: true, force: true });
 
   // A device with a choice: nothing downloads before a pick.
-  await withFirefox(deviceBuild("apple-silicon", DEVICES["apple-silicon"], { browser: "firefox" }), async (open) => {
+  await withFirefox(deviceBuild("linux-cpu", DEVICES["linux-cpu"], { browser: "firefox" }), async (open) => {
     const setup = await open("onboarding.html");
     const offered = await until(async () => (await shown(setup, "#engine-pick-inbrowser")) && (await shown(setup, "#engine-pick-native")));
     await sleep(2000);

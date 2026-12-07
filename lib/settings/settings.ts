@@ -36,6 +36,7 @@ export const settings = {
   }),
   // The word a paragraph is flagged from (lib/render/band.ts): counted, listed in the toolbar
   // menu and underlined; below it a paragraph has its chip only. Read through flagFromOf.
+  detectorFlagFrom: storage.defineItem<"light" | "ai" | null>("local:detectorFlagFrom", { fallback: null }),
   flagFrom: storage.defineItem<FlagFrom>("local:flagFrom", { fallback: DEFAULT_FLAG_FROM }),
   // Personal reading statistics (lib/stats/): off until the reader chooses what to keep, and
   // kept on this computer only. Read through configOf (lib/stats/config.ts), which answers

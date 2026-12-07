@@ -315,6 +315,32 @@ test.describe("Switching conversations", () => {
     ],
   } });
 
+  test("streamed edits survive rapid scrolling through a recycled chat history", async ({ page, pages, nativeHost }) => {
+    pages.serve({ "/c/stream": PAGE("Chat history", `<main style="height:300px;overflow:auto">
+      <article style="min-height:2000px"><p>${PARA("OLD-THREAD")}</p></article>
+      <article data-message-author-role="assistant"><p id="reply">Starting to reply.</p></article>
+      </main><div contenteditable="true">${PARA("UNSENT-DRAFT")}</div>`) });
+    await page.goto(pages.url("/c/stream"));
+    await chipsSettle(page, 1, "article");
+    const final = PARA("STREAMED-THREAD");
+    await page.evaluate(async final => {
+      const history = document.querySelector("main");
+      const reply = document.querySelector("#reply").firstChild;
+      reply.data = "";
+      for (let n = 0; n < final.length; n += 24) {
+        reply.appendData(final.slice(n, n + 24));
+        history.scrollTop = n % 48 ? history.scrollHeight : 0;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      history.firstElementChild.remove();
+      document.querySelector("#reply").scrollIntoView();
+    }, final);
+    await expect.poll(() => nativeHost.textsSince().includes(final), {timeout: 15000}).toBe(true);
+    await chipsSettle(page, 1, "#reply");
+    await expect(page.locator(`#reply ${BADGE_SEL}`)).toHaveCount(1);
+    expect(nativeHost.textsSince().some(t => t.includes("UNSENT-DRAFT"))).toBe(false);
+  });
+
   test("quick route changes retire a pending score and a hidden conversation", async ({ page, pages, nativeHost, tell }) => {
     pages.serve({ "/c/first": PAGE("Conversations", `<main><div id="first">
       <div data-message-author-role="user"><p>A short question from the person who started this conversation.</p></div>
@@ -433,7 +459,7 @@ function firstHostWatcher() {
 
 const hydrating = test.extend({
   /** The pages, and the image `load` waits for, sent once `release()` is called. */
-  gate: async ({ page, pages, storage, nativeHost }, use) => {
+  gate: async ({ page, pages, storage, nativeHost, tell }, use) => {
     let release;
     const released = new Promise((r) => (release = r));
     pages.serve({
@@ -448,7 +474,8 @@ const hydrating = test.extend({
     const opened = await debugLines(page, storage, /insertion gate open/);
     await page.addInitScript(firstHostWatcher);
     const asked = () => nativeHost.textsSince().some((t) => t.includes("HYDRATE-ONE"));
-    await use({ opened, release, asked });
+    const scored = async () => (await tell(page, { action: "getTabState" }))?.scored ?? 0;
+    await use({ opened, release, asked, scored });
     release();
   },
 });
@@ -456,6 +483,8 @@ const hydrating = test.extend({
 async function openGated(page, pages, gate, path) {
   const loaded = page.goto(pages.url(path), { waitUntil: "load" });
   await expect.poll(gate.asked, { message: "the host is asked about the page before it has loaded" }).toBe(true);
+  // Give the verdicts time to arrive while the image is still loading.
+  await expect.poll(gate.scored).toBe(2);
   gate.release();
   await loaded;
   await chipsSettle(page, 2);
@@ -505,6 +534,50 @@ hydrating("torn down while chips waited for hydration: none is drawn afterwards,
   await expect.poll(async () => (await chipCounts(page)).chips, { message: `${torn} (the next run)` }).toBeGreaterThanOrEqual(2);
   await expect.poll(async () => (await chipCounts(page)).pending, { message: `${torn} (the next run)` }).toBe(0);
   expect.soft(gate.opened, `${torn} (one gate, the next run's)`).toHaveLength(1);
+});
+
+test("an in-flight verdict waits until a fast nested scroll settles to change the paragraph", async ({ page, pages, nativeHost, tell }) => {
+  nativeHost.setState({ rules: [{ contains: "IN-FLIGHT", delayMs: 1600 }] });
+  pages.serve({ "/in-flight": PAGE("Scroll", `<main style="overflow:auto;height:250px">
+    <p>${PARA("IN-FLIGHT")}</p><div style="height:3000px"></div></main>`) });
+  await page.goto(pages.url("/in-flight"));
+  await expect.poll(() => nativeHost.textsSince().some(t => t.includes("IN-FLIGHT"))).toBe(true);
+  await page.evaluate(() => {
+    const box = document.querySelector("main");
+    let down = true;
+    window.moving = setInterval(() => { box.scrollTop = down ? 900 : 0; down = !down; }, 30);
+  });
+  try {
+    await expect.poll(async () => (await tell(page, {action: "getTabState"}))?.scored).toBe(1);
+    await expect(page.locator("main .pill.scored")).toHaveCount(0);
+  } finally {
+    await page.evaluate(() => { clearInterval(window.moving); document.querySelector("main").scrollTop = 0; });
+  }
+  await expect(page.locator("main .pill.scored")).toHaveCount(1);
+});
+
+test("a temporary unavailable verdict recovers on its own and a lasting failure stops retrying", async ({ page, pages, nativeHost }) => {
+  const failure = { bucket: 0, probs: [0.25, 0.25, 0.25, 0.25], score: 0, degraded: true };
+  const temporary = { contains: "TRANSIENT", result: failure };
+  const persistent = { contains: "LASTING", result: failure };
+  const human = { contains: "CHECKED", result: { bucket: 0, probs: [1, 0, 0, 0], score: 0, tokens: 110 } };
+  nativeHost.setState({ rules: [temporary, persistent, human] });
+  pages.serve({ "/retry": PAGE("Retry", ["TRANSIENT", "LASTING", "CHECKED"].map(tag =>
+    `<p id="${tag}">${PARA(tag)}</p>`).join("")) });
+  await page.goto(pages.url("/retry"));
+  await expect(page.locator("#TRANSIENT .pill:not(.pending) .num")).toHaveText("Unavailable");
+  nativeHost.setState({ rules: [persistent, human] });
+  await expect(page.locator("#TRANSIENT .pill.scored")).toHaveCount(1, {timeout: 12000});
+  const tries = tag => nativeHost.textsSince().filter(text => text.includes(tag)).length;
+  await expect.poll(() => tries("LASTING"), {timeout: 12000}).toBe(3);
+  await page.waitForTimeout(2000);
+  expect(tries("LASTING")).toBe(3);
+  expect(tries("TRANSIENT")).toBe(2);
+  expect(tries("CHECKED")).toBe(1);
+  const tick = page.locator("#CHECKED .pill.band-human");
+  await expect(tick.locator(".num")).toBeHidden();
+  await tick.click();
+  await expect(page.locator("#CHECKED .card .verdict")).toBeVisible();
 });
 
 // ---- following the reader: a fast scroll, a hidden tab -------------------------------------
@@ -615,6 +688,27 @@ test("a fast scroll: what is on screen when it stops is sent before anything scr
   // Nothing that flashed by went out while the page was flung past it (one may have been on
   // its way as the fling began).
   expect.soft(end.sentWhileFlung, `${note} sent while flung: ${end.sentWhileFlung}`).toBeLessThanOrEqual(1);
+});
+
+test("after reversing a long scroll, the paragraph the reader stops on gets a settled verdict within three seconds", async ({ page, pages, nativeHost }) => {
+  nativeHost.setState({ interleavesPasses: true, latency: [450, 450] });
+  const paragraphs = Array.from({ length: 110 }, (_, n) =>
+    `<p id="p${n}" style="margin:0;min-height:70vh">${PARA("Article passage " + n + ".")}</p>`);
+  pages.serve({ "/reversal": PAGE("Article", "<article>" + paragraphs.join("") + "</article>") });
+  await page.goto(pages.url("/reversal"));
+  await expect(page.locator(`#p0 ${BADGE_SEL} .pill.scored`)).toHaveCount(1);
+  const stopped = await page.evaluate(async () => {
+    for (const n of [19, 69, 22, 90, 8, 67, 42, 83]) {
+      document.getElementById("p" + n).scrollIntoView();
+      await new Promise(resolve => setTimeout(resolve, 70));
+    }
+    document.getElementById("p99").scrollIntoView();
+    return performance.now();
+  });
+  const shown = await page.waitForFunction(sel =>
+    document.querySelector("#p99 " + sel)?.shadowRoot?.querySelector(".pill.scored") && performance.now(),
+  BADGE_SEL, { timeout: 10_000 });
+  expect(await shown.jsonValue() - stopped).toBeLessThan(3000);
 });
 
 // A long fling at a steady pace, three and a half screens a second for four seconds, while the

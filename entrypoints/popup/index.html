@@ -53,9 +53,12 @@
           <button id="analyzeText" class="btn" data-variant="ghost" data-size="sm" type="button">
             <svg class="action-icon" aria-hidden="true" focusable="false"><use href="/icons/actions.svg#text"></use></svg><span data-i18n="pasteTitle">Analyze text</span>
           </button>
+          <button id="openStats" class="btn" data-variant="ghost" data-size="sm" type="button">
+            <svg class="action-icon" aria-hidden="true" focusable="false"><use href="/icons/actions.svg#chart"></use></svg><span data-i18n="popupStatsLink">Statistics</span>
+          </button>
         </div>
         <!-- Today's reading, while statistics are recorded (lib/stats/). -->
-        <p class="stats-today" id="statsToday" hidden><span id="statsTodayText"></span><button type="button" id="openStats" data-i18n="popupStatsLink">Statistics</button></p>
+        <p class="stats-today" id="statsToday" hidden><span id="statsTodayText"></span></p>
         <p class="engine" id="backend" data-i18n="popupEngineOutdated" hidden>Local engine needs an update</p>
       </footer>
     </main>

@@ -1,5 +1,6 @@
 import { browser } from "#imports";
 import { onPortDisconnect } from "../messaging/port";
+import { digest128 } from "../hash";
 import { safePdfSource, samePdfSource, looksLikePdfUrl } from "./source";
 import { hasPdfSourceAccess } from "./sourceAccess";
 import type { ClaimedPdf, HandoffFailure } from "./handoff";
@@ -43,6 +44,17 @@ interface Transfer {
 /** A source address is disclosed only to an iframe of the same live reader document. */
 export function createSourceBroker(readerUrl: (source: string) => string) {
   const held = new Map<string, Transfer>();
+  // Reload can destroy the transfer and suspend the worker before the reader
+  // has any bytes. Keep one fingerprint per tab in browser-session memory.
+  const pendingKey = (tabId: number) => `pdfPendingReader:${tabId}`;
+  const clearPending = (tabId: number) => {
+    void browser.storage.session?.remove(pendingKey(tabId)).catch(() => {});
+  };
+  function issueReader(tabId: number, source: string, key: string): string {
+    const reader = `${readerUrl(source)}&ticket=${key}`;
+    void browser.storage.session?.set({ [pendingKey(tabId)]: digest128(reader) }).catch(() => {});
+    return reader;
+  }
   let accessVersion = 0;
   const epochs = new Map<number, number>();
   const drop = (key: string) => {
@@ -67,8 +79,17 @@ export function createSourceBroker(readerUrl: (source: string) => string) {
     } catch { return false; }
   };
   return {
-    forget,
+    issueReader,
+    forget(tabId: number) {
+      forget(tabId);
+      clearPending(tabId);
+    },
     serve() {
+      // Replacing the ticket URL commits the snapshot (or a terminal error).
+      // A later visit to a copied ticket must not revive the spent transfer.
+      browser.webNavigation.onHistoryStateUpdated.addListener(({tabId, frameId, url}) => {
+        if (frameId === 0 && page(url, "/reader.html") && !new URL(url).searchParams.has("ticket")) clearPending(tabId);
+      }, {url: [{urlPrefix: browser.runtime.getURL("/reader.html")}]});
       browser.tabs.onUpdated.addListener((tabId, change) => {
         if (change.status === "loading") epochs.set(tabId, (epochs.get(tabId) ?? 0) + 1);
         for (const [key, entry] of held) if (entry.tabId === tabId && !entry.owner) {
@@ -160,7 +181,7 @@ export function createSourceBroker(readerUrl: (source: string) => string) {
       forget(tabId);
       // One private source read at a time, capped at 50 MiB (separate from the byte relay budget).
       if (held.size >= 1) return {ok: false, error: "busy"};
-      const key = `s-${ticket()}`, reader = `${readerUrl(source)}&ticket=${key}`;
+      const key = `s-${ticket()}`, reader = issueReader(tabId, source, key);
       const entry: Transfer = {tabId, source, reader, navigating: true, loadingSeen: false, complete: false, timer: setTimeout(() => drop(key), SOURCE_TIMEOUT)};
       held.set(key, entry);
       try { await browser.tabs.update(tabId, {url: reader}); return {ok: true}; } catch { drop(key); return {ok: false, error: "read"}; }
@@ -171,13 +192,18 @@ export function createSourceBroker(readerUrl: (source: string) => string) {
      * that its address names `source`; the reader moves itself to the address returned, so
      * a refresh leaves no extra entry in the tab's history.
      */
-    async reopen(tabId: number, source: string): Promise<PdfReopenResult> {
+    async reopen(tabId: number, source: string, interruptedReader?: string): Promise<PdfReopenResult> {
+      if (interruptedReader) {
+        const key = pendingKey(tabId);
+        const issued = await browser.storage.session?.get(key).catch(() => undefined);
+        if (issued?.[key] !== digest128(interruptedReader)) return {ok: false, error: "forbidden"};
+      }
       const url = safePdfSource(source);
       if (!url || (url.protocol === "file:" && !looksLikePdfUrl(source))) return {ok: false, error: "forbidden"};
       if (!await hasPdfSourceAccess(source)) return {ok: false, error: "forbidden"};
       forget(tabId);
       if (held.size >= 1) return {ok: false, error: "busy"};
-      const key = `s-${ticket()}`, reader = `${readerUrl(source)}&ticket=${key}`;
+      const key = `s-${ticket()}`, reader = issueReader(tabId, source, key);
       held.set(key, {tabId, source, reader, navigating: true, loadingSeen: false, complete: false, timer: setTimeout(() => drop(key), SOURCE_TIMEOUT)});
       return {ok: true, reader};
     },

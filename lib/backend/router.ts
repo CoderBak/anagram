@@ -1,3 +1,4 @@
+import {fittedModel} from "../fitted/release";
 // Service-worker score scheduling: bounded admission, per-request cancellation, shared
 // inference, and complete model provenance. Browser authority supplies document keys.
 import type { ModelInfo, ScanPriority, ScoreClient, ScoreBlock, ScoreResult, ScoredBatch,
@@ -8,6 +9,7 @@ import type { ScoreCacheMode } from "../cachePolicy";
 import { createSwCache, type SwCache } from "./swCache";
 import { retryWaitMs } from "./retry";
 import { createLogger } from "../log";
+import { PRIORITY } from "../inferencePriority";
 
 const log = createLogger("router");
 const ENGINE_BATCH_CHARS = 6000;
@@ -24,7 +26,6 @@ const PACE_SAMPLES = 5;
 const PACE_MIN_CHARS = 500;
 const MAX_IN_FLIGHT = 4;
 const MAX_DOCUMENT_IN_FLIGHT = 2;
-const PRIORITY: Record<ScanPriority, number> = { viewport: 2, near: 1, background: 0 };
 /** Admission includes requests waiting on cache/discovery and deduplicated subscribers,
  * so a slow store or many identical requests cannot bypass the memory bounds. A tab holds
  * half of them at most, all its frames together: four frames of a page that kept their
@@ -269,7 +270,7 @@ export function createRouter(client: ScoreClient, cache: SwCache = createSwCache
       const revision = client.revision?.(), dim = modelDim(model);
       // The cache and the actual payload use precisely the same bytes: the model form, which
       // a page's blocks are in already (detectorText is a fixed point).
-      const sent = req.blocks.map((block) => ({ ...block, text: detectorText(block.text) }));
+      const sent = fittedModel(model) ? req.blocks : req.blocks.map((block) => ({ ...block, text: detectorText(block.text) }));
       const keys = sent.map((block) => cache.keyOf(block.text, dim, partition));
       const hits = await Promise.race([cache.getMany(keys, reader.persist), reader.cancelled]);
       if (!alive() || !hits || !revisionMatches(revision)) return unanswered();
@@ -310,6 +311,7 @@ export function createRouter(client: ScoreClient, cache: SwCache = createSwCache
       }
       waiting.push(...batches); pump();
       await Promise.race([Promise.all(promises), reader.cancelled]);
+      if (reader.persist && alive()) await Promise.race([cache.flush().catch(error => log.warn("score cache write failed", error)), reader.cancelled]);
       if (!alive() || !revisionMatches(revision) || producers.size > 1) return unanswered();
       // Cached and fresh results may never be labelled with one arbitrarily chosen model.
       model = producers.values().next().value ?? model;
