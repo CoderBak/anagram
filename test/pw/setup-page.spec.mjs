@@ -147,8 +147,7 @@ test.describe("the setup page", () => {
         // The order on the screen, not only in the markup.
         tops: ["engineCard", "whereCard", "pinCard", "verdictCard"].map((id) => Math.round(at(id).getBoundingClientRect().top)),
         numbers: [...document.querySelectorAll(".step .num")].map((n) => n.textContent.trim()),
-        // Every permission control lives in the second step.
-        inWhere: ["site-access", "autoOpenPdfs", "local-pdfs"].map((id) => at("whereCard").contains(at(id))),
+        inWhere: ["site-access", "autoOpenPdfs"].map((id) => at("whereCard").contains(at(id))),
         openOptions: document.querySelectorAll("details.setup-options[open]").length,
         done: [...document.querySelectorAll(".step")].map((s) => s.classList.contains("done")),
       };
@@ -157,7 +156,7 @@ test.describe("the setup page", () => {
     await expect(page.locator("#tryParagraph")).toBeHidden();
     await expect(page.locator("#whereTitle")).toContainText("optional");
     expect(order.numbers).toEqual(["1", "2", "3"]);
-    expect(order.inWhere, "site access and both PDF rows are in the second step").toEqual([true, true, true]);
+    expect(order.inWhere, "automatic website and PDF reading share the second step").toEqual([true, true]);
     expect(order.openOptions, "optional settings start collapsed").toBe(0);
     // The test build may read every site; no engine is set up and nothing is pinned.
     expect(order.done).toEqual([false, true, false]);
@@ -165,9 +164,10 @@ test.describe("the setup page", () => {
     const open = () => page.evaluate(() => [...document.querySelectorAll(".step")].map((s) => s.classList.contains("open")));
     expect(await open()).toEqual([true, false, false]);
     await expect(page.locator("#engineCard .step-toggle")).toHaveAttribute("aria-expanded", "true");
-    await expect(page.locator("#local-pdfs")).toBeHidden();
+    await expect(page.locator("#autoOpenPdfs")).toBeHidden();
     await page.click("#whereCard .step-toggle");
-    await expect(page.locator("#local-pdfs")).toBeVisible();
+    await expect(page.locator("#autoOpenPdfs")).toBeVisible();
+    await expect(page.locator("#whereBody .local-file-link")).toHaveAttribute("href", "/options.html#pdfs");
     await expect(page.locator("#whereCard .step-toggle")).toHaveAttribute("aria-expanded", "true");
     await page.click("#engineCard header h2");
     expect(await open()).toEqual([false, true, false]);

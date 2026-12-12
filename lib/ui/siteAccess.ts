@@ -1,4 +1,4 @@
-// The website permission is shared by Settings and setup. The browser owns its state.
+// Website access controls in Settings. The browser owns the grants.
 import { browser } from "#imports";
 import { t, tn } from "../i18n";
 import { ALL_SITES } from "../access/patterns";
@@ -6,16 +6,14 @@ import { accessSummary, requestAccess, withdrawAccess } from "../access/grant";
 import { switchInput } from "./switchInput";
 import "./rows.css";
 
-export function mountSiteAccess(host: HTMLElement, { hint = false }: { hint?: boolean } = {}): void {
+export function mountSiteAccess(host: HTMLElement): void {
   const row = document.createElement("div"); row.className = "row"; row.id = "site-access";
   const toggle = switchInput("accessAll");
   toggle.disabled = true;
   const label = document.createElement("label"); label.htmlFor = toggle.id; label.textContent = t("accessAllowAll");
   const body = document.createElement("div"); body.className = "row-body"; body.append(toggle);
-  const note = document.createElement("p"); note.className = "row-note"; note.id = "accessHint";
-  note.hidden = true; note.textContent = t("accessHint");
   const error = document.createElement("p"); error.className = "row-error"; error.hidden = true; error.setAttribute("role", "alert");
-  row.append(label, body, note, error);
+  row.append(label, body, error);
 
   // With the global switch off, readers can still see and remove individually granted sites.
   const individual = document.createElement("div"); individual.className = "row"; individual.hidden = true;
@@ -39,9 +37,6 @@ export function mountSiteAccess(host: HTMLElement, { hint = false }: { hint?: bo
     toggle.disabled = remove.disabled = busy;
     individual.hidden = granted || !sites.length;
     count.textContent = tn("accessSites", sites.length);
-    note.hidden = !hint || granted;
-    if (note.hidden) toggle.removeAttribute("aria-describedby");
-    else toggle.setAttribute("aria-describedby", note.id);
   }
 
   async function confirm(change: Promise<boolean>, removing: boolean): Promise<void> {

@@ -19,11 +19,10 @@ it to a folder you will keep. Open `chrome://extensions`, turn on **Developer mo
 right), click **Load unpacked** and pick that folder. Do not move the folder
 later; its location is part of the extension's identity.
 
-The setup page opens with three numbered steps, and each number turns into a tick when its
-step is done: 1. set up the engine, 2. where Anagram reads (**Allow all sites** and the two
-PDF switches), 3. keep Anagram in the toolbar. One step is open at a time, the first one not
-done; click a step's title to open or close it. **Reading the marks** under them shows the
-three authorship classes with their colours and example scores.
+Setup lets you download the model, choose where Anagram reads automatically, and pin it to
+the toolbar. You can add websites while the model downloads. Turn on **Open PDFs automatically
+on allowed sites** to read their PDFs in Anagram too. **Local file settings** opens the separate
+controls for PDFs on your computer. Click a step's title to open or close it.
 
 Step 1 decides how Anagram runs its model. Either way the model runs on this computer:
 
@@ -71,8 +70,8 @@ loads it until Firefox restarts.
 
 ## Read
 
-Grant a site with **Scan this site automatically** in the toolbar menu, or allow all sites on the setup
-page or in Settings. Without a grant, **Analyze this page** in the toolbar menu scores the
+Choose **Add a website** or **Allow all sites** in setup. You can also grant a site with
+**Scan this site automatically** in the toolbar menu. Without a grant, **Analyze this page** in the toolbar menu scores the
 page in front of you once. Google Play Books, Libby and VitalSource Bookshelf show the book
 in a frame from a second address, and the switch asks for both; a reader granted with an
 older version shows as off until you switch it on again.

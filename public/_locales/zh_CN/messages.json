@@ -963,7 +963,37 @@
     "description": "Ready status followed by the processor used (GPU or CPU) in Settings."
   },
   "onbWhere": {
-    "message": "网站权限（可选）"
+    "message": "自动阅读（可选）"
+  },
+  "onbAutoHint": {
+    "message": "网站只需授权一次，以后访问时就会自动检测。"
+  },
+  "onbAddSite": {
+    "message": "添加网站"
+  },
+  "onbManageAccess": {
+    "message": "管理网站权限"
+  },
+  "onbSiteAddress": {
+    "message": "网站地址"
+  },
+  "onbAllowSite": {
+    "message": "允许此网站"
+  },
+  "onbAllAllowed": {
+    "message": "已允许所有网站"
+  },
+  "onbSiteAllowed": {
+    "message": "已允许 $1"
+  },
+  "onbAccessDeclined": {
+    "message": "网站权限未更改。"
+  },
+  "onbInvalidSite": {
+    "message": "请输入网站地址，例如 example.org。"
+  },
+  "onbAutoPdfs": {
+    "message": "自动打开已允许网站的 PDF"
   },
   "onbStatsHint": {
     "message": "在本机保存每日汇总。"
@@ -991,9 +1021,6 @@
   },
   "onbModelNotice": {
     "message": "支持至少 50 个单词的英文段落。"
-  },
-  "accessHint": {
-    "message": "要只对某个网站启用 Anagram，请在访问该网站时从工具栏打开 Anagram。"
   },
   "optReadAhead": {
     "message": "在后台读取整篇 PDF"
@@ -2131,10 +2158,21 @@
   "bandAssisted": {
     "message": "AI 辅助"
   },
-  "coverageRetainedProse": {"message":" 仅分析了保留下来的正文。", "description":"Coverage note when unsupported or duplicate passages were excluded."},
-  "statsCovExcluded": {"message":"不适合分析的正文：$1", "description":"Word count excluded by the detector’s prose filter."},
-  "panelCovExcluded": {"message":"$1 段不适合分析", "description":"Number of reading units excluded by the prose filter."},
-  "bandInapplicable": {"message":"无适合分析的正文"},
+  "coverageRetainedProse": {
+    "message": " 仅分析了保留下来的正文。",
+    "description": "Coverage note when unsupported or duplicate passages were excluded."
+  },
+  "statsCovExcluded": {
+    "message": "不适合分析的正文：$1",
+    "description": "Word count excluded by the detector’s prose filter."
+  },
+  "panelCovExcluded": {
+    "message": "$1 段不适合分析",
+    "description": "Number of reading units excluded by the prose filter."
+  },
+  "bandInapplicable": {
+    "message": "无适合分析的正文"
+  },
   "bandShort": {
     "message": "文本过短"
   },

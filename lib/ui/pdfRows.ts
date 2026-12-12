@@ -1,5 +1,4 @@
-// lib/ui/pdfRows.ts — the two PDF rows the setup page and Settings share: "Open PDFs in
-// Anagram automatically" (the autoOpenPdfs setting) and "PDFs on this computer".
+// Setup and Settings share the automatic PDF preference. Settings also manages local files.
 //
 // The second is a switch like the first, on when Anagram holds the file origin and the
 // browser's own "Allow access to file URLs" is on. Turning it on asks for the origin; Chrome keeps
@@ -23,14 +22,21 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 
 /** Append the rows to `host` (a `.rows` container); `readAhead`, Settings', adds the switch for
  *  reading a document's pages before they are scrolled to. */
-export function mountPdfRows(host: HTMLElement, { readAhead = false }: { readAhead?: boolean } = {}): void {
+export function mountPdfRows(host: HTMLElement, { readAhead = false, setup = false }: { readAhead?: boolean; setup?: boolean } = {}): void {
   const auto = el("div", "row");
-  const autoLabel = el("label", undefined, t("optAutoOpenPdfs")); autoLabel.htmlFor = "autoOpenPdfs";
+  const autoLabel = el("label", undefined, t(setup ? "onbAutoPdfs" : "optAutoOpenPdfs")); autoLabel.htmlFor = "autoOpenPdfs";
   const autoBody = el("div", "row-body");
   const autoInput = switchInput("autoOpenPdfs");
   const autoError = el("p", "row-error"); autoError.id = "pdfSettingsError"; autoError.setAttribute("role", "alert"); autoError.hidden = true;
   autoBody.append(autoInput);
   auto.append(autoLabel, autoBody, autoError);
+  host.append(auto);
+  const failedIn = (line: HTMLElement) => (bad: boolean): void => {
+    line.textContent = bad ? t("optSaveFailed") : "";
+    line.hidden = !bad;
+  };
+  bindConfirmedToggle(autoInput, settings.autoOpenPdfs, failedIn(autoError));
+  if (setup) return;
 
   const local = el("div", "row"); local.id = "local-pdfs";
   const localLabel = el("label", undefined, t("optLocalPdfs")); localLabel.htmlFor = "fileAccess";
@@ -46,13 +52,7 @@ export function mountPdfRows(host: HTMLElement, { readAhead = false }: { readAhe
   const steps = el("p", "row-note"); steps.id = "fileAccessInstructions"; steps.tabIndex = -1; steps.setAttribute("role", "status"); steps.hidden = true;
   const localError = el("p", "row-error"); localError.id = "fileAccessError"; localError.setAttribute("role", "alert"); localError.hidden = true;
   local.append(localLabel, localBody, steps, localError);
-  host.append(auto, local);
-
-  const failedIn = (line: HTMLElement) => (bad: boolean): void => {
-    line.textContent = bad ? t("optSaveFailed") : "";
-    line.hidden = !bad;
-  };
-  bindConfirmedToggle(autoInput, settings.autoOpenPdfs, failedIn(autoError));
+  host.append(local);
   if (readAhead) {
     const row = el("div", "row");
     const label = el("label", undefined, t("optReadAhead")); label.htmlFor = "pdfReadAhead";

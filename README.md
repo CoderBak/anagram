@@ -25,8 +25,8 @@ underline follows each sentence’s label.
    Setup prefers the in-browser engine on a compatible GPU. On supported CPU-only desktops,
    choose the in-browser engine or the local engine. The local engine's install command sets up a private Python runtime,
    registers the extension and downloads the model files. You can switch engines in Settings.
-5. Then where it reads (**Allow all sites**, or one site at a time from the toolbar menu),
-   and pinning Anagram to the toolbar. Without a grant, **Analyze this page** in the toolbar
+5. Choose **Add a website** or **Allow all sites** to check future pages automatically.
+   You can also pin Anagram to the toolbar. Without a grant, **Analyze this page** in the toolbar
    menu reads the page in front of you once.
 
 Apple Silicon Macs are the tested platform. Linux and Windows installers exist but have

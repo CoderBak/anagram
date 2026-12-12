@@ -32,7 +32,7 @@ The full inventory of network calls, address literals and storage keys is in
 ## What is read
 
 - **Paragraph text on sites you granted.** Anagram installs with access to no site.
-  You grant sites from the popup or Settings and can revoke them there or at
+  You can grant one website or all websites during setup, or manage access from the popup and Settings. You can revoke access in Settings or at
   the browser's extension settings. Open pages stop immediately when a grant is withdrawn. An e-book
   reader that shows its books from a second address — Google Play Books, Libby, VitalSource
   Bookshelf — is asked for together with that address, in the same browser prompt, because

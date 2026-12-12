@@ -130,3 +130,11 @@ html.dark .chip { background: #26282d; color: #d4d6dc; }
 #engineBody .engine-choice-card { padding-block: 3px; }
 #engineBody .engine-choice-card .download-size { color: var(--muted-foreground); font-size: .8125rem; }
 #engineBody .download-action { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+
+#site-access { display: grid; gap: 5px; }
+.access-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+#siteAddress { flex: 0 1 16rem; min-width: 0; max-width: 100%; }
+#siteStatus:empty { display: none; }
+#siteStatus { overflow-wrap: anywhere; min-width: 0; }
+#where { border-top: 1px solid var(--border); }
+.local-file-link { align-self: flex-start; }

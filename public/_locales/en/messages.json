@@ -1232,8 +1232,48 @@
     "description": "Ready status followed by the processor used (GPU or CPU) in Settings."
   },
   "onbWhere": {
-    "message": "Site access (optional)",
-    "description": "Setup page: heading of the permissions block, first on the page."
+    "message": "Automatic reading (optional)",
+    "description": "Setup section for automatic reading on websites the user allows."
+  },
+  "onbAutoHint": {
+    "message": "Allow a website once to check future pages automatically.",
+    "description": "Setup page, before requesting optional website access."
+  },
+  "onbAddSite": {
+    "message": "Add a website",
+    "description": "Setup button that opens the single-website address field."
+  },
+  "onbManageAccess": {
+    "message": "Manage access",
+    "description": "Setup link to website permissions in Settings."
+  },
+  "onbSiteAddress": {
+    "message": "Website address",
+    "description": "Accessible label for the website address field."
+  },
+  "onbAllowSite": {
+    "message": "Allow website",
+    "description": "Sends a request for access to the website the reader entered."
+  },
+  "onbAllAllowed": {
+    "message": "All websites allowed",
+    "description": "Website permission status, shown after the browser confirms access."
+  },
+  "onbSiteAllowed": {
+    "message": "Allowed on $1",
+    "description": "Setup status after the browser grants a single website. $1 is its origin."
+  },
+  "onbAccessDeclined": {
+    "message": "Website access was not changed.",
+    "description": "Shown if a website permission request did not complete."
+  },
+  "onbInvalidSite": {
+    "message": "Enter a website address, such as example.org.",
+    "description": "Validation message for an unsupported or wildcard site address."
+  },
+  "onbAutoPdfs": {
+    "message": "Open PDFs automatically on allowed sites",
+    "description": "Setup switch for automatically opening PDFs where access is granted."
   },
   "onbStatsHint": {
     "message": "Save daily totals on this device.",
@@ -1270,10 +1310,6 @@
   "onbModelNotice": {
     "message": "English passages of 50 words or more.",
     "description": "Setup page: the licence and fair-use notice for the model, in the spirit of Pangram's own."
-  },
-  "accessHint": {
-    "message": "To enable one site, open Anagram from the toolbar while visiting that site.",
-    "description": "Setup page: beside Allow all sites."
   },
   "optReadAhead": {
     "message": "Read whole PDFs in the background",
@@ -2779,10 +2815,22 @@
     "message": "AI-assisted",
     "description": "Authorship result label."
   },
-  "coverageRetainedProse": {"message":" Only the retained prose was assessed.", "description":"Coverage note when unsupported or duplicate passages were excluded."},
-  "statsCovExcluded": {"message":"Unsuitable prose: $1", "description":"Word count excluded by the detector’s prose filter."},
-  "panelCovExcluded": {"message":"$1 unsuitable for scoring", "description":"Number of reading units excluded by the prose filter."},
-  "bandInapplicable": {"message":"No suitable prose","description":"Shown when the detector excludes a passage because it contains unsuitable or repetitive material."},
+  "coverageRetainedProse": {
+    "message": " Only the retained prose was assessed.",
+    "description": "Coverage note when unsupported or duplicate passages were excluded."
+  },
+  "statsCovExcluded": {
+    "message": "Unsuitable prose: $1",
+    "description": "Word count excluded by the detector’s prose filter."
+  },
+  "panelCovExcluded": {
+    "message": "$1 unsuitable for scoring",
+    "description": "Number of reading units excluded by the prose filter."
+  },
+  "bandInapplicable": {
+    "message": "No suitable prose",
+    "description": "Shown when the detector excludes a passage because it contains unsuitable or repetitive material."
+  },
   "bandShort": {
     "message": "Too short",
     "description": "Authorship result label."

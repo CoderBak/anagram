@@ -14,11 +14,10 @@ import { messageLocale } from "../../lib/i18n";
 import { componentUpdateOffered } from "../../lib/ui/componentSettings";
 import { mountDetectorPicker } from "../../lib/ui/detectorPicker";
 import { engineReady, mountEngineCard } from "../../lib/ui/engineCard";
-import { mountSiteAccess } from "../../lib/ui/siteAccess";
+import { mountSetupAccess } from "./siteAccess";
 import { mountPdfRows } from "../../lib/ui/pdfRows";
 import { mountReadingPreferences } from "../../lib/ui/readingPreferences";
 import { mountToolbarGuide } from "../../lib/ui/toolbarGuide";
-import { accessSummary } from "../../lib/access/grant";
 import { adoptBandColorRules } from "../../lib/render/scale";
 import "../../lib/ui/rows.css";
 
@@ -33,14 +32,14 @@ if (messageLocale() === "zh-CN") {
   (document.getElementById("guide") as HTMLAnchorElement).href = "https://github.com/CoderBak/anagram/blob/dev/docs/user-guide.zh-CN.md";
 }
 
-// One step at a time: the first one not done is open, the others are a line each with their
-// tick; a header opens or closes its step, and what the reader opened or closed stays so.
+// Readers can allow sites during the model download. Otherwise open the first unfinished step,
+// preserving any section the reader explicitly opened or closed.
 const steps = ["engineCard", "whereCard", "pinCard"].map((id) => document.getElementById(id)!);
 const chosen = new Map<HTMLElement, boolean>();
 function layout(): void {
   const current = steps.find((step) => !step.classList.contains("done"));
   for (const step of steps) {
-    const open = chosen.get(step) ?? step === current;
+    const open = chosen.get(step) ?? (step === current || (step.id === "whereCard" && !step.classList.contains("done")));
     step.classList.toggle("open", open);
     step.querySelector(".step-toggle")!.setAttribute("aria-expanded", String(open));
   }
@@ -70,8 +69,12 @@ layout();
 openAsked();
 
 const where = document.getElementById("where")!;
-mountSiteAccess(where, { hint: true });
-mountPdfRows(where);
+const whereCard = document.getElementById("whereCard")!;
+// A grant can finish while another step is loading. Keep the user's controls in view.
+document.getElementById("whereBody")!.addEventListener("focusin", () => chosen.set(whereCard, true));
+document.getElementById("whereBody")!.addEventListener("click", () => chosen.set(whereCard, true), { capture: true });
+mountSetupAccess(granted => done("whereCard", granted));
+mountPdfRows(where, { setup: true });
 mountReadingPreferences(document.getElementById("readingPreferences")!);
 mountToolbarGuide(document.getElementById("toolbarGuide")!);
 const installedDetector = document.getElementById("installedDetector")!;
@@ -93,17 +96,11 @@ mountEngineCard({
   },
 });
 
-/** Step 2 is done once any site may be read; step 3 once the browser keeps Anagram in the
- *  toolbar (where it can say: Chrome's action settings). */
-async function checkSteps(): Promise<void> {
-  const access = await accessSummary().catch(() => null);
-  done("whereCard", !!access && (access.all || access.sites.length > 0));
+/** Chrome does not send an event when the user pins the toolbar icon. */
+async function checkPin(): Promise<void> {
   const userSettings = (browser as { action?: { getUserSettings?: () => Promise<{ isOnToolbar?: boolean }> } }).action?.getUserSettings;
   const pinned = userSettings ? await userSettings().then((u) => u.isOnToolbar === true).catch(() => false) : false;
   done("pinCard", pinned);
 }
-browser.permissions.onAdded.addListener(() => void checkSteps());
-browser.permissions.onRemoved.addListener(() => void checkSteps());
-// Pinning is the browser's, and it says nothing when it happens: look again while the page is open.
-setInterval(() => void checkSteps(), 2000);
-void checkSteps();
+setInterval(() => void checkPin(), 2000);
+void checkPin();

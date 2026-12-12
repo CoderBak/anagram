@@ -26,7 +26,7 @@ const readCard = (page) =>
     const txt = (sel) => document.querySelector(sel)?.textContent ?? null;
     return {
       status: txt("#componentSettings .component-status"),
-      access: document.querySelector("#accessAll")?.checked,
+      access: txt("#siteStatus"),
       install: document.getElementById("install")?.hidden === false ? txt("#install-cmd") : null,
       primary: document.getElementById("component-primary")?.hidden === false ? txt("#component-primary") : null,
       update: [...document.querySelectorAll("button")].some((b) => !b.hidden && b.textContent === "Update engine"),
@@ -43,7 +43,7 @@ test("the setup page says Ready, offers the scoped installer when the engine is 
   const ready = await readCard(page);
   // The test build already grants every site.
   expect.soft({ access: ready.access, install: ready.install, primary: ready.primary, error: !!ready.error }, up)
-    .toEqual({ access: true, install: null, primary: null, error: false });
+    .toEqual({ access: "All websites allowed", install: null, primary: null, error: false });
 
   await nativeHost.close();
   await page.reload({ waitUntil: "load" });
@@ -345,15 +345,16 @@ test("the popup with the engine gone opens Settings, and offers no terminal comm
 test.describe("Optional website access", () => {
   test.use({ build: "shipping" });
 
-  test("the all-sites switch waits for permission and keeps individual sites visible when off", async ({ page, extension }) => {
+  async function scriptPermissionPrompt(page, initial) {
     // Playwright cannot click the browser-owned permission prompt. Keep its answer pending
     // until the test accepts or declines it, retaining the browser's real user activation check.
-    await page.addInitScript(() => {
-      const individual = "https://example.org/*";
-      let origins = [individual];
+    await page.addInitScript(initial => {
+      let origins = [...initial];
+      window.requestedOrigins = [];
       chrome.permissions.getAll = async () => ({ origins: [...origins], permissions: [] });
       chrome.permissions.request = ({ origins: requested }) => {
         if (!navigator.userActivation.isActive) return Promise.reject(new Error("Missing user gesture"));
+        window.requestedOrigins.push(requested);
         return new Promise(resolve => {
           window.answerPrompt = accepted => {
             if (accepted) origins.push(...requested);
@@ -365,7 +366,45 @@ test.describe("Optional website access", () => {
         origins = origins.filter(origin => !removed.includes(origin));
         return true;
       };
-    });
+    }, initial);
+  }
+
+  test("setup asks only for the chosen website and keeps the PDF choice available after a grant", async ({ page, extension }) => {
+    await scriptPermissionPrompt(page, []);
+    await page.goto(extension.url("onboarding.html"));
+    const all = page.getByRole("button", { name: "Allow all sites" });
+    const add = page.getByRole("button", { name: "Add a website" });
+    await expect(add).toBeVisible();
+    await add.click();
+    const address = page.getByRole("textbox", { name: "Website address" });
+    await address.fill("*.example.org");
+    await address.press("Enter");
+    expect(await address.evaluate(el => el.validity.valid)).toBe(false);
+    expect(await page.evaluate(() => window.requestedOrigins)).toEqual([]);
+
+    await address.fill("example.org/article?source=https://example.com");
+    await address.press("Enter");
+    expect(await page.evaluate(() => window.requestedOrigins)).toEqual([["https://example.org/*"]]);
+    await expect(all).toBeDisabled();
+    await page.evaluate(() => window.answerPrompt(false));
+    await expect(page.locator("#grantMessage")).toBeVisible();
+    await expect(page.locator("#siteStatus")).toBeEmpty();
+    await address.press("Enter");
+    await page.evaluate(() => window.answerPrompt(true));
+    await expect(page.locator("#siteStatus")).toHaveText("Allowed on https://example.org");
+    await expect(page.locator("#whereCard .step-toggle")).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("switch", { name: "Open PDFs automatically on allowed sites" }).check();
+    await expect.poll(() => extension.sw.evaluate(async () => (await chrome.storage.local.get("autoOpenPdfs")).autoOpenPdfs)).toBe(true);
+    await all.click();
+    expect(await page.evaluate(() => window.requestedOrigins.at(-1))).toEqual(["https://*/*", "http://*/*"]);
+    await page.evaluate(() => window.answerPrompt(true));
+    await expect(page.locator("#siteStatus")).toHaveText("All websites allowed");
+    await expect(all).toBeHidden();
+    await expect(page.getByRole("link", { name: "Manage access" })).toHaveAttribute("href", "/options.html#websites");
+  });
+
+  test("the all-sites switch waits for permission and keeps individual sites visible when off", async ({ page, extension }) => {
+    await scriptPermissionPrompt(page, ["https://example.org/*"]);
     await page.goto(extension.url("options.html"));
     const toggle = page.getByRole("switch", { name: "Allow all sites" });
     const removeSites = page.getByRole("button", { name: "Remove access" });
