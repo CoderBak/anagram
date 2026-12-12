@@ -2,6 +2,10 @@
 
 Anagram reads English prose in your browser and runs the detector on your computer. Each paragraph gets a chip showing its main label. Open the chip to see which sentences the detector marked as human, AI-assisted or AI-generated.
 
+## Chrome Web Store review build
+
+Version 0.12.3 runs the detector in Chrome after a one-time model download. You can allow automatic reading on specific websites, open PDFs in the reader, and opt in to daily word counts. [Download the review ZIP](https://raw.githubusercontent.com/CoderBak/anagram/d0d928f4473bc75956004bb2d52a1c8ed0bff62a/anagram-marketplace-chrome.zip) · [Screenshot gallery](https://github.com/CoderBak/anagram/tree/d0d928f4473bc75956004bb2d52a1c8ed0bff62a#readme) · [Marketplace source](https://github.com/CoderBak/anagram/tree/marketplace)
+
 ## Install
 
 Download `anagram-chrome-0.12.2.zip` from the browser release and extract it into a folder you will keep. In Chrome 137 or later, open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked** and choose that folder. [Download for Chrome](https://github.com/CoderBak/anagram/releases/download/v0.12.2/anagram-chrome-0.12.2.zip) · [All release files](https://github.com/CoderBak/anagram/releases/tag/v0.12.2)
