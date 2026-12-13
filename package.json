@@ -29,7 +29,6 @@
     "test:perf": "playwright test --project perf --no-deps",
     "zip:firefox": "node scripts/vendor.mjs && wxt zip -b firefox",
     "icons": "node scripts/icons.mjs",
-    "vendor:basecoat": "cp node_modules/basecoat-css/dist/basecoat-vega.cdn.min.css lib/ui/basecoat-vega.cdn.min.css",
     "vendor:lazy": "node scripts/vendor.mjs",
     "test:node": "vitest run",
     "bump": "node scripts/bump.mjs",

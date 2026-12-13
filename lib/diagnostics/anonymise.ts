@@ -1,23 +1,6 @@
-// lib/diagnostics/anonymise.ts — a page's SHAPE without a word of what it says.
-//
-// This is test/fixtures/capture.js as a module, with a stricter attribute policy. That
-// snippet is pasted into a real page by hand during site work and has to keep working on
-// its own, so the two live side by side; this one is the version the product ships, and
-// what it produces is meant to be pasted into a chat by somebody who has not read either
-// file. The rule both obey: the ELEMENT TREE survives — nesting, layout and the handful of
-// attributes the walker consults decide how a page segments, so a fixture rebuilt from the
-// output segments the way the original did — while the TEXT does not. Every word becomes
-// filler of the same length, script and capitalisation, digits become 0, and punctuation
-// and line breaks stay where they were, so word counts, sentence ends and blank-line
-// paragraphs survive without a character anybody wrote leaving the page.
-//
-// Where the two differ, this file is the stricter one: URLs are dropped rather than
-// replaced, an image is reduced to its box, `datetime` and `aria-label` are reported as
-// PRESENT with no value, and class/id/testid tokens keep only the atoms our own code has a
-// word for (a hashed atom such as "css-175oi2r" says nothing about the markup, and
-// `author-marla-quillgrove` says something about a person). Anything not on the list below
-// never reaches the output at all — that is what makes the privacy check in test/unit.mjs
-// provable rather than hopeful.
+// Keep the layout and known segmentation attributes for a reproducible fixture.
+// Replace words with filler of the same length and script. Strip URLs and personal
+// identifiers. The privacy checks in test/unit.mjs exercise this allowlist.
 import { tagOf } from "../dom/tags";
 import { MAX_WALK_DEPTH } from "../dom/walker";
 import { isKnownAtom } from "./vocabulary";

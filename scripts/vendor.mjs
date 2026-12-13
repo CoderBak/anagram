@@ -1,17 +1,4 @@
-// scripts/vendor.mjs — prebuild the on-demand vendor chunks into public/vendor/.
-//
-// DOMPurify (Google Docs reading mode) and pdf.js (the PDF reader) are only needed on demand, so they are NOT bundled into the content
-// script that runs on every page. They are built here as minified ESM files, shipped as
-// web-accessible resources, and loaded with a dynamic import() of their extension URL
-// (lib/lazy.ts) the first time a feature needs them. Runs on postinstall and before
-// every build, for both the Chrome and the Firefox target — public/ is copied verbatim
-// into each output, so one prebuild serves both.
-//
-// One chunk is OUR OWN code: the page diagnostics (lib/diagnostics/chunk.ts), which carry
-// a copy of the segmentation modules because the report re-runs the walk to explain it.
-// That copy is generated here, on every build and on install, and is NOT committed — a
-// checked-in copy of lib/dom/ would go stale the first time somebody changed a rule and
-// the report would then explain pages by a walk the product no longer performs.
+// Regenerate browser assets from pinned inputs on install and before each build.
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -22,6 +9,10 @@ import { vendorWebEngine } from "./webengine.mjs";
 import { NOTICES_FILE, bundledPackages, packageOfModule, unlistedPackages } from "./notices.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+copyFileSync(
+  join(ROOT, "node_modules", "basecoat-css", "dist", "basecoat-vega.cdn.min.css"),
+  join(ROOT, "lib", "ui", "basecoat-vega.cdn.min.css"),
+);
 vendorPdfViewer(ROOT);
 const OUT = join(ROOT, "public", "vendor");
 mkdirSync(OUT, { recursive: true });

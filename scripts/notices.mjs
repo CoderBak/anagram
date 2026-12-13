@@ -235,7 +235,7 @@ const GROUPS = [
     components: () => [
       { name: "Basecoat (Vega)", version: npm("basecoat-css"), url: "https://github.com/hunvreus/basecoat",
         licence: "MIT", copyright: "Copyright (c) 2025 Ronan Berder",
-        where: "Compiled into the popup, Settings, setup and paste pages' stylesheets.", notice: ["lib/ui/BASECOAT-LICENSE.md"] },
+        where: "Compiled into the popup, Settings, setup and paste pages' stylesheets.", notice: ["node_modules/basecoat-css/LICENSE.md"] },
       { name: "Tailwind CSS", version: "4.3.1", url: "https://github.com/tailwindlabs/tailwindcss", urls: ["https://tailwindcss.com"],
         licence: "MIT", copyright: "Copyright (c) Tailwind Labs, Inc.",
         where: "Basecoat's stylesheet is compiled with Tailwind CSS and carries its base styles.", notice: { compose: "MIT" } },

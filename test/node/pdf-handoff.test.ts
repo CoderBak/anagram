@@ -238,7 +238,7 @@ describe("the worker's ticket store", () => {
 // by a suite: `activeTab` is granted by a real click on real browser chrome, and the
 // browser suites load a build where every site is granted instead (test/test-build.mjs).
 // So what is pinned here is the ORDER: the tab is never asked for bytes before something
-// has been done about putting a content script in it. docs/manual-checks.md has the rest.
+// has been done about putting a content script in it.
 
 describe("asking a tab with no content script in it", () => {
   it("tries to inject before it asks, and says so when nobody answers", async () => {
