@@ -1,21 +1,27 @@
 # Anagram
 
-Anagram estimates signs of AI writing or editing in English passages. Open a passage mark to see the sentence labels. Scores can be wrong and cannot establish authorship.
+Anagram checks English passages on websites, in PDFs and in pasted text for signs of AI writing or editing. Analysis runs on your device. Open a passage mark to see the sentence labels. Scores are estimates and cannot establish authorship.
 
-## Try Anagram for Chrome 0.13.0
+## Choose an edition
 
-[Download for Chrome](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-marketplace-chrome.zip) · [Screenshots and checksums](marketplace/0.13.0#readme) · [Privacy](https://github.com/CoderBak/anagram/blob/marketplace/PRIVACY.md)
+| Edition | Download | Features |
+| --- | --- | --- |
+| [Full v0.13.1](https://github.com/CoderBak/anagram/releases/tag/v0.13.1) | [Chrome](https://github.com/CoderBak/anagram/releases/download/v0.13.1/anagram-chrome-0.13.1.zip) · [Firefox](https://github.com/CoderBak/anagram/releases/download/v0.13.1/anagram-firefox-0.13.1.zip) | In-browser scoring, an optional native engine and detailed reading statistics |
+| [Chrome Marketplace v0.13.0](https://github.com/CoderBak/anagram/releases/tag/v0.13.0) | [Chrome](https://github.com/CoderBak/anagram/releases/download/v0.13.0/anagram-chrome-0.13.0.zip) | Chrome Web Store review package with in-browser scoring and optional daily totals |
 
-1. Extract the ZIP and open `chrome://extensions` in Chrome 137 or later.
-2. Enable **Developer mode**, choose **Load unpacked** and select the extracted folder.
-3. Choose **Download model** (about 1.6 GB), then **Try a sample**.
+## Get started
 
-Analysis runs on your device. Check the current page from the toolbar, paste text or open a PDF. You can grant automatic access to individual sites and opt into daily reading totals.
+- **Chrome 137+** — Extract the ZIP to a folder you will keep. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the folder.
+- **Firefox 153+** — Extract the full Firefox ZIP. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `manifest.json`. The unsigned extension stays loaded until Firefox restarts.
 
-[English guide](https://github.com/CoderBak/anagram/blob/marketplace/marketplace/guide-en.txt) · [中文指南](https://github.com/CoderBak/anagram/blob/marketplace/marketplace/guide-zh-CN.txt) · [Report a problem](https://github.com/CoderBak/anagram/issues)
+Choose the in-browser engine if prompted, download the model and select **Try a sample**. The recommended model needs about 1.6 GB. Use the toolbar to check the current page or allow automatic checks on selected sites.
 
-## Source
+### Full edition
 
-The [Chrome review edition](https://github.com/CoderBak/anagram/tree/marketplace) runs in the browser. The [full development version](https://github.com/CoderBak/anagram/tree/dev) also supports Firefox, Safari on macOS and an optional native engine.
+[English guide](https://github.com/CoderBak/anagram/blob/v0.13.1/docs/user-guide.en.md) · [中文指南](https://github.com/CoderBak/anagram/blob/v0.13.1/docs/user-guide.zh-CN.md) · [Privacy](https://github.com/CoderBak/anagram/blob/v0.13.1/PRIVACY.md) · [Safari on macOS](https://github.com/CoderBak/anagram/blob/v0.13.1/docs/DEVELOPMENT.md#safari) · [Source](https://github.com/CoderBak/anagram/tree/v0.13.1) · [Development](https://github.com/CoderBak/anagram/tree/dev)
 
-[Matching source ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-source-0.13.0.zip) · [Submission notes](https://github.com/CoderBak/anagram/blob/marketplace/CHROMEWEBSTORE.md) · [AGPL v3 or later](https://github.com/CoderBak/anagram/blob/marketplace/LICENSE) · [Third-party notices](https://github.com/CoderBak/anagram/blob/marketplace/THIRD_PARTY_NOTICES.md)
+### Chrome Marketplace edition
+
+[Screenshots and checksums](marketplace/0.13.0#readme) · [English guide](https://github.com/CoderBak/anagram/blob/v0.13.0/marketplace/guide-en.txt) · [中文指南](https://github.com/CoderBak/anagram/blob/v0.13.0/marketplace/guide-zh-CN.txt) · [Privacy](https://github.com/CoderBak/anagram/blob/v0.13.0/PRIVACY.md) · [Matching source ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-source-0.13.0.zip) · [Submission notes](https://github.com/CoderBak/anagram/blob/v0.13.0/CHROMEWEBSTORE.md) · [Source](https://github.com/CoderBak/anagram/tree/marketplace)
+
+[Report a problem](https://github.com/CoderBak/anagram/issues) · [AGPL v3 or later](https://github.com/CoderBak/anagram/blob/v0.13.1/LICENSE) · [Third-party notices](https://github.com/CoderBak/anagram/blob/v0.13.1/THIRD_PARTY_NOTICES.md)
