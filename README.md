@@ -4,7 +4,7 @@ Anagram reads English prose in your browser and runs the detector on your comput
 
 ## Chrome Web Store review build
 
-Version 0.12.3 runs the detector in Chrome after a one-time model download. You can allow automatic reading on specific websites, open PDFs in the reader, and opt in to daily word counts. [Download the review ZIP](https://raw.githubusercontent.com/CoderBak/anagram/d0d928f4473bc75956004bb2d52a1c8ed0bff62a/anagram-marketplace-chrome.zip) · [Screenshot gallery](https://github.com/CoderBak/anagram/tree/d0d928f4473bc75956004bb2d52a1c8ed0bff62a#readme) · [Marketplace source](https://github.com/CoderBak/anagram/tree/marketplace)
+Version 0.12.3 runs the detector in Chrome after a one-time model download. You can allow automatic reading on specific websites, open PDFs in the reader, and opt in to daily word counts. [Download the review ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.12.3/anagram-marketplace-chrome.zip) · [Screenshot gallery](https://github.com/CoderBak/anagram/tree/main/marketplace/0.12.3#readme) · [Marketplace source](https://github.com/CoderBak/anagram/tree/marketplace)
 
 ## Install
 
