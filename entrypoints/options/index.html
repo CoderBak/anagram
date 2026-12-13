@@ -18,6 +18,7 @@
         <img class="logo-light" src="/icons/icon-light-96.png" alt="" />
         <img class="logo-dark" src="/icons/icon-96.png" alt="" />
         <h1 data-i18n="popupSettings">Settings</h1>
+        <a class="text-action" href="/onboarding.html" data-i18n="optGettingStarted">Getting started</a>
       </header>
       <div class="extension-update" id="extensionUpdate" hidden></div>
 
@@ -43,16 +44,17 @@
                 </div>
               </div>
               <div id="siteRules" hidden>
+                <p id="ruleHint" class="panel-note" data-i18n="optRuleHint">Rules apply only to allowed sites. To allow a site, open it and turn on automatic scanning in the toolbar.</p>
                 <div id="sites"></div>
                 <form class="form-row" id="addRule">
                   <input id="addHost" class="input" type="text" placeholder="example.com" aria-label="Site"
-                    data-i18n-aria-label="optColSite" autocomplete="off" spellcheck="false" />
+                    data-i18n-aria-label="optColSite" autocomplete="off" autocapitalize="none" inputmode="url" spellcheck="false" aria-describedby="ruleHint addError addNote" />
                   <select id="addMode" class="select" aria-label="Rule" data-i18n-aria-label="optColRule">
                     <option value="on" data-i18n="optAlwaysOn">Always on</option>
                     <option value="off" data-i18n="optAlwaysOff">Always off</option>
                   </select>
                   <button type="submit" class="btn" data-size="sm" data-i18n="optAdd">Add</button>
-                  <p class="form-error" id="addError" hidden></p>
+                  <p class="form-error" id="addError" role="alert" hidden></p>
                   <p class="form-note" id="addNote" hidden></p>
                 </form>
               </div>
@@ -128,7 +130,7 @@
             <section class="panel" id="engineGroup" tabindex="-1" aria-labelledby="engineLabel">
               <span class="panel-title" id="engineTitleWrap"><svg class="section-icon" aria-hidden="true" focusable="false"><use href="/icons/actions.svg#cpu"></use></svg><h2 id="engineLabel" data-i18n="optEngine">Engine and models</h2></span>
               <div id="componentSettings"></div>
-              <div class="detector-picker" id="detectorPicker"></div>
+              <div class="detector-picker" id="detectorPicker" hidden></div>
             </section>
           </div>
         </div>

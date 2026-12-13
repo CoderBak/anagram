@@ -21,6 +21,30 @@ const test = base.extend({
 // Shipping package, no website grants.
 test.use({ build: "shipping" });
 
+test("first run offers an editable example with no site grants or automatic scoring", async ({ page, extension, nativeHost }) => {
+  await page.goto(extension.url("onboarding.html"));
+  const sample = page.getByRole("link", {name: "Try a sample"});
+  await expect(sample).toBeVisible();
+  await expect(page.locator("#readyHint")).toContainText("Analyze this page");
+  expect((await page.evaluate(() => chrome.permissions.getAll())).origins).toEqual([]);
+  const mark = nativeHost.textMark();
+  await sample.click();
+  await expect(page).toHaveURL(extension.url("paste.html") + "#sample");
+  await expect(page.locator("#sampleHint")).toBeVisible();
+  const text = await page.locator("#text").inputValue();
+  expect(text.split(/\s+/).length).toBeGreaterThanOrEqual(75);
+  expect(nativeHost.textsSince(mark)).toEqual([]);
+  await page.locator("#text").fill(text.replace("Saturday", "Sunday"));
+  await expect(page.locator("#sampleHint")).toBeHidden();
+  await page.locator("#analyze").click();
+  await expect(page.locator("#results")).toBeVisible();
+  expect(nativeHost.textsSince(mark).join(" ")).toContain("Sunday");
+  await page.locator("#clear").click();
+  await expect(page.locator("#text")).toHaveValue("");
+  await page.goto(extension.url("paste.html") + "#text=untrusted");
+  await expect(page.locator("#text")).toHaveValue("");
+});
+
 // A draft above the minimum, also used to exercise the 49 / 50-word boundary.
 const TEXT =
   "The local library opens every morning and welcomes readers from across the town. Its staff help visitors find books, learn new skills, and share ideas with neighbors. Last week I borrowed a history book and spent the afternoon reading beside a sunny window. I plan to return tomorrow because the quiet room makes it easier to concentrate on difficult passages. On Saturdays the reading room fills with families, and a volunteer reads old stories aloud.";

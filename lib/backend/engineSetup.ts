@@ -88,11 +88,13 @@ export function engineSetup(s: ComponentSnapshot): EngineSetup | null {
   }
 }
 
-/** The in-browser engine's setup, asked of the engine itself, or null when it does not say. */
-export async function readEngineSetup(request: (op: "status") => Promise<NativeReply>): Promise<EngineSetup | null> {
+/** A stopped engine and a ready engine both have no setup step to show.
+ * Only the latter should supersede a cached "loading" health check. */
+export async function readEngineSetup(request: (op: "status") => Promise<NativeReply>): Promise<{ setup: EngineSetup | null; ready: boolean }> {
   try {
     const reply = await request("status");
     const snapshot = reply.ok ? parseComponent(reply.data) : null;
-    return snapshot ? engineSetup(snapshot) : null;
-  } catch { return null; }
+    const setup = snapshot && engineSetup(snapshot);
+    return { setup, ready: !setup && (snapshot?.state === "ready" || snapshot?.state === "idle") };
+  } catch { return { setup: null, ready: false }; }
 }

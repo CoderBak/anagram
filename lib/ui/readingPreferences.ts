@@ -39,8 +39,8 @@ export function mountReadingPreferences(host: HTMLElement): void {
       if (!legacy) return settings.detectorFlagFrom.setValue(value === "light" ? "light" : "ai");
       const previous = await settings.flagFrom.getValue();
       if (await settings.detectorFlagFrom.getValue() === null) {
-        await storage.setItems([{ item: settings.detectorFlagFrom, value: detectorThreshold(previous, null) },
-          { item: settings.flagFrom, value }]);
+        await storage.setItems([{ key: settings.detectorFlagFrom.key, value: detectorThreshold(previous, null) },
+          { key: settings.flagFrom.key, value }]);
       } else await settings.flagFrom.setValue(value);
     },
   });
@@ -70,8 +70,8 @@ export function mountReadingPreferences(host: HTMLElement): void {
       return enabled ? scope : "off";
     },
     setValue: (value) => value === "off" ? settings.showHighlights.setValue(false) : storage.setItems([
-      { item: settings.underlineScope, value },
-      { item: settings.showHighlights, value: true },
+      { key: settings.underlineScope.key, value },
+      { key: settings.showHighlights.key, value: true },
     ]),
   });
   settings.showHighlights.watch(refreshUnderlines);

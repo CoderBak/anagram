@@ -12,6 +12,74 @@ import { EXT, waitForRegistration } from "../harness.mjs";
 /** The same server under another origin: 127.0.0.1 where the page is on localhost. */
 const otherOrigin = (pages) => pages.base.replace("localhost", "127.0.0.1");
 
+test.describe("Embedded site permissions", () => {
+  test.use({ build: "shipping" });
+
+  test("removing and restoring a frame grant leaves the parent in place, even after a worker restart", async ({ page, context, pages, extension, nativeHost }) => {
+    pages.serve({
+      "/parent": PAGE("Parent", `<p>${PARA("PARENT")}</p>
+        <iframe src="${otherOrigin(pages)}/child" width="740" height="410"></iframe>`),
+      "/child": PAGE("Comments", `<p>${PARA("COMMENTS")}</p>`),
+    });
+    // Approve these two fixture origins in the temporary Chromium profile.
+    // The subsequent requests and removals go through the browser's real API.
+    const manager = await context.newPage();
+    await manager.goto("chrome://extensions/");
+    await manager.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true}));
+    const options = await context.newPage();
+    await options.goto(extension.url("options.html"));
+    const parent = "http://localhost/*";
+    const child = "http://127.0.0.1/*";
+    const grant = async pattern => {
+      await manager.evaluate(([id, site]) => chrome.developerPrivate.addHostPermission(id, site), [extension.extId, pattern]);
+      expect(await options.evaluate(site => chrome.permissions.request({origins:[site]}), pattern)).toBe(true);
+    };
+    const withdraw = async (pattern) => {
+      expect(await options.evaluate(site => chrome.permissions.remove({origins:[site]}), pattern)).toBe(true);
+    };
+    await grant(parent);
+    await grant(child);
+    await waitForRegistration(extension.worker());
+    await page.goto(pages.url("/parent"));
+    await page.bringToFront();
+    const parentMark = page.locator(BADGE_SEL);
+    const childMark = page.frameLocator("iframe").locator(BADGE_SEL);
+    await expect(parentMark).toHaveCount(1);
+    await expect(childMark).toHaveCount(1);
+    // The shipping build keeps the score inside a closed shadow root.
+    await expect.poll(() => nativeHost.textMark()).toBe(2);
+    const original = await parentMark.elementHandle();
+    await withdraw(child);
+    await expect(childMark).toHaveCount(0);
+    await grant(child);
+    await expect(childMark).toHaveCount(1);
+    const session = await context.newCDPSession(page);
+    await session.send("ServiceWorker.enable");
+    await extension.worker().evaluate(() => { globalThis.priorWorker = true; });
+    await session.send("ServiceWorker.stopAllWorkers");
+    await session.detach();
+    await withdraw(child);
+    await expect(childMark).toHaveCount(0);
+    expect(await extension.worker().evaluate(() => Boolean(globalThis.priorWorker))).toBe(false);
+    await grant(child);
+    await expect(childMark).toHaveCount(1);
+    await expect(parentMark).toHaveCount(1);
+    expect(await original.evaluate(node => node.isConnected)).toBe(true);
+    expect(nativeHost.textsSince().filter(t => t.includes("PARENT"))).toHaveLength(1);
+
+    // An old reader remains in the child even after both grants are gone.
+    // Granting just the parent must not let it redisplay a cached result.
+    await withdraw(child);
+    await expect(childMark).toHaveCount(0);
+    await withdraw(parent);
+    await expect(parentMark).toHaveCount(0);
+    await grant(parent);
+    await expect(parentMark).toHaveCount(1);
+    await page.waitForTimeout(ABSENCE_MS);
+    await expect(childMark).toHaveCount(0);
+  });
+});
+
 // The embedded page is served from 127.0.0.1 while its host page is on localhost (a
 // different origin, so the frame cannot read window.top), and the embed forbids the
 // referrer, which used to leave the frame keyed on its OWN hostname and therefore deaf to

@@ -41,7 +41,7 @@ export const EXTENSION_CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe
   "worker-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'";
 
 /** The engine's page: one worker, driven through window.engine from page.evaluate. */
-const PAGE = `<!doctype html><meta charset="utf-8"><title>Anagram engine test</title><script type="module" src="/page.mjs"></script>`;
+const PAGE = `<!doctype html><meta charset="utf-8"><title>Anagram engine test</title><link rel="icon" href="data:,"><script type="module" src="/page.mjs"></script>`;
 const PAGE_SCRIPT = `
 const pending = new Map();
 let sequence = 0;

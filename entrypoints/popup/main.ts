@@ -7,7 +7,7 @@
 // nothing, and ONE button that follows it — rescan, analyze this page once, read this PDF,
 // open a PDF from this computer, or set the engine up (./state.ts decides which). Under it:
 // the per-site switch (the rule that decides the active tab may belong to a parent domain,
-// see ./siteSwitch.ts) and the other ways to analyze text. Everything else lives in Settings.
+// see lib/settings/siteSwitch.ts) and the other ways to analyze text. Everything else lives in Settings.
 import { browser } from "#imports";
 import type { PublicPath } from "wxt/browser";
 import "../../lib/ui/basecoat-vega.cdn.min.css";
@@ -16,12 +16,11 @@ import { localizePage } from "../../lib/ui/localize";
 import { t, tn, type MessageKey } from "../../lib/i18n";
 import {
   settings,
-  clearSiteOverride,
   effectiveRule,
-  setSiteOverride,
   type SiteRule,
 } from "../../lib/settings/settings";
-import { inheritedRuleNote, switchWrite } from "./siteSwitch";
+import { saveSiteSwitch } from "../../lib/settings/siteSwitch";
+import { inheritedRuleNote } from "./siteSwitch";
 import { ACTION_LABEL, popupLead, type PageFacts, type PopupLead } from "./state";
 import { sitePattern } from "../../lib/access/patterns";
 import { hasAccess, requestAccess } from "../../lib/access/grant";
@@ -50,6 +49,8 @@ import { formatShare, formatWords } from "../../lib/stats/format";
 const siteEl = document.getElementById("siteEnabled") as HTMLInputElement;
 const siteGroup = document.getElementById("siteGroup")!;
 const siteRuleNote = document.getElementById("siteRuleNote")!;
+const onceHint = document.getElementById("onceHint")!;
+const siteError = document.getElementById("siteError")!;
 const actionEl = document.getElementById("action") as HTMLButtonElement;
 const statusEl = document.getElementById("status") as HTMLElement;
 const gearEl = document.getElementById("gear") as HTMLButtonElement;
@@ -72,6 +73,7 @@ let pageControlFailed = false;
 const noteUi = (kind: UiEvent): void => void browser.runtime.sendMessage({ action: ACTIONS.STATS_UI, kind, ...(currentTab?.id !== undefined ? { tabId: currentTab.id } : {}) }).catch(() => undefined);
 const paintReport = mountReport(reportEl, {
   jump: (documentId, id) => { noteUi("jump"); void runPageControl({ action: ACTIONS.JUMP_TO_RESULT, documentId, id }); },
+  retry: documentId => void runPageControl({ action: ACTIONS.RETRY_BACKEND, documentId }),
   page: (next) => { offset = next; void refreshStatus(currentTab?.id); },
   allow: (origin) => {
     if (isCommentOrigin(origin)) void requestAccess([origin]).then(() => refreshStatus(currentTab?.id));
@@ -224,6 +226,9 @@ function paint(): void {
   pageActionEl.disabled = !pageAction?.enabled;
   // The footer already offers the PDF picker. Docs and PDF tabs can supply their own Analyze button.
   actionEl.hidden = lead.action === "openReader" || (!!pageAction && (analyzeDocument || lead.action === "readPdf"));
+  onceHint.hidden = siteGroup.hidden || siteEl.disabled || lead.action !== "analyze" || analyzeDocument || actionEl.hidden;
+  if (onceHint.hidden) actionEl.removeAttribute("aria-describedby");
+  else actionEl.setAttribute("aria-describedby", "onceHint");
   if (!pageAction || lead.primary && !actionEl.hidden) pageActionEl.dataset.variant = "outline";
   else delete pageActionEl.dataset.variant;
   // While no engine can score, what waits for one or found none is the status line's to say.
@@ -346,16 +351,19 @@ const ruleSaysOn = (): boolean => (siteRule ? siteRule.mode === "on" : globalDef
 
 /** Only an inherited rule needs an explanation beside the site switch. */
 async function refreshSite(host: string): Promise<void> {
-  globalDefault = await settings.enabled.getValue();
-  granted = await hasAccess(facts.pattern);
-  framesGranted = frames.length === 0 || (await hasAccess(frames[0]!, frames.slice(1)));
-  if (!host) {
-    siteEl.checked = false;
-    siteRuleNote.hidden = true;
-    siteRuleNote.textContent = "";
+  if (!host || !facts.pattern) return;
+  try {
+    [globalDefault, granted, framesGranted, siteRule] = await Promise.all([
+      settings.enabled.getValue(), hasAccess(facts.pattern),
+      frames.length === 0 || hasAccess(frames[0]!, frames.slice(1)), effectiveRule(host),
+    ]);
+  } catch {
+    siteEl.disabled = true;
+    siteError.textContent = t("popupSiteReadFailed");
+    siteError.hidden = false;
     return;
   }
-  siteRule = await effectiveRule(host);
+  siteEl.disabled = false;
   siteEl.checked = granted && framesGranted && ruleSaysOn();
   siteRuleNote.textContent = inheritedRuleNote(host, siteRule);
   siteRuleNote.hidden = !siteRuleNote.textContent;
@@ -420,6 +428,7 @@ async function init(): Promise<void> {
   noteUi("menu");
   try { docsEditor = !!tab?.url && detectDocsPage(new URL(tab.url))?.kind === "editor"; } catch { /* restricted URL */ }
   const host = hostOf(tab?.url);
+  if (host) onceHint.textContent = t("popupOnceHint", host);
   facts.hasTab = tab != null;
   facts.pattern = sitePattern(tab?.url);
   frames = host && facts.pattern ? readerFrames(host) : [];
@@ -436,38 +445,41 @@ async function init(): Promise<void> {
 
   // A page no extension may be granted — a browser page, the web store, a file — has
   // nothing this switch could do.
-  siteEl.disabled = !host || facts.pattern === null;
   await refreshSite(host);
 
-  siteEl.addEventListener("change", () => {
-    if (!host) return;
+  siteEl.addEventListener("change", async () => {
+    if (!host || !facts.pattern || siteEl.disabled) return;
     const want = siteEl.checked;
+    siteError.hidden = true;
+    siteEl.disabled = true;
+    siteEl.checked = granted && framesGranted && ruleSaysOn();
     noteUi(want ? "siteOn" : "siteOff");
-    // The rules first, and only where they disagree with the switch: a site that is off
-    // merely for want of access must not collect a rule saying what the default already
-    // says. Nothing is awaited here — see refreshSite.
-    let written: Promise<void> = Promise.resolve();
-    if (want !== ruleSaysOn()) {
-      const write = switchWrite(host, siteRule, globalDefault, want);
-      written = write.kind === "clear" ? clearSiteOverride(write.host) : setSiteOverride(write.host, write.mode);
-    }
-    if (want && facts.pattern && (!granted || !framesGranted)) {
-      // Turning it on for a site Anagram may not read is asking for the site. The prompt
-      // is the browser's and the explanation is the browser's; Chrome closes the popup to
-      // show it, so everything that follows a yes happens in the worker — the content
-      // script is registered and the open tabs are injected there (lib/access/worker.ts).
-      // An e-book reader's site brings the address it shows the book from (lib/surfaces/frames.ts).
-      void requestAccess([facts.pattern, ...frames]).then((ok) => {
-        if (ok) granted = framesGranted = true;
-        void refreshSite(host); // only reached where the popup survives the prompt
-      });
-      return;
-    }
-    void written.then(async () => {
-      await refreshSite(host); // the line now names wherever the rule ended up
-      sendToTab(tab?.id, { action: ACTIONS.SET_ENABLED, value: want });
+    try {
+      const needsGrant = want && (!granted || !framesGranted);
+      if (needsGrant && import.meta.env.BROWSER === "chrome") {
+        const reply = await browser.runtime.sendMessage({ action: ACTIONS.ENABLE_SITE, pattern: facts.pattern });
+        if (!reply?.ok) {
+          siteError.textContent = t(reply?.error === "declined" ? "onbAccessDeclined" : "optSaveFailed");
+          siteError.hidden = false;
+          return;
+        }
+      } else {
+        // Other browsers need the request in the page handling the click.
+        if (needsGrant && !await requestAccess([facts.pattern, ...frames])) {
+          siteError.textContent = t("onbAccessDeclined");
+          siteError.hidden = false;
+          return;
+        }
+        await saveSiteSwitch(host, want);
+      }
+      void sendToTab(tab?.id, { action: ACTIONS.SET_ENABLED, value: want });
       setTimeout(() => void refreshStatus(tab?.id), 400);
-    });
+    } catch {
+      siteError.textContent = t("optSaveFailed");
+      siteError.hidden = false;
+    } finally {
+      await refreshSite(host);
+    }
   });
 
   pageActionEl.addEventListener("click", () => {

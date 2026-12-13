@@ -88,9 +88,13 @@ const watchLongTasks = (page) =>
   });
 
 const VOCAB_A = "the quick brown fox jumps over a lazy dog while rain falls gently on rooftops and children read books near warm windows during long quiet evenings".split(" ");
+// A and D count work at a fixed deadline. Hold the fake detector at its
+// normal mean so random response times don't decide how much it finishes.
+const FIXED_LATENCY = { latency: [110, 110] };
 const VOCAB_B = "the quick brown fox jumps over a lazy dog while rain falls gently on rooftops and children read books near warm windows during long quiet evenings a timetable moved off paper and nobody noticed until the trains ran on time".split(" ");
 
-test("A) a still page of 3000 paragraphs: first badge, startup long tasks, scoring while scrolling", async ({ page, pages, budget }) => {
+test("A) a still page of 3000 paragraphs: first badge, startup long tasks, scoring while scrolling", async ({ page, pages, budget, nativeHost }) => {
+  nativeHost.setState(FIXED_LATENCY);
   const N = 3000;
   const words = (seed) => {
     const out = [];
@@ -114,11 +118,22 @@ test("A) a still page of 3000 paragraphs: first badge, startup long tasks, scori
     }
   });
   await page.waitForTimeout(2500);
-  const stats = await page.evaluate((sel) => ({ badges: document.querySelectorAll(sel).length, longTasks: window.__longTasks, worst: Math.max(0, ...window.__longTasks) }), BADGE_SEL);
+  const stats = await page.evaluate((sel) => {
+    let visible = 0, tagged = 0;
+    for (const p of document.querySelectorAll("p")) {
+      const { top, bottom } = p.getBoundingClientRect();
+      if (top >= innerHeight) break;
+      if (bottom <= 0) continue;
+      visible++;
+      if (p.querySelector(sel)) tagged++;
+    }
+    return { visible, tagged, badges: document.querySelectorAll(sel).length, longTasks: window.__longTasks, worst: Math.max(0, ...window.__longTasks) };
+  }, BADGE_SEL);
 
   budget("first badge < 4000ms", firstBadgeMs < 4000, `${firstBadgeMs}ms`);
   budget("worst main-thread long task < 1000ms", stats.worst < 1000, `${stats.worst}ms of ${stats.longTasks.length} long tasks`);
   budget("scroll keeps scoring (>= 60 badges after 10 screens)", stats.badges >= 60, `${stats.badges} badges`);
+  budget("every visible paragraph has a badge", stats.visible > 0 && stats.tagged === stats.visible, `${stats.tagged} of ${stats.visible}`);
 });
 
 /** One feed page, built from a post generator so nothing ever copies the DOM (and with it
@@ -221,7 +236,8 @@ test("C) a virtualized feed: what we still hold once it has scrolled past", asyn
 // box and the last line of each of its paragraphs to know which single chip belongs under
 // it. The budget is the browser's own LayoutCount against the same page with no extension:
 // a count, not a duration, so it says the same thing on a slow machine as on a fast one.
-test("D) clamped review cards: the layouts one chip under each box costs, against no extension", async ({ context, pages, budget }) => {
+test("D) clamped review cards: the layouts one chip under each box costs, against no extension", async ({ context, pages, budget, nativeHost }) => {
+  nativeHost.setState(FIXED_LATENCY);
   const CARDS = 60;
   const CARD_PARAS = 3;
   const SCREENS = 12;

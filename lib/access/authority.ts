@@ -1,6 +1,8 @@
 // Authorization follows browser-provided sender identity and a live document port.
 import { browser } from "#imports";
 import { onPortDisconnect } from "../messaging/port";
+import { documentTarget } from "../messaging/tabControl";
+import { IS_FIREFOX } from "../surface";
 import * as v from "valibot";
 import { ACTIONS } from "../messaging/protocol";
 import { callerRole, pageAddress, ScoringViewUpdate, SESSION_HANDSHAKE_MS, SESSION_PORT, SessionSchema, type AccessSender } from "./messages";
@@ -45,18 +47,28 @@ function sameDocument(identity: Identity, sender: AccessSender, session: string)
   if (identity.documentId !== undefined && identity.documentId !== sender.documentId) return false;
   try { return new URL(address).origin === identity.origin; } catch { return false; }
 }
-export function createDocumentAuthority() {
+export function createDocumentAuthority(persistentBackground = IS_FIREFOX) {
+  // Firefox's persistent MV2 page sees each injection. Sending to unrelated
+  // tabs in Firefox can report an exception even with a rejection handler.
+  // An MV3 worker can wake with no record of already injected documents.
+  const readers = persistentBackground ? new Set<number>() : null;
   const live = new Map<string,Live>();
   const once = new Map<string,Identity>();
   let onPortMessage: PortMessageHandler | null = null;
-  const retire = (record:Live, teardown=false) => {
+  const retire = (record: Live, reason: "closed" | "revoked" | "replaced" = "replaced") => {
     if(record.signal.aborted)return;
-    record.revoked = teardown;
+    record.revoked = reason === "revoked";
     record.controller.abort();
     if (live.get(record.key) === record) live.delete(record.key);
     if (once.get(frameKey(record.tabId,record.frameId))?.session === record.session) once.delete(frameKey(record.tabId,record.frameId));
-    if (teardown && record.tabId >= 0) void browser.tabs.sendMessage(record.tabId,{action:ACTIONS.TEARDOWN},{frameId:record.frameId,...(record.documentId ? {documentId:record.documentId} : {})}).catch(()=>undefined);
-    try{record.port.disconnect();}catch{/* already closed */}
+    // Firefox reports a second disconnect as an error when either the
+    // port or its tab has already closed. Only initiate one for a live peer.
+    if (reason !== "closed") {
+      try { record.port.disconnect(); } catch { /* already closed */ }
+    }
+    if (record.revoked && record.tabId >= 0) {
+      void browser.tabs.sendMessage(record.tabId, { action: ACTIONS.TEARDOWN }, documentTarget(record)).catch(() => undefined);
+    }
   };
   // The granted origins, read and compiled once and kept until a grant changes: every
   // content message is checked against them. A read already running when a grant changes
@@ -74,6 +86,8 @@ export function createDocumentAuthority() {
     }
   };
   return {
+    injected(tabId: number) { readers?.add(tabId); },
+    mayHaveReader(tabId: number) { return readers?.has(tabId) ?? true; },
     install() {
       browser.runtime.onConnect.addListener((port) => {
         if (port.name !== SESSION_PORT) return;
@@ -82,7 +96,7 @@ export function createDocumentAuthority() {
         if (!sender || !["content","reader","paste"].includes(role ?? "") || (role !== "paste" && (!Number.isInteger(sender.tab?.id) || !Number.isInteger(sender.frameId)))) {port.disconnect();return;}
         let record:Live | undefined;
         const timer=setTimeout(()=>{if(!record)port.disconnect();},SESSION_HANDSHAKE_MS);
-        onPortDisconnect(port, ()=>{clearTimeout(timer);if(record)retire(record);});
+        onPortDisconnect(port, ()=>{clearTimeout(timer);if(record)retire(record, "closed");});
         port.onMessage.addListener((value) => {
           if (record) {
             if (value && typeof value === "object" && "scoringView" in value) {
@@ -105,6 +119,7 @@ export function createDocumentAuthority() {
           record={key,tabId:sender.tab?.id ?? -1,frameId:sender.frameId ?? 0,url:address,origin:new URL(address).origin,
             documentId:sender.documentId,session:parsed.output.session,documentKey:crypto.randomUUID(),controller,signal:controller.signal,
             scoringSignal:scoringLifetime(controller.signal),port};
+          if (role === "content") readers?.add(record.tabId);
           live.set(key,record); port.postMessage({session:record.session});
         });
       });
@@ -146,16 +161,17 @@ export function createDocumentAuthority() {
     revoke(origins:readonly string[]) {
       grants=undefined;
       for(const [key,identity] of once) if(matchesAny(origins,identity.url))once.delete(key);
-      for(const record of [...live.values()]) if(matchesAny(origins,record.url))retire(record,true);
+      for(const record of [...live.values()]) if(matchesAny(origins,record.url))retire(record,"revoked");
     },
     /** The tab closed, or a new document committed in it (`graceMs`): its one-off grants end
      *  at once; its documents' sessions after `graceMs`, so the document that is leaving can
      *  still say its last on its port as it goes (the browser commits the next page before the
      *  old one's pagehide). A session the next document opened meanwhile is its own. */
     forget(tabId:number, graceMs=0) {
+      readers?.delete(tabId);
       for(const [key,identity] of once)if(identity.tabId===tabId)once.delete(key);
       const leaving=[...live.values()].filter((record)=>record.tabId===tabId);
-      if (graceMs <= 0) { for(const record of leaving) retire(record); return; }
+      if (graceMs <= 0) { for(const record of leaving) retire(record, "closed"); return; }
       setTimeout(()=>{ for(const record of leaving) retire(record); },graceMs);
     },
   };

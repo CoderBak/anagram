@@ -249,8 +249,10 @@ export function setHighlightSurface(dark: boolean | null): void {
   if (_docSheet || _shadowSheet) applyCss();
 }
 
-function applyCss(): void {
-  const css = buildCss(surfaceIsDark());
+let appliedDark: boolean | undefined;
+function applyCss(dark = surfaceIsDark()): void {
+  appliedDark = dark;
+  const css = buildCss(dark);
   if (_docSheet) _docSheet.replaceSync(css);
   if (_shadowSheet) _shadowSheet.replaceSync(css);
 }
@@ -286,7 +288,7 @@ export function highlightSheets(): CSSStyleSheet[] {
   if (!highlightsSupported()) return [];
   if (!_shadowSheet) {
     _shadowSheet = new CSSStyleSheet();
-    _shadowSheet.replaceSync(buildCss(surfaceIsDark()));
+    applyCss();
     _shadowSheet.disabled = !_visible;
   }
   return [_shadowSheet];
@@ -335,7 +337,9 @@ function restate(id: string, active: boolean): void {
 
 /** Re-evaluate the page background and swap the palette (site theme toggles). */
 export function refreshHighlightTheme(): void {
-  applyCss();
+  if (!_docSheet && !_shadowSheet) return;
+  const dark = surfaceIsDark();
+  if (dark !== appliedDark) applyCss(dark);
 }
 
 /**

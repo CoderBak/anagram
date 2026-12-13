@@ -162,6 +162,22 @@ const sha256 = (page) =>
   });
 
 test.describe("the way into the reader", () => {
+  test("a PDF with no filename extension still opens manually after the worker sleeps", async ({ context, extension, files }) => {
+    const url = files.url("/paper");
+    await context.route(url, r => r.fulfill({ contentType: "application/pdf", body: TEST_PDF }));
+    const page = await visit(context, files.url("/ordinary.html"));
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("ServiceWorker.enable");
+    await cdp.send("ServiceWorker.stopAllWorkers");
+    await cdp.detach();
+    await page.goto(url);
+    await expect.poll(() => pdfTabChip(page)).toBe("Analyze PDF");
+    expect(page.url()).toBe(url);
+    await pdfTabChip(page, { click: true });
+    expect(await inReader(page, extension, url)).toBe(true);
+    await readerReady(page);
+  });
+
   test("the toolbar menu's Analyze PDF on a paper's PDF opens THAT PDF in the reading mode", async ({ context, extension }) => {
     const page = await visit(context, ARXIV);
     const offered = await pdfTabChip(page, { click: true });

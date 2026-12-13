@@ -1,6 +1,12 @@
 import { browser } from "#imports";
 import type { ControlMessage } from "./protocol";
 
+/** Safari rejects both selectors together. A document ID also protects
+ * against delivering a stale message to the frame's next occupant. */
+export function documentTarget({ documentId, frameId }: { documentId?: string; frameId: number }) {
+  return documentId ? { documentId } : { frameId };
+}
+
 /**
  * Extension reader pages receive runtime messages; web pages receive tab messages. A tab whose
  * address the browser does not tell (an extension page — the reader itself — or a site with no

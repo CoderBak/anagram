@@ -65,8 +65,10 @@ const cardOf = (page, scope) =>
   );
 
 test("the hover card stays on screen: below the chip at the top edge, pinned at the right edge, out of an overflow:hidden box in the top layer", async ({ fixtures: page }) => {
-  await page.evaluate(() => scrollTo(0, 0));
-  await page.locator(`#topedge ${BADGE_SEL}`).hover();
+  const top = page.locator(`#topedge ${BADGE_SEL}`);
+  // A different system font can leave enough room above the last line.
+  await top.evaluate(el => scrollBy(0, el.getBoundingClientRect().top - 32));
+  await top.hover();
   await expect.poll(() => cardOf(page, "#topedge"), { message: "hover card flips BELOW at viewport top, fully visible" }).toMatchObject({ open: true, below: true, inViewport: true, visible: true });
   await page.mouse.move(5, 400);
 
@@ -75,7 +77,9 @@ test("the hover card stays on screen: below the chip at the top edge, pinned at 
   await page.mouse.move(5, 400);
 
   const clipped = page.locator(`#clipbox ${BADGE_SEL}`);
-  await clipped.scrollIntoViewIfNeeded();
+  // Put the chip near the top so the card must open below it and out
+  // of the box, even when an entire compact card would fit above it.
+  await clipped.evaluate(el => scrollBy(0, el.getBoundingClientRect().top - 32));
   await clipped.hover();
   // The card must reach outside the clip box and still be the thing under the pointer there.
   const escape = () =>
@@ -256,7 +260,9 @@ test("a chip after a paragraph's closing link sits outside it, and clicking it n
     const last = [...link.getClientRects()].at(-1);
     return {
       x, y, mark: document.elementFromPoint(x, y) === el,
-      link: document.elementFromPoint(last.right - 1, last.top + last.height / 2) === link,
+      // Chromium on macOS can hit the following full stop in the final
+      // fractional pixel of a link's client rect even without a mark.
+      link: document.elementFromPoint(last.right - 2, last.top + last.height / 2) === link,
       insideLink: !!el.closest("a"),
     };
   });
@@ -366,12 +372,16 @@ test("the toolbar menu lists the flagged paragraphs — heavily edited and AI-ge
   expect.soft((await menuReport(menu)).rows.length, only).toBeLessThanOrEqual(shown.rows.length);
 });
 
-// The host goes away: the batch in flight renders "Unavailable", which the page counts for the
-// toolbar menu, and nothing new is dispatched; it comes back and everything is queued again
-// by itself (no reload, no Rescan). Twice: a paragraph under 510 bytes meets the dead socket with its
-// score request, one twice as long with its token count.
+// A missing chip alone doesn't prove the request met the stopped engine.
+// Wait for the content script to pause dispatch before checking the page.
+const dispatchPaused = page => page.waitForEvent("console", {
+  predicate: m => m.text().includes("dispatch paused"), timeout: 20_000,
+});
+
+// A paragraph under 510 bytes meets the dead socket with its score request,
+// one twice as long with its token count. Both recover without a reload.
 for (const [path, repeat] of [["score", 1], ["count", 2]]) {
-  test(`the host goes away and comes back with a ${path} request in flight: Unavailable, then read again by itself`, async ({ page, fixturesUrl, nativeHost, storage, tell }) => {
+  test(`the host goes away and comes back with a ${path} request in flight: wait quietly and recover automatically`, async ({ page, fixturesUrl, nativeHost, storage, tell }) => {
     await storage.set({ debug: true });
     const scans = [];
     page.on("console", (m) => {
@@ -386,39 +396,33 @@ for (const [path, repeat] of [["score", 1], ["count", 2]]) {
         const el = document.createElement("p");
         el.id = pid;
         el.textContent = Array.from({ length: times }, () => `${pid.toUpperCase()} paragraph is appended while the scoring fixture is stopped, so ` +
-          "the extension must not invent a verdict for it: the batch that hits the dead socket renders as " +
-          "Unavailable and later paragraphs wait without any chip, until a health probe succeeds again and " +
-          "every waiting or unavailable unit is queued once more without a reload or a manual rescan. " +
+          "the extension must not invent a verdict for it. Both the first paragraph and the later ones " +
+          "wait without any chip until a health probe succeeds again and every waiting paragraph is " +
+          "queued once more without a reload or a manual rescan. " +
           "Till then, a reader has to be able to tell a unit that waits from one that was read, and a fault from a verdict.").join(" ");
         document.querySelector("main").prepend(el);
       }, { pid: `${id}${path}`, times: repeat });
     const pill = (id) => page.locator(`#${id}${path} ${BADGE_SEL} .pill`);
-    /** What the page tells the toolbar menu: how many of its paragraphs are Unavailable. */
-    const unavailable = async () => (await tell(page, { action: "getTabState" }))?.unavailable ?? null;
+    const counts = async () => (await tell(page, { action: "getTabState", reportOffset: 0 }))?.report.counts;
 
-    const down = `fixture down (${path} request): in-flight batch renders Unavailable and is counted so, later paragraphs get no chip`;
+    const down = `fixture down (${path} request): one engine problem, no per-passage failures`;
     await nativeHost.close(); // connection refused from here on
-    await addPara("down1");
-    // Settled: past "analyzing…" — the pending chip goes in at dispatch, BEFORE the reply
-    // that puts the page in the down state.
-    await expect(pill("down1"), down).toHaveClass(/band-unknown/);
-    await expect(pill("down1"), down).not.toHaveClass(/pending/);
-    await expect.poll(unavailable, { message: down }).toBeGreaterThan(0);
+    await Promise.all([dispatchPaused(page), addPara("down1")]);
+    await expect(pill("down1"), down).toHaveCount(0);
+    expect(await counts(), down).toMatchObject({pending: 1, unavailable: 0});
     const scanned = scans.length;
     await addPara("down2");
     // The walk has the paragraph; nothing may dispatch it while the host is down.
     await expect.poll(() => scans.length, { message: `${down} (the walk saw it)` }).toBeGreaterThan(scanned);
     await page.waitForTimeout(ABSENCE_MS);
     await expect(page.locator(`#down2${path} ${BADGE_SEL}`), down).toHaveCount(0);
-    expect(await unavailable(), down).toBeGreaterThan(0);
+    expect(await counts(), down).toMatchObject({pending: 2, unavailable: 0});
 
-    const back = `fixture back (${path} request): waiting + Unavailable units re-queued automatically`;
+    const back = `fixture back (${path} request): both paragraphs re-queued automatically`;
     await nativeHost.resume(); // the same native registration
     await expect(settledChips(page, `#down2${path}`), back).toHaveCount(1, { timeout: 30_000 });
     await expect(pill("down1"), back).not.toHaveClass(/band-unknown|pending/, { timeout: 30_000 });
-    // Off screen, what the outage left Unavailable is read again by the background lane, which
-    // keeps to its pace (lib/capture/pace.ts): on a loaded machine that is a few seconds more.
-    await expect.poll(unavailable, { message: back, timeout: 30_000 }).toBe(0);
+    await expect.poll(counts, { message: back, timeout: 30_000 }).toMatchObject({pending: 0, unavailable: 0});
   });
 }
 
@@ -426,13 +430,15 @@ for (const [path, repeat] of [["score", 1], ["count", 2]]) {
 // in (the fixture's `loadingWaits`): a page paused while the engine was away goes on as soon as
 // its recheck hears the engine is loading, so its paragraphs are read the moment the model is.
 // The local engine says "not ready" while it loads, and a page waits for ready (above).
-test("the host comes back loading its model, as the in-browser engine does: the paused page is sent while it loads", async ({ page, fixturesUrl, nativeHost, tell }) => {
+test("the host comes back loading its model, as the in-browser engine does: the paused page is sent while it loads", async ({ page, fixturesUrl, nativeHost, tell, storage }) => {
+  await storage.set({debug:true});
   await page.goto(fixturesUrl, { waitUntil: "load" });
   for (const [id, n] of Object.entries(UNITS)) await expect(settledChips(page, `#${id}`), `#${id} is read`).toHaveCount(n);
   /** What the page tells the toolbar menu: how many of its paragraphs are Unavailable. */
   const unavailable = async () => (await tell(page, { action: "getTabState" }))?.unavailable ?? null;
   const pill = page.locator(`#loading1 ${BADGE_SEL} .pill`);
   await nativeHost.close();
+  const paused = dispatchPaused(page);
   await page.evaluate(() => {
     const el = document.createElement("p");
     el.id = "loading1";
@@ -442,16 +448,15 @@ test("the host comes back loading its model, as the in-browser engine does: the 
       "and a paragraph sent early is read the moment the model is.";
     document.querySelector("main").prepend(el);
   });
-  const down = "fixture down: the paragraph is Unavailable, and counted so";
-  await expect(pill, down).toHaveClass(/band-unknown/);
-  await expect(pill, down).not.toHaveClass(/pending/);
-  await expect.poll(unavailable, { message: down }).toBeGreaterThan(0);
+  await paused;
+  await expect(pill).toHaveCount(0);
+  expect(await unavailable()).toBe(0);
 
   nativeHost.setState({ startupMs: 12_000, loadingWaits: true });
   await nativeHost.resume();
   const sent = "fixture back and loading its model: the paused page sends the paragraph while the model loads";
   const sentWhileLoading = () => nativeHost.requests().some((r) => r.op === "score" && r.loading === true && r.payload.blocks.some((b) => b.text.includes("LOADING1")));
   await expect.poll(sentWhileLoading, { message: sent, timeout: 15_000 }).toBe(true);
-  expect(await unavailable(), `${sent} (and it is no longer counted Unavailable)`).toBe(0);
+  expect(await unavailable(), sent).toBe(0);
   await expect(pill, "and it is read once the model is in").not.toHaveClass(/band-unknown|pending/, { timeout: 30_000 });
 });

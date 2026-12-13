@@ -8,7 +8,7 @@ import { browser } from "#imports";
 import { t } from "../i18n";
 import { settings } from "../settings/settings";
 import { FILE_ORIGIN, getFileAccess, openFileAccessSettings, requestFileAccess } from "../pdf/fileAccess";
-import { bindConfirmedToggle } from "./confirmedToggle";
+import { bindConfirmedToggle, type ToggleError } from "./confirmedToggle";
 import { FILE_URL_ACCESS_SUPPORTED } from "../surface";
 import { switchInput } from "./switchInput";
 import "./rows.css";
@@ -31,9 +31,9 @@ export function mountPdfRows(host: HTMLElement, { readAhead = false, setup = fal
   autoBody.append(autoInput);
   auto.append(autoLabel, autoBody, autoError);
   host.append(auto);
-  const failedIn = (line: HTMLElement) => (bad: boolean): void => {
-    line.textContent = bad ? t("optSaveFailed") : "";
-    line.hidden = !bad;
+  const failedIn = (line: HTMLElement) => (failure: ToggleError): void => {
+    line.textContent = failure ? t(failure === "read" ? "optReadFailed" : "optSaveFailed") : "";
+    line.hidden = !failure;
   };
   bindConfirmedToggle(autoInput, settings.autoOpenPdfs, failedIn(autoError));
   if (setup) return;
@@ -75,7 +75,10 @@ export function mountPdfRows(host: HTMLElement, { readAhead = false, setup = fal
     steps.hidden = false;
     return;
   }
-  const failed = failedIn(localError);
+  const failed = (): void => {
+    localError.textContent = t("optFileAccessUnchanged");
+    localError.hidden = false;
+  };
 
   let generation = 0;
   async function refresh(): Promise<void> {
@@ -93,18 +96,14 @@ export function mountPdfRows(host: HTMLElement, { readAhead = false, setup = fal
     }
   }
   state.addEventListener("change", () => {
-    if (!state.checked) {
-      steps.hidden = true;
-      void browser.permissions.remove({ origins: [FILE_ORIGIN] }).catch(() => false).finally(() => void refresh());
-      return;
-    }
+    const enabling = state.checked;
+    localError.hidden = steps.hidden = true;
     // The permission request keeps the change's activation only if nothing comes before it.
-    const asked = requestFileAccess();
+    const asked = enabling ? requestFileAccess() : browser.permissions.remove({ origins: [FILE_ORIGIN] });
     state.disabled = true;
     void asked.then(async (accepted) => {
-      // Declined: the switch goes back off, which says so.
-      failed(false);
-      if (!accepted) return;
+      if (!accepted) return failed();
+      if (!enabling) return;
       if (!(await getFileAccess()).allowed) {
         // The browser's own switch is still off: say where it is, open it where we can, and
         // come on once it is on (refresh on focus).
@@ -112,9 +111,9 @@ export function mountPdfRows(host: HTMLElement, { readAhead = false, setup = fal
         steps.hidden = false;
         await showSteps();
       }
-    }).catch(() => failed(true)).finally(() => {
+    }).catch(failed).finally(async () => {
+      await refresh();
       state.disabled = false;
-      void refresh();
     });
   });
   window.addEventListener("focus", () => void refresh());

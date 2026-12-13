@@ -8,6 +8,7 @@
 // partial download. The engine's directory holds the verified files, `.part` files of
 // unfinished downloads and `state.json` (settings, and which files were verified).
 // `FileStore` is the seam; the suite runs the engine on the in-memory store.
+import { yieldToMessages } from "./scheduling";
 
 export interface FileWriter {
   /** Throws QuotaExceededError when the disk has no room for the chunk (lib/webengine/download.ts outOfSpace). */
@@ -21,8 +22,8 @@ export interface FileStore {
   size(name: string): Promise<number | null>;
   /** The whole file. */
   read(name: string): Promise<Uint8Array>;
-  /** The file as a Blob, read from disk only as it is read. */
-  file(name: string): Promise<Blob>;
+  /** Stream slices straight from disk during session creation, then release the file lock. */
+  withFile<T>(name: string, use: (file: Blob) => Promise<T>): Promise<T>;
   /** The file's bytes from the start, in chunks. */
   stream(name: string, chunkBytes?: number): AsyncIterable<Uint8Array>;
   /** A writer at the end of the file (`append`), or over it from its start: cut to what was
@@ -53,7 +54,50 @@ interface SyncHandle {
 }
 interface OpfsFile extends FileSystemFileHandle {
   createSyncAccessHandle(): Promise<SyncHandle>;
-  move?(name: string): Promise<void>;
+  move?(directory: FileSystemDirectoryHandle, name: string): Promise<void>;
+}
+
+// The JSPI loader calls file.slice(offset, end).stream() for each tensor. In
+// Chrome a read from a native File slice can stall indefinitely, even after the
+// download has finished. Fill the loader's own buffer from the worker's OPFS
+// handle instead. Keep the Blob for normal header reads and nested slices.
+class ModelFile extends Blob {
+  constructor(file: Blob, private readonly source: { access: SyncHandle; deadline: number }, private readonly base = 0) {
+    super([file], { type: file.type });
+  }
+
+  override slice(start = 0, end?: number, type?: string): Blob {
+    const offset = Math.trunc(start) || 0;
+    const from = offset < 0 ? Math.max(this.size + offset, 0) : Math.min(offset, this.size);
+    return new ModelFile(super.slice(start, end, type), this.source, this.base + from);
+  }
+
+  override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+    const { source, base, size } = this;
+    let at = 0;
+    return new ReadableStream({
+      type: "bytes",
+      async pull(controller) {
+        // Each tensor has a new stream. Share the deadline so a succession
+        // of small tensors also lets the worker answer status requests.
+        if (performance.now() >= source.deadline) {
+          await yieldToMessages();
+          source.deadline = performance.now() + 50;
+        }
+        const request = controller.byobRequest;
+        if (at === size) { controller.close(); request?.respond(0); return; }
+        const view = request?.view;
+        const length = Math.min(size - at, view?.byteLength ?? 1024 * 1024, CHUNK);
+        const bytes = view ? new Uint8Array(view.buffer, view.byteOffset, length) : new Uint8Array(length);
+        const read = source.access.read(bytes, { at: base + at });
+        if (read <= 0) throw new Error("short read from the origin-private file system");
+        at += read;
+        if (request) request.respond(read);
+        else controller.enqueue(bytes.subarray(0, read));
+        if (at === size) controller.close();
+      },
+    });
+  }
 }
 
 /** The origin-private file system, from a dedicated worker (synchronous access handles). */
@@ -86,10 +130,13 @@ export class OpfsStore implements FileStore {
     } finally { access.close(); }
   }
 
-  async file(name: string): Promise<Blob> {
+  async withFile<T>(name: string, use: (file: Blob) => Promise<T>): Promise<T> {
     const file = await this.handle(name);
     if (!file) throw new Error(`no such file: ${name}`);
-    return file.getFile();
+    const source = await file.getFile();
+    const access = await file.createSyncAccessHandle();
+    try { return await use(new ModelFile(source, { access, deadline: performance.now() + 50 })); }
+    finally { access.close(); }
   }
 
   private readAll(access: SyncHandle, target: Uint8Array): void {
@@ -180,7 +227,8 @@ export class OpfsStore implements FileStore {
     const file = await this.handle(from);
     if (!file) throw new Error(`no such file: ${from}`);
     await this.delete(to);
-    if (file.move) { await file.move(to); return; }
+    // Safari requires the destination directory even for a same-directory rename.
+    if (file.move) { await file.move(this.dir, to); return; }
     // The verified part stays available for Retry until the copy has flushed.
     const source = await file.createSyncAccessHandle();
     try {
@@ -236,8 +284,8 @@ export class MemoryStore implements FileStore {
     if (!file) throw new Error(`no such file: ${name}`);
     return file.slice();
   }
-  async file(name: string): Promise<Blob> {
-    return new Blob([await this.read(name) as Uint8Array<ArrayBuffer>]);
+  async withFile<T>(name: string, use: (file: Blob) => Promise<T>): Promise<T> {
+    return use(new Blob([await this.read(name) as Uint8Array<ArrayBuffer>]));
   }
   async *stream(name: string, chunkBytes = 64 * 1024): AsyncIterable<Uint8Array> {
     const file = await this.read(name);

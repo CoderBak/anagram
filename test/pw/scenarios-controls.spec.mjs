@@ -290,6 +290,41 @@ test("the popup on a page being read offers Rescan next to the result and omits 
   await expect(rescan).toBeFocused();
 });
 
+test("the toolbar retries only unavailable passages and preserves a good score and its card", async ({ context, page, pages, extension, nativeHost, tell }) => {
+  nativeHost.setState({rules:[{contains:"RETRY-TWO", result:{bucket:0, score:0, probs:[.25,.25,.25,.25], degraded:true}}]});
+  pages.serve({ "/retry.html": CONTROLS_PAGE("RETRY") });
+  await page.goto(pages.url("/retry.html"));
+  const tries = part => nativeHost.textsSince().filter(text => text.includes("RETRY-" + part)).length;
+  await expect.poll(() => tries("TWO")).toBe(3);
+  await expect(page.locator("#p2 .pill:not(.pending) .num")).toHaveText("Unavailable");
+  await page.locator("#p1 .hit-area").click();
+  const card = page.locator("#p1 .card");
+  await expect(card).toBeVisible();
+  const original = await card.elementHandle();
+  const popup = await popupOver(context, extension, page);
+  const retry = popup.getByRole("button", {name:"Retry", exact:true});
+  await expect(retry).toBeVisible();
+  await expect(retry).toHaveAccessibleDescription(/1 unavailable/);
+  await expect(popup.locator("#action")).toHaveText("Rescan");
+  nativeHost.setState({rules:[]});
+  // The same tab can already be a different document by the time a menu action arrives.
+  expect(await tell(page, {action:"retryBackend", documentId:"old"})).toEqual({ok:false});
+  await retry.focus();
+  await expect(retry).toBeFocused();
+  // A successful reply can close the popup before Playwright releases Enter.
+  await popup.keyboard.press("Enter").catch((error) => {
+    if (!popup.isClosed() || !error.message.includes("Target page, context or browser has been closed")) throw error;
+  });
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  await expect(page.locator("#p2 .pill.scored")).toHaveCount(1);
+  await expect(card).toBeVisible();
+  expect(await original.evaluate(node => node.isConnected)).toBe(true);
+  expect(["ONE","TWO","THREE"].map(tries)).toEqual([1,4,1]);
+  const updated = await popupOver(context, extension, page);
+  await expect(updated.locator(".report-heading #action")).toHaveText("Rescan");
+  await expect(updated.getByRole("button", {name:"Retry", exact:true})).toHaveCount(0);
+});
+
 test("the popup on a page Anagram is off for offers to analyze it", async ({ context, page, pages, extension, storage, tell }) => {
   pages.serve({ "/popup-state.html": CONTROLS_PAGE("POPUPSTATE") });
   await storage.set({ enabled: false });
@@ -297,6 +332,7 @@ test("the popup on a page Anagram is off for offers to analyze it", async ({ con
   await runsHere(page, tell, false);
   const popup = await popupOver(context, extension, page);
   await expect.poll(() => popupSays(popup), { message: `${ONE_ACTION} (off)` }).toMatchObject({ button: "Analyze this page", primary: true, status: "" });
+  await expect(popup.locator("#action")).toHaveAccessibleDescription("Check this page once, or turn on automatic scans for localhost.");
   const title = await popup.locator("h1").boundingBox();
   const action = await popup.locator("#action").boundingBox();
   expect(action.x).toBeGreaterThanOrEqual(title.x + title.width);
@@ -342,8 +378,62 @@ test("the popup with the engine gone opens Settings, and offers no terminal comm
   await expect(context.pages().find((p) => p.url() === settingsUrl).locator("#engineLabel"), `${down}: engine controls are in view`).toBeInViewport();
 });
 
+test("a site preference read failure leaves the other popup controls usable", async ({ context, pages, page, extension }) => {
+  pages.serve({"/article": CONTROLS_PAGE("storage")});
+  await page.goto(pages.url("/article"));
+  const menu = await context.newPage();
+  const errors = [];
+  menu.on("pageerror", error => errors.push(error.message));
+  await menu.addInitScript(() => {
+    const get = chrome.storage.local.get.bind(chrome.storage.local);
+    chrome.storage.local.get = (keys, ...args) => [keys].flat().includes("siteOverrides")
+      ? Promise.reject(new Error("Cannot read site rules")) : get(keys, ...args);
+  });
+  await page.bringToFront();
+  await menu.goto(extension.url("popup.html"));
+  await expect(menu.locator("#siteError")).toBeVisible();
+  await expect(menu.locator("#siteEnabled")).toBeDisabled();
+  await expect(menu.locator("#action")).toBeEnabled();
+  const opened = context.waitForEvent("page");
+  await menu.locator("#analyzeText").click();
+  await expect(await opened).toHaveURL(extension.url("paste.html"));
+  expect(errors).toEqual([]);
+});
+
 test.describe("Optional website access", () => {
   test.use({ build: "shipping" });
+
+  test("the real toolbar action checks an ungranted page once without saving a rule", async ({ context, page, pages, extension, storage }) => {
+    pages.serve({ "/toolbar": CONTROLS_PAGE("TOOLBAR") });
+    const settings = await context.newPage();
+    await settings.goto(extension.url("options.html"));
+    await page.goto(pages.url("/toolbar"));
+    await page.bringToFront();
+    const origins = () => settings.evaluate(async () => (await chrome.permissions.getAll()).origins);
+    const initial = await stored(storage);
+    expect(await origins()).toEqual([]);
+    const cdp = await context.browser().newBrowserCDPSession();
+    try {
+      // Chrome grants activeTab when it opens this popup. The protocol needs
+      // the tab target itself, not the page target Playwright attaches to.
+      const { targetInfos } = await cdp.send("Target.getTargets", { filter: [{ type: "tab" }, { exclude: true }] });
+      const { targetId } = targetInfos.find(t => t.url === page.url());
+      await cdp.send("Extensions.triggerAction", { id: extension.extId, targetId });
+      await expect.poll(() => settings.evaluate(() => {
+        const [menu] = chrome.extension.getViews({ type: "popup" });
+        return menu?.document.querySelector("#onceHint")?.checkVisibility();
+      })).toBe(true);
+      await settings.evaluate(() => chrome.extension.getViews({ type: "popup" })[0].document.querySelector("#action").click());
+      await expect.poll(() => settings.evaluate(async url => {
+        const tab = (await chrome.tabs.query({})).find(t => t.url === url);
+        return tab && (await chrome.tabs.sendMessage(tab.id, { action: "getTabState" }).catch(() => null))?.scored;
+      }, page.url())).toBe(3);
+      expect(await origins()).toEqual([]);
+      expect(await stored(storage)).toEqual(initial);
+    } finally {
+      await cdp.detach();
+    }
+  });
 
   async function scriptPermissionPrompt(page, initial) {
     // Playwright cannot click the browser-owned permission prompt. Keep its answer pending
@@ -352,6 +442,7 @@ test.describe("Optional website access", () => {
       let origins = [...initial];
       window.requestedOrigins = [];
       chrome.permissions.getAll = async () => ({ origins: [...origins], permissions: [] });
+      chrome.permissions.contains = async ({ origins: requested }) => requested?.every(origin => origins.includes(origin)) ?? false;
       chrome.permissions.request = ({ origins: requested }) => {
         if (!navigator.userActivation.isActive) return Promise.reject(new Error("Missing user gesture"));
         window.requestedOrigins.push(requested);
@@ -369,6 +460,59 @@ test.describe("Optional website access", () => {
     }, initial);
   }
 
+  for (const close of [false, true]) test(`a grant changes an off rule only after approval, with the popup ${close ? "closed" : "open"}`, async ({ context, pages, page, extension, storage }) => {
+    pages.serve({"/grant": CONTROLS_PAGE("grant")});
+    await page.goto(pages.url("/grant"));
+    const host = new URL(page.url()).hostname;
+    await storage.set({siteOverrides: {[host]: "off"}});
+    const menu = await context.newPage();
+    // Keep the browser's answer pending in the same place it will arrive,
+    // so we can close the menu without dropping the permission result.
+    const worker = extension.worker();
+    await worker.evaluate(() => {
+      self.prompts = [];
+      chrome.permissions.request = ({ origins }) => new Promise(resolve => {
+        self.prompts.push(origins);
+        self.answer = resolve;
+      });
+    });
+    // A real toolbar click grants activeTab, so the popup can read this URL
+    // even though the extension has no ongoing host permission.
+    await menu.addInitScript(url => {
+      const query = chrome.tabs.query.bind(chrome.tabs);
+      chrome.tabs.query = async (...args) => (await query(...args)).map(tab => ({ ...tab, url }));
+      chrome.permissions.contains = async () => !!window.approved;
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = (msg, ...rest) => {
+        if (msg.action === "enableSite" && !navigator.userActivation.isActive) throw new Error("Missing user gesture");
+        return send(msg, ...rest);
+      };
+    }, page.url());
+    await page.bringToFront();
+    await menu.goto(extension.url("popup.html"));
+    const toggle = menu.locator("#siteEnabled");
+    await expect(toggle).toBeEnabled();
+    await menu.locator("label[for=siteEnabled]").click();
+    await expect(toggle).toBeDisabled();
+    const requested = () => worker.evaluate(() => self.prompts);
+    await expect.poll(requested).toEqual([["http://localhost/*"]]);
+    await worker.evaluate(() => self.answer(false));
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).not.toBeChecked();
+    await expect(menu.locator("#siteError")).toBeVisible();
+    expect((await storage.get("siteOverrides")).siteOverrides).toEqual({[host]: "off"});
+    await menu.locator("label[for=siteEnabled]").click();
+    await expect.poll(requested).toHaveLength(2);
+    if (close) await menu.close();
+    else await menu.evaluate(() => window.approved = true);
+    await worker.evaluate(() => self.answer(true));
+    await expect.poll(async () => (await storage.get("siteOverrides")).siteOverrides).toEqual({[host]: "on"});
+    if (!close) {
+      await expect(toggle).toBeChecked();
+      await expect(menu.locator("#siteError")).toBeHidden();
+    }
+  });
+
   test("setup asks only for the chosen website and keeps the PDF choice available after a grant", async ({ page, extension }) => {
     await scriptPermissionPrompt(page, []);
     await page.goto(extension.url("onboarding.html"));
@@ -380,9 +524,12 @@ test.describe("Optional website access", () => {
     await address.fill("*.example.org");
     await address.press("Enter");
     expect(await address.evaluate(el => el.validity.valid)).toBe(false);
+    await expect(address).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#grantMessage")).toBeVisible();
     expect(await page.evaluate(() => window.requestedOrigins)).toEqual([]);
 
     await address.fill("example.org/article?source=https://example.com");
+    await expect(address).not.toHaveAttribute("aria-invalid", "true");
     await address.press("Enter");
     expect(await page.evaluate(() => window.requestedOrigins)).toEqual([["https://example.org/*"]]);
     await expect(all).toBeDisabled();
@@ -419,11 +566,13 @@ test.describe("Optional website access", () => {
     await expect(toggle).toBeEnabled();
     await expect(toggle).not.toBeChecked();
     await expect(removeSites).toBeVisible();
+    await expect(page.locator("#site-access [role=alert]")).toBeVisible();
 
     await toggle.focus();
     await page.keyboard.press("Space");
     await page.evaluate(() => window.answerPrompt(true));
     await expect(toggle).toBeChecked();
+    await expect(page.locator("#site-access [role=alert]")).toBeHidden();
     await expect(removeSites).toBeHidden();
     await toggle.click();
     await expect(toggle).not.toBeChecked();

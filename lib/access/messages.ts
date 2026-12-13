@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { validRelease, type DetectorRelease } from "../detectorReleases";
 import { safePdfSource } from "../pdf/source";
 import { isCommentOrigin } from "./commentFrames";
+import { sitePattern } from "./patterns";
 import { CONTRACT_LIMITS, CONTRACT_VERSION } from "../contract";
 import { ACTIONS } from "../messaging/protocol";
 import { UI_EVENTS } from "../stats/model";
@@ -45,6 +46,7 @@ const schema = v.variant("action",[
   v.strictObject({action:v.literal(ACTIONS.SCORE_BATCH),session,scoringView:v.optional(viewNumber),req:ScoreRequestSchema}),
   v.strictObject({action:v.literal(ACTIONS.COUNT_TOKENS),session,scoringView:v.optional(viewNumber),texts:TokenTexts}),
   v.strictObject({action:v.literal(ACTIONS.ANALYZE_TAB),tabId}),
+  v.strictObject({action:v.literal(ACTIONS.ENABLE_SITE),pattern:v.pipe(url,v.check(p => sitePattern(p) === p))}),
   v.strictObject({action:v.literal(ACTIONS.OPEN_PDF_READER),session,tabId:v.optional(tabId),url:v.optional(pdfUrl)}),
   v.strictObject({action:v.literal(ACTIONS.GET_PDF_STATUS),tabId}),
   v.strictObject({action:v.literal(ACTIONS.PDF_TAB_OPENED),session,url,contentType:v.literal("application/pdf"),protocol:v.picklist(["http:","https:"]),navigationType:v.picklist(["navigate","reload","back_forward","prerender"])}),
@@ -56,6 +58,7 @@ const schema = v.variant("action",[
   v.strictObject({action:v.literal(ACTIONS.UPDATE_BADGE),session,flagged:v.pipe(v.number(),v.integer(),v.minValue(0),v.maxValue(1_000_000))}),
   v.strictObject({action:v.literal(ACTIONS.GET_TOP_HOST),session}),
   v.strictObject({action:v.literal(ACTIONS.READ_FRAME)}),
+  v.strictObject({action:v.literal(ACTIONS.RESTORED_ACCESS)}),
   v.strictObject({action:v.literal(ACTIONS.GET_BACKEND_STATUS),session,probe:v.optional(v.boolean())}),
   v.strictObject({action:v.literal(ACTIONS.COMMENT_ACCESS),session,origins:v.pipe(v.array(commentOrigin),v.maxLength(8))}),
   v.strictObject({action:v.literal(ACTIONS.GET_ENGINE)}),
@@ -119,7 +122,7 @@ export function callerRole(sender: AccessSender, extensionId: string, root: stri
 export function permitsMessage(role: CallerRole, msg: WorkerMessage, sender: AccessSender): boolean {
   switch (msg.action) {
     case ACTIONS.CLEAR_CACHE: case ACTIONS.GET_CACHE_COUNT: case ACTIONS.SET_CACHE_MODE: return role === "options";
-    case ACTIONS.ANALYZE_TAB: case ACTIONS.GET_PDF_STATUS: return role === "popup";
+    case ACTIONS.ANALYZE_TAB: case ACTIONS.GET_PDF_STATUS: case ACTIONS.ENABLE_SITE: return role === "popup";
     case ACTIONS.OPEN_PDF_READER:
       return role === "popup" ? msg.tabId !== undefined && !!msg.url : role === "content" && sender.frameId === 0 && msg.tabId === undefined && msg.url === undefined;
     case ACTIONS.PDF_TAB_OPENED: return role === "content" && sender.frameId === 0 && msg.url === sender.url && new URL(msg.url).protocol === msg.protocol;
@@ -127,7 +130,7 @@ export function permitsMessage(role: CallerRole, msg: WorkerMessage, sender: Acc
     case ACTIONS.SCORE_BATCH: case ACTIONS.COUNT_TOKENS: return role === "content" || role === "reader" || role === "paste";
     case ACTIONS.GET_TOP_HOST: return role === "content";
     // A frame's stub, which has no session yet: the reader it asks for opens one.
-    case ACTIONS.READ_FRAME: return role === "content";
+    case ACTIONS.READ_FRAME: case ACTIONS.RESTORED_ACCESS: return role === "content";
     case ACTIONS.UPDATE_BADGE: return (role === "content" || role === "reader") && sender.frameId === 0;
     case ACTIONS.GET_BACKEND_STATUS: return true;
     case ACTIONS.COMMENT_ACCESS: return role === "content" && sender.frameId === 0;

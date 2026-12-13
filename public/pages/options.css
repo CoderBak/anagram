@@ -1,6 +1,8 @@
 .page {
   max-width: 760px;
 }
+.page > .hdr { flex-wrap: wrap; }
+.page > .hdr .text-action { margin-inline-start: auto; }
 .settings {
   display: grid;
   gap: 10px;

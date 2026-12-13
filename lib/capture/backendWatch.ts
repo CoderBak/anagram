@@ -1,8 +1,7 @@
 // lib/capture/backendWatch.ts — whether the engine answers, as a page sees it.
 //
-// In-flight batches render "Unavailable" (degraded results, never cached). Nothing else is
-// dispatched until the worker's probe finds the engine up, idle or loading again; then every
-// Unavailable unit is re-observed so it re-dispatches by visibility, and the queue resumes.
+// The toolbar explains a shared outage. The page holds unfinished paragraphs
+// outside the verdict cache until the engine is up, idle or loading again.
 // Loading is the in-browser engine's, which holds what it is sent until its model is in (the
 // local engine says "not ready" while it loads: down). The orchestrator says what follows a
 // change (lib/capture/orchestrator.ts); this keeps the state, the polling and the probe.
@@ -16,6 +15,8 @@ export interface BackendWatch {
   heard(backend: string | undefined): void;
   /** Ask the worker now. `force`: somebody's Retry, which may start an engine it gave up on. */
   check(force: boolean): Promise<void>;
+  /** Background tabs can wait for a visible reader before asking again. */
+  setHidden(hidden: boolean): void;
   /** The page froze: no more polling, and what was heard stays. */
   halt(): void;
   /** The run is over: no more polling, and up for the next run. */
@@ -40,35 +41,51 @@ export function createBackendWatch(o: {
   generation(): number;
 }): BackendWatch {
   let down = false;
+  let hidden = false;
+  let pending: { generation: number; forced: boolean; promise: Promise<void> } | undefined;
   let timer: ReturnType<typeof setInterval> | null = null;
   const stopPolling = (): void => {
+    pending = undefined;
     if (timer !== null) clearInterval(timer);
     timer = null;
   };
+  function startPolling(): void {
+    if (hidden || !down) return;
+    timer ??= setInterval(() => void watch.check(false), o.pollMs);
+    void watch.check(false);
+  }
   const watch: BackendWatch = {
     get down() { return down; },
     heard(backend) {
       if (backend === "down" && !down) {
         down = true;
         o.changed(true);
-        timer ??= setInterval(() => void watch.check(false), o.pollMs);
         // The engine may be down for want of setup, which the popup says at once.
-        void watch.check(false);
+        startPolling();
       } else if (backend === "up" && down) {
         down = false;
         stopPolling();
         o.changed(false);
       }
     },
-    async check(force) {
+    setHidden(value) {
+      if (hidden === value) return;
+      hidden = value;
+      if (hidden) stopPolling();
+      else startPolling();
+    },
+    check(force) {
       const generation = o.generation();
+      if (hidden && !force) return Promise.resolve();
+      // A slow check can outlast the polling interval. A deliberate Retry may
+      // supersede it, but the older reply must never adopt a stale model.
+      if (pending?.generation === generation && (!force || pending.forced)) return pending.promise;
       if (!o.alive()) {
         o.freeze();
-        return;
+        return Promise.resolve();
       }
-      try {
-        const status = await o.probe(force);
-        if (generation !== o.generation()) return;
+      const promise = o.probe(force).then(status => {
+        if (pending?.promise !== promise || generation !== o.generation()) return;
         o.learned(status);
         if (status?.active === "server" || status?.active === "idle" || status?.active === "loading") {
           watch.heard("up");
@@ -76,14 +93,17 @@ export function createBackendWatch(o: {
           // is the only place such a tab can notice the engine came back as another model.
           o.adopt(status.model);
         }
-      } catch {
-        /* worker restarting — next tick */
-      }
+      }).catch(() => { /* worker restarting — next tick */ }).finally(() => {
+        if (pending?.promise === promise) pending = undefined;
+      });
+      pending = { generation, forced: force, promise };
+      return promise;
     },
     halt: stopPolling,
     reset() {
       stopPolling();
       down = false;
+      hidden = false;
     },
   };
   return watch;

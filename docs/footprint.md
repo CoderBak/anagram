@@ -78,6 +78,7 @@ reader hands it; the document's bytes are copied into it and nowhere else.
 | `lib/access/patterns.ts` | `http://localhost/*` | an example in the comment that explains why a match pattern carries no port |
 | `lib/access/patterns.ts` | `https://*/*` | the optional site access the user may grant |
 | `lib/access/patterns.ts` | `http://*/*` | the same, for plain http |
+| `lib/access/patterns.ts` | `https://` | the scheme used when parsing a bare hostname in setup or settings |
 | `lib/pdf/navigation.ts` | `http://*/*` | filters main-frame response observations used to recognize a PDF; does not initiate a request |
 | `lib/pdf/navigation.ts` | `https://*/*` | the corresponding HTTPS response-observation filter |
 | `lib/docs.ts` | `https://docs.google.com/document/` | builds the address of the document the tab is on |
@@ -131,9 +132,6 @@ reader hands it; the document's bytes are copied into it and nowhere else.
 | `entrypoints/stats/index.html` | `https://github.com/CoderBak/anagram/blob/dev/PRIVACY.md` | the privacy-policy link on the statistics page; opened only when clicked |
 | `lib/ui/actionIcon.ts` | `http://www.w3.org/2000/svg` | SVG namespace for the locally packaged action icons |
 | `entrypoints/stats/main.ts` | `http://www.w3.org/2000/svg` | the SVG namespace the trend chart is drawn in; a name, not an address |
-| `entrypoints/options/main.ts` | `https://www.Example.com/path` | an example in a comment about parsing a hostname |
-| `entrypoints/options/main.ts` | `https://` | the scheme prepended to a bare hostname before `new URL()` parses it |
-| `entrypoints/onboarding/siteAccess.ts` | `https://` | the default scheme when the reader enters a website without one in setup |
 | `entrypoints/reader/index.html` | `http://www.apache.org/licenses/LICENSE-2.0` | the retained upstream PDF.js license notice in an HTML comment |
 | `entrypoints/reader/index.html` | `https://github.com/adobe-type-tools/cmap-resources` | the retained upstream CMap attribution in an HTML comment |
 | `entrypoints/reader/index.html` | `http://www.w3.org/2000/svg` | the namespace of an inline SVG in the upstream viewer template |

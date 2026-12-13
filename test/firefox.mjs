@@ -961,9 +961,9 @@ await page
   check("a page that is never scrolled is scored whole by the idle lane", n === snapshot.badgeTotal, `${n} of ${snapshot.badgeTotal}`);
 }
 
-// ── 12) fixture down → "Unavailable", counted in the menu; fixture back → re-queued ──
+// ── 12) A recoverable miss, then an outage in flight. Neither is a verdict. ──
 if (QUICK) {
-  skip("fixture down → Unavailable chip, counted in the toolbar menu; fixture back → re-queued", "--quick");
+  skip("temporary misses and a stopped engine stay quiet until recovery", "--quick");
 } else {
   const p = await browser.newPage();
   await setViewportSafe(p);
@@ -977,9 +977,9 @@ if (QUICK) {
       el.id = pid;
       el.textContent =
         `${pid.toUpperCase()} paragraph is appended while the scoring fixture is stopped, so ` +
-        "the extension must not invent a verdict for it: the batch that hits the dead socket renders as " +
-        "Unavailable and later paragraphs wait without any chip, until a health probe succeeds again and " +
-        "every waiting or unavailable unit is queued once more without a reload or a manual rescan. " +
+        "the extension must not invent a verdict for it. Both the first paragraph and the later ones " +
+        "wait without any chip until a health probe succeeds again and every waiting paragraph is " +
+        "queued once more without a reload or a manual rescan. " +
         "Till then, a reader has to be able to tell a unit that waits from one that was read, and a fault from a verdict.";
       document.body.prepend(el);
       window.scrollTo(0, 0);
@@ -989,36 +989,48 @@ if (QUICK) {
       const pill = document.querySelector(`#${pid} ${sel}`)?.shadowRoot?.querySelector(".pill");
       return !!pill && !pill.classList.contains("pending");
     }, { timeout, arg: { sel: BADGE_SEL, pid: id } });
-  const bandOf = (id) =>
-    p.evaluate(
-      ({ sel, pid }) =>
-        [...(document.querySelector(`#${pid} ${sel}`)?.shadowRoot?.querySelector(".pill")?.classList ?? [])].find((c) =>
-          c.startsWith("band-"),
-        ) ?? null,
-      { sel: BADGE_SEL, pid: id },
-    );
-  /** How many paragraphs the toolbar menu says were left without a verdict. */
-  const counter = async () => (await tabState(downUrl))?.unavailable ?? null;
+  const pendingIn = id => waitFor(p, ({sel, id}) =>
+    !!document.querySelector(`#${id} ${sel}`)?.shadowRoot?.querySelector(".pill.pending"),
+    {arg:{sel:BADGE_SEL, id}});
+  await p.evaluate(sel => {
+    window.sawUnavailable = false;
+    function checkChips() {
+      for (const h of document.querySelectorAll(sel)) {
+        if (h.shadowRoot?.querySelector(".pill.band-unknown:not(.pending)")) window.sawUnavailable = true;
+      }
+      requestAnimationFrame(checkChips);
+    }
+    requestAnimationFrame(checkChips);
+  }, BADGE_SEL);
 
   const rules = fixture.state().rules;
   const mark = fixture.textMark();
+  fixture.setState({rules:[...rules, {contains:"RETRY paragraph", result:{bucket:0, score:0, probs:[.25,.25,.25,.25], degraded:true}}]});
+  await addPara("retry");
+  const waiting = await pendingIn("retry");
+  const during = await tabState(downUrl);
+  fixture.setState({rules});
+  const recovered = await settledIn("retry", 12000);
+  check("a temporary miss stays pending until the score arrives",
+    waiting && during.unavailable === 0 && during.report?.counts.pending >= 1 && recovered &&
+    sentSince(mark, "RETRY paragraph") === 2 && !await p.evaluate(() => window.sawUnavailable));
+
   fixture.setState({ rules: [...rules, { contains: "DOWN1 paragraph", delayMs: 15000 }] });
   await addPara("down1");
   const deadline = Date.now() + 15000;
   while (!sentSince(mark, "DOWN1 paragraph") && Date.now() < deadline) await sleep(50);
-  const inFlight = sentSince(mark, "DOWN1 paragraph") > 0;
+  const inFlight = sentSince(mark, "DOWN1 paragraph") > 0 && await pendingIn("down1");
   await fixture.close();
   fixture.setState({ rules });
-  const gotDown1 = await settledIn("down1", 12000);
-  const band1 = await bandOf("down1");
+  const quiet = await waitFor(p, sel => !document.querySelector(`#down1 ${sel}`), {timeout:12000, arg:BADGE_SEL});
   await addPara("down2");
   await sleep(2500);
   const down2Chips = await p.evaluate((sel) => document.querySelectorAll(`#down2 ${sel}`).length, BADGE_SEL);
-  const counterDown = await counter();
+  const down = await tabState(downUrl);
   check(
-    "fixture down: in-flight batch renders 'Unavailable', later paragraphs get no chip, the toolbar menu counts it",
-    inFlight && gotDown1 && band1 === "band-unknown" && down2Chips === 0 && counterDown >= 1,
-    JSON.stringify({ inFlight, band1, down2Chips, counterDown }),
+    "fixture down: the in-flight and later paragraphs wait without individual warnings",
+    inFlight && quiet && down2Chips === 0 && down.unavailable === 0 && down.report?.counts.pending >= 2,
+    JSON.stringify({ inFlight, quiet, down2Chips, counts: down.report?.counts }),
   );
 
   await fixture.resume();
@@ -1030,10 +1042,10 @@ if (QUICK) {
     const pill = document.querySelector(`#${pid} ${sel}`)?.shadowRoot?.querySelector(".pill");
     return !!pill && !pill.classList.contains("band-unknown") && !pill.classList.contains("pending");
   }, { timeout: 25000, arg: { sel: BADGE_SEL, pid: "down1" } });
-  const counterUp = await counter();
+  const counterUp = (await tabState(downUrl))?.unavailable;
   check(
-    "fixture back: waiting and 'Unavailable' units are re-queued automatically",
-    back1 && back2 && counterUp === 0,
+    "fixture back: waiting paragraphs are re-queued without flashing Unavailable",
+    back1 && back2 && counterUp === 0 && !await p.evaluate(() => window.sawUnavailable),
     JSON.stringify({ back1, back2, counterUp }),
   );
   await p.close();

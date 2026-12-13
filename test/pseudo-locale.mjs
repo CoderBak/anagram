@@ -157,12 +157,14 @@ function layoutFaults(scope) {
     const cs = getComputedStyle(el);
     const r = el.getBoundingClientRect();
     const text = cs.display !== "inline" ? textBox(el) : null;
+    const stacked = cs.flexDirection === "column" && cs.display.includes("flex");
     if (el.matches(".btn:has(> .action-icon)") && cs.alignItems === "center") {
       for (const child of el.querySelectorAll(":scope > .action-icon, :scope > span")) {
         if (!shown(child)) continue;
         const box = child.getBoundingClientRect();
-        if (Math.abs((box.top + box.bottom - r.top - r.bottom) / 2) > 0.75)
-          faults.push(`${describe(el)}: its ${child.matches("svg") ? "icon" : "label"} is off-center vertically`);
+        const delta = stacked ? box.left + box.right - r.left - r.right : box.top + box.bottom - r.top - r.bottom;
+        if (Math.abs(delta / 2) > 0.75)
+          faults.push(`${describe(el)}: its ${child.matches("svg") ? "icon" : "label"} is off-center ${stacked ? "horizontally" : "vertically"}`);
       }
     }
     if (el.matches("select.select") && el.selectedOptions.length && cs.appearance === "base-select") {
@@ -187,9 +189,10 @@ function layoutFaults(scope) {
       if (icon) {
         const i = icon.getBoundingClientRect();
         const target = text ?? r;
-        if ((!text || text.lines === 1) && Math.abs(i.top + i.height / 2 - (target.top + target.bottom) / 2) > 2)
-          faults.push(`${describe(el)}: its icon is off-center vertically`);
-        if (text && Math.max(text.left - i.right, i.left - text.right) < 3)
+        const delta = stacked ? i.left + i.right - target.left - target.right : i.top + i.bottom - target.top - target.bottom;
+        if ((!text || text.lines === 1) && Math.abs(delta / 2) > 2)
+          faults.push(`${describe(el)}: its icon is off-center ${stacked ? "horizontally" : "vertically"}`);
+        if (text && (stacked ? text.top - i.bottom : Math.max(text.left - i.right, i.left - text.right)) < 3)
           faults.push(`${describe(el)}: its icon crowds its label`);
         if (!text && Math.abs(i.left + i.width / 2 - (r.left + r.right) / 2) > 1)
           faults.push(`${describe(el)}: its icon is off-center horizontally`);

@@ -1,7 +1,7 @@
 // test/node/engineSetup.test.ts — the in-browser engine's status, in the few stages the
 // setup page, the popup and the panel tell people about (lib/backend/engineSetup.ts).
 import { describe, expect, it } from "vitest";
-import { engineSetup, percentOf, setupStage } from "../../lib/backend/engineSetup";
+import { engineSetup, percentOf, readEngineSetup, setupStage } from "../../lib/backend/engineSetup";
 import type { ComponentSnapshot } from "../../lib/backend/nativeClient";
 import { parseWorkerMessage } from "../../lib/access/messages";
 
@@ -77,6 +77,19 @@ describe("the stage setup is in", () => {
     expect(engineSetup(snapshot({ state: "loading", download: done, runtime: runtime(null) }))).toEqual({ state: "loading", percent: 100 });
     // Nothing left to set up: the popup and the panel say what they always say.
     for (const state of ["ready", "idle", "stopped", "error"] as const) expect(engineSetup(snapshot({ state, runtime: runtime(null) }))).toBeNull();
+  });
+
+  it("distinguishes a finished startup from a stop or unreadable status when health still says loading", async () => {
+    const read = (data: unknown) => readEngineSetup(async () => ({ v: 1, id: "status", status: 200, ok: true, data }));
+    for (const state of ["ready", "idle"] as const) {
+      expect(await read(snapshot({ state }))).toEqual({ ready: true, setup: null });
+    }
+    expect(await read(snapshot({ state: "loading" }))).toEqual({ ready: false, setup: { state: "loading", percent: 100 } });
+    for (const state of ["stopped", "error"] as const) {
+      expect(await read(snapshot({ state }))).toEqual({ ready: false, setup: null });
+    }
+    expect(await read({ state: "ready" })).toEqual({ ready: false, setup: null });
+    expect(await readEngineSetup(async () => { throw Error("closed"); })).toEqual({ ready: false, setup: null });
   });
 
   it("says why a downloaded model did not start, where the engine says, for the menu to tell", () => {

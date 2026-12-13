@@ -81,6 +81,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
 
   const summary = element("p", t("componentStarting"), "component-status"); summary.setAttribute("role", "status");
   const note = element("p", t("engineSaveData"), "engine-note"); note.hidden = true;
+  const slowStart = element("p", t("engineSlowStart"), "engine-note"); slowStart.hidden = true;
   // The FP16 tier is in use: said once, whatever the stage.
   const lighter = element("p", t("engineLighter"), "engine-note engine-lighter"); lighter.hidden = true;
 
@@ -135,7 +136,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
   const management = engineManagement(statusRow, controls, inSettings);
   const summaryRow = element("div", undefined, "engine-summary");
   summaryRow.append(statusRow, barRow);
-  host.replaceChildren(summaryRow, note, lighter, progressText, keepOpen, where, error, details, management, dialog);
+  host.replaceChildren(summaryRow, note, lighter, progressText, keepOpen, slowStart, where, error, details, management, dialog);
 
   let snapshot: ComponentSnapshot | undefined;
   let stage: SetupStage | undefined;
@@ -150,6 +151,8 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
    *  is why a download did not start by itself (lib/webengine/autoSetup.ts). */
   let saveData = false, roomChecked = false;
   let actionError = "", actionDetail = "";
+  let connectionDetail = "";
+  let loadingSince: number | undefined;
   let confirming: "cancel" | "delete" | undefined;
   /** An operation asked for while a status read was out: it goes as soon as that is back. */
   let queued: Operation | "retry" | undefined;
@@ -289,6 +292,8 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     } else bar.set(null, "running", t("engineLoading"));
     // Only while the download runs: paused, failed or done there is nothing to keep the browser open for.
     keepOpen.hidden = !(counting?.stage === "downloading") || crashed;
+    // Use the existing status polls. Most devices finish before this note is needed.
+    slowStart.hidden = crashed || loadingSince === undefined || performance.now() - loadingSince < 15_000;
     const ready = s?.stage === "ready" && !crashed;
     where.hidden = !ready || inSettings;
     if (ready) {
@@ -305,7 +310,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     if (!problem && s) problem = failureText(s) || (s.stage === "error" ? t("engineLoadFailed") : "");
     if (!problem && !s && everConnected) problem = t("engineUnavailable");
     error.textContent = problem; error.hidden = !problem;
-    details.textContent = actionDetail || (s?.stage === "failed" ? snapshot?.download.error ?? "" : s?.stage === "error" ? snapshot?.error?.message ?? "" : "");
+    details.textContent = actionDetail || connectionDetail || (s?.stage === "failed" ? snapshot?.download.error ?? "" : s?.stage === "error" ? snapshot?.error?.message ?? "" : "");
     details.hidden = !details.textContent || (needsSmallerModel && !actionDetail);
     paintButtons();
   }
@@ -314,11 +319,17 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
     if (reply.kind !== "ok") {
       snapshot = stage = undefined;
       summary.textContent = t("componentNeedsAttention");
-      if (!actionError) { actionError = t("engineUnavailable"); actionDetail = reply.message ?? ""; }
+      // A failed poll lasts only until the next success. A rejected user
+      // action still needs its own explanation after the status refresh.
+      connectionDetail = reply.message ?? "";
+      loadingSince = undefined;
       everConnected = true;
       repaint(); onUpdate?.(reply); return;
     }
     const s = reply.snapshot; snapshot = s; everConnected = true;
+    connectionDetail = "";
+    if (s.state === "loading" && s.storage.models_bytes > 0) loadingSince ??= performance.now();
+    else loadingSince = undefined;
     stage = setupStage(s);
     if (stage.stage === "downloading" && s.download.phase !== "verifying") speed.add(stage.received); else speed.reset();
     if (stage.stage !== "needed" && stage.stage !== "paused" && stage.stage !== "failed") noRoom = null;

@@ -12,7 +12,25 @@ import {
   matchesAny,
   sitePattern,
   summarize,
+  websiteAddress,
 } from "../../lib/access/patterns";
+
+describe("the website forms", () => {
+  it("accepts a bare host or HTTP address, including local sites and international domains", () => {
+    expect(websiteAddress(" Example.org:1234/a b ")?.hostname).toBe("example.org");
+    expect(websiteAddress("http://localhost:4000")?.origin).toBe("http://localhost:4000");
+    expect(websiteAddress("例え.jp/記事")?.hostname).toBe("xn--r8jz45g.jp");
+    expect(websiteAddress("[::1]")?.hostname).toBe("[::1]");
+  });
+  it("rejects unusable hosts and never turns a wildcard into a site grant", () => {
+    for (const address of ["", "not a site", "a..b", "a\tb", "https://*.example.org", "https://%2A/",
+      "https://a@b.test", "chrome://settings/", "/relative", "a\\b"]) {
+      expect(websiteAddress(address), address).toBeNull();
+    }
+    expect(sitePattern("https://*")).toBeNull();
+    expect(sitePattern("https://*.example.org/")).toBeNull();
+  });
+});
 
 describe("the pattern for one site", () => {
   it("is the origin, and only the origin", () => {

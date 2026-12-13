@@ -494,12 +494,17 @@ export class Engine {
         let lastError: unknown = null;
         for (const candidate of this.candidateOrder()) {
           if (abort.signal.aborted) throw new Error("cancelled");
-          // The file itself, which the runtime reads from disk a tensor at a time.
-          const model = await this.store.file(entry.name);
           try {
-            session = meta && !this.init.createSession ? await Session.detector(this.init.assets,candidate,await this.modelJson(this.pin, "backbone/config.json"),meta,[
-              {path:"backbone/model.safetensors",data:model}, {path:"head.safetensors",data:await this.store.file(entryFor("head.safetensors").name)}
-            ],abort.signal) : await (this.init.createSession ? this.init.createSession(candidate, model, abort.signal) : Session.create(this.init.assets, candidate, model, abort.signal));
+            session = await this.store.withFile(entry.name, async model => {
+              if (this.init.createSession) return this.init.createSession(candidate, model, abort.signal);
+              if (!meta) return Session.create(this.init.assets, candidate, model, abort.signal);
+              const config = await this.modelJson<DetectorConfig>(this.pin, "backbone/config.json");
+              return this.store.withFile(entryFor("head.safetensors").name, head =>
+                Session.detector(this.init.assets, candidate, config, meta, [
+                  { path: "backbone/model.safetensors", data: model },
+                  { path: "head.safetensors", data: head },
+                ], abort.signal));
+            });
             break;
           } catch (error) {
             // A load that was cancelled (another runtime was chosen with runtime.config, or the

@@ -98,6 +98,40 @@ describe("the engine down and back", () => {
     w.reset();
     expect(w.down).toBe(false);
   });
+
+  it("stops checking a hidden tab and checks immediately when it returns", async () => {
+    const { w, log } = watch([{ active: "idle", model: MODEL }]);
+    w.setHidden(true);
+    w.heard("down");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(log).toEqual(["down"]);
+    expect(vi.getTimerCount()).toBe(0);
+    w.setHidden(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log).toEqual(["down", "probe", "learned", "up", "adopt m"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("shares a slow probe across ticks and ignores its answer after a forced retry", async () => {
+    const delayed = Promise.withResolvers<BackendStatus>();
+    const probe = vi.fn(async (forced: boolean) => forced
+      ? { active: "server", model: MODEL } as BackendStatus
+      : delayed.promise);
+    const adopt = vi.fn();
+    const w = createBackendWatch({
+      pollMs: 5000, probe, alive: () => true, freeze: vi.fn(), changed: vi.fn(),
+      learned: vi.fn(), adopt, generation: () => 1,
+    });
+    w.heard("down");
+    const first = w.check(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(probe).toHaveBeenCalledTimes(1);
+    await w.check(true);
+    delayed.resolve({ active: "server", model: { ...MODEL, id: "outdated" } } as BackendStatus);
+    await first;
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(adopt).toHaveBeenCalledExactlyOnceWith(MODEL);
+  });
 });
 
 describe("the verdicts kept of paragraphs not drawn", () => {

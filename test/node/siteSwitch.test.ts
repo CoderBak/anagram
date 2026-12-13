@@ -2,7 +2,8 @@
 // rule it inherited from a parent domain, and flipping it leaves exactly one rule (or none)
 // saying what the user just asked for.
 import { describe, expect, it } from "vitest";
-import { isInherited, inheritedRuleNote, switchWrite } from "../../entrypoints/popup/siteSwitch";
+import { isInherited, switchWrite } from "../../lib/settings/siteSwitch";
+import { inheritedRuleNote } from "../../entrypoints/popup/siteSwitch";
 import type { SiteRule } from "../../lib/settings/settings";
 
 const parent: SiteRule = { host: "zhihu.com", mode: "off" };

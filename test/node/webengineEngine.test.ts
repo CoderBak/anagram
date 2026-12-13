@@ -848,7 +848,7 @@ it("switches dated releases, reuses unchanged weights and restores the last work
     const warm = await engine.handle("tokens", payload);
     await engine.close();
     engine = makeEngine(true);
-    const weights = vi.spyOn(store, "file");
+    const weights = vi.spyOn(store, "withFile");
     await engine.handle("models.select", { release: next });
     await engine.handle("models.download", {});
     expect(engine.idle).toBe(true);

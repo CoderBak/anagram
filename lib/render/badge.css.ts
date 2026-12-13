@@ -218,7 +218,7 @@ ${bandColorRules(".pill.scored", ":host(.pg-dark)", "--c")}
   top: 100%;
   left: 0;
   right: 0;
-  height: 9px; /* the gap between the card and .hit-area in positionCard */
+  height: 10px; /* the 9px gap in positionCard plus the card's border */
 }
 .card.below::before { top: auto; bottom: 100%; }
 

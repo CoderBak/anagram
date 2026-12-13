@@ -111,5 +111,5 @@ test("a malformed score exhausts its retries while a later reply still finishes"
   await expect(card.locator(".head .verdict")).toHaveText("Unavailable");
   await expect(card.getByRole("button", { name: "Copy text" })).toBeVisible();
   await expect(card.locator(".big, .dist")).toHaveCount(0);
-  await expect(card.locator(".foot")).toHaveText("Choose Rescan in the toolbar.");
+  await expect(card.locator(".foot")).toHaveText("Open Anagram in the toolbar to try again.");
 });

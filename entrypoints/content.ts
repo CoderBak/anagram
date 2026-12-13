@@ -19,7 +19,7 @@ import {
   DOCS_RETURN_KEY,
 } from "../lib/docs";
 import { createDocsOverlay } from "../lib/docsOverlay";
-import { analyzeSelection } from "../lib/render/selectionCard";
+import { analyzeSelection, dismiss as dismissSelection } from "../lib/render/selectionCard";
 import { t } from "../lib/i18n";
 import { ACTIONS } from "../lib/messaging/protocol";
 import type { ControlMessage, PingReply, TabState, TopHostReply } from "../lib/messaging/protocol";
@@ -167,6 +167,7 @@ export default defineContentScript({
      * is off again next time. Only turning this very site off ends it early.
      */
     let onceForPage = false;
+    let accessVersion = 0;
     /** What the rules said for this site when that run began — the baseline the watches
      *  compare against, so an off rule that was already there ends nothing. */
     let onceBaseline: Promise<RuleState> = Promise.resolve(NO_RULE);
@@ -175,6 +176,7 @@ export default defineContentScript({
      *  again next time. Both doors into it — the menu entry / the popup's button, and the
      *  toggle shortcut pressed where there is nothing to toggle — come through here. */
     const startOnce = (): void => {
+      accessVersion++;
       enabled = true;
       onceForPage = true;
       // Read the rules as they are NOW: the run is measured against this, so only a later
@@ -237,9 +239,11 @@ export default defineContentScript({
     // Options-page / popup changes must reach already-open tabs: recompute the
     // effective state whenever the global flag or the site rules change.
     const applyEnabled = async (): Promise<void> => {
+      const version = accessVersion;
       let v: boolean;
       try {
         v = await siteEnabled();
+        if (version !== accessVersion) return;
         if (!v && onceForPage) {
           // A one-shot run was asked for on this page, so a change elsewhere — another
           // site's rule, the global default — must not silently stop it. Only this site
@@ -249,7 +253,7 @@ export default defineContentScript({
             onceBaseline,
             effectiveRule(effectiveHost).then(ruleState),
           ]);
-          if (!oneShotEnds(started, now)) return;
+          if (version !== accessVersion || !oneShotEnds(started, now)) return;
           onceForPage = false;
         }
       } catch {
@@ -265,10 +269,48 @@ export default defineContentScript({
     };
     settings.enabled.watch(() => void applyEnabled());
     settings.siteOverrides.watch(() => void applyEnabled());
+    ctx.onInvalidated(dismissSelection);
+    const withdraw = (): void => {
+      accessVersion++;
+      world[ON_DEMAND] = true;
+      enabled = onceForPage = false;
+      dismissSelection();
+      orchestrator.stop();
+    };
+    window.addEventListener("pagehide", event => {
+      accessVersion++;
+      // A one-page grant expires at navigation, even if Back later revives
+      // this content script. It cannot authorize a new document port.
+      if (!event.persisted || !onceForPage) return;
+      onceForPage = false;
+      enabled = false;
+      orchestrator.stop();
+    });
+    const restoreAccess = async (): Promise<void> => {
+      // Frozen documents cannot hear a site grant or withdrawal. A newer
+      // toolbar action wins if the worker was asleep when Back was pressed.
+      const version = ++accessVersion;
+      let reply: { granted?: boolean } | undefined;
+      try {
+        reply = await browser.runtime.sendMessage({ action: ACTIONS.RESTORED_ACCESS });
+      } catch {
+        // A worker restart or an extension update can reject the message or
+        // throw before sending it. Neither proves access was withdrawn.
+        return;
+      }
+      if (version !== accessVersion) return;
+      if (reply?.granted === false) return withdraw();
+      if (reply?.granted === true) world[ON_DEMAND] = false;
+      await applyEnabled();
+    };
+    window.addEventListener("pageshow", event => {
+      if (event.persisted) void restoreAccess();
+    });
 
     watchPageTranslation((now) => {
       translated = now;
       if (now) {
+        dismissSelection();
         // A run asked for once was for the page as it was: it ends here, as it would if the
         // site were switched off (the settings say off, or it would not be a one-off), and
         // the one-off authorization goes with the stopped run.
@@ -374,9 +416,7 @@ export default defineContentScript({
 
         switch (msg.action) {
           case ACTIONS.PING: {
-            // The worker's probe before it injects (lib/access/worker.ts). Answered by
-            // the top frame only, which is the frame it asks.
-            if (!isTop) return;
+            // Targeted at one document, including the selected editor in a child frame.
             const reply: PingReply = { ok: true };
             sendResponse(reply);
             return; // synchronous response
@@ -386,6 +426,7 @@ export default defineContentScript({
             // The site this page is on has just been granted. The flag the worker set
             // before it injected is gone, so the settings decide from here — and this is
             // the only nudge a page that is already open ever gets.
+            accessVersion++;
             world[ON_DEMAND] = false;
             void applyEnabled();
             return;
@@ -396,6 +437,7 @@ export default defineContentScript({
             return;
 
           case ACTIONS.SET_ENABLED:
+            accessVersion++;
             if (msg.value && !enabled) {
               enabled = true;
               startWhenGated(); // arms the resize retry for collapsed lazy frames
@@ -514,10 +556,12 @@ export default defineContentScript({
 
           case ACTIONS.ANALYZE_SELECTION:
             void analyzeSelection(); // works even where passive capture skips
+            sendResponse({ ok: true });
             return;
 
           case ACTIONS.RETRY_BACKEND:
-            if (enabled) orchestrator.retryBackend();
+            // Only this tab's top frame contributed to the popup's unavailable count.
+            if (isTop) sendResponse({ ok: enabled && !translated && orchestrator.retryBackend(msg.documentId) });
             return;
 
           case ACTIONS.ENGINE_SETUP:
@@ -532,9 +576,7 @@ export default defineContentScript({
             return;
 
           case ACTIONS.TEARDOWN:
-            enabled = false;
-            onceForPage = false;
-            orchestrator.stop();
+            withdraw();
             return;
 
           default:

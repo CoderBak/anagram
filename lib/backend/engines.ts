@@ -4,18 +4,15 @@
 //
 // Never import this in a page: it holds the background worker's transports. Pages ask the
 // worker (ACTIONS.GET_ENGINE, SET_ENGINE).
-import { browser, storage } from "#imports";
+import { browser } from "#imports";
 import { nativeTransport } from "./nativeTransport";
 import { closeWebEngine, webEngineTransport } from "../webengine/client";
 import { NativeTransportError, type EngineTransport } from "./transport";
-import { ENGINES, NATIVE_PERMISSION, type Engine } from "./engineChoice";
+import { engineChoice, ENGINES, NATIVE_PERMISSION, type Engine } from "./engineChoice";
 import type { NativeOperation, NativePayload, NativeReply } from "./nativeProtocol";
 import { IS_SAFARI } from "../surface";
 
-export { ENGINES, NATIVE_PERMISSION, type Engine } from "./engineChoice";
-
-/** What the person chose; unset until they did. */
-export const engineChoice = storage.defineItem<Engine | null>("local:engine", { fallback: null });
+export { engineChoice, ENGINES, NATIVE_PERMISSION, type Engine } from "./engineChoice";
 
 /** Whether Native Messaging is granted: optional, asked for when the local engine is picked. */
 export async function nativeGranted(): Promise<boolean> {

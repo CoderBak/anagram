@@ -718,8 +718,10 @@ export function createRecorder(host: RecorderHost): Recorder {
   const onBlur = (): void => { if (focused) { changeState(() => { focused = false; }); noteState("blur"); } };
   const onFreeze = (): void => { noteState("frozen"); flush(false); };
   const onResume = (): void => noteState("resumed");
-  const onPageShow = (e: PageTransitionEvent): void => { if (e.persisted) { visit.restored = true; noteState("restored"); } };
   let left = false;
+  const onPageShow = (e: PageTransitionEvent): void => {
+    if (e.persisted) { left = false; visit.restored = true; noteState("restored"); }
+  };
   const onPageHide = (): void => { if (!left) flush(true, "navigated"); left = true; };
 
   // ---- sending ---------------------------------------------------------------------------------

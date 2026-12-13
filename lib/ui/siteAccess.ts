@@ -45,8 +45,8 @@ export function mountSiteAccess(host: HTMLElement): void {
     toggle.checked = granted;
     try {
       const accepted = await change;
-      if (!accepted && removing) {
-        error.textContent = t("accessRemoveFailed");
+      if (!accepted) {
+        error.textContent = t(removing ? "accessRemoveFailed" : "onbAccessDeclined");
         error.hidden = false;
       }
     } catch {

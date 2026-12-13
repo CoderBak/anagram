@@ -113,7 +113,7 @@
     "message": "复制原文"
   },
   "cardFootUnavailable": {
-    "message": "在工具栏中选择“重新扫描”。"
+    "message": "打开工具栏中的 Anagram 重试。"
   },
   "cardFootUnsupported": {
     "message": "仅对英文文本评分。"
@@ -535,6 +535,9 @@
   "engineLoading": {
     "message": "正在启动模型…"
   },
+  "engineSlowStart": {
+    "message": "模型已保存在此设备上。启动可能需要几分钟。"
+  },
   "engineProgress": {
     "message": "$1 / $2"
   },
@@ -873,6 +876,9 @@
   "optAutoOpenPdfs": {
     "message": "自动在 Anagram 中打开 PDF"
   },
+  "optFileAccessUnchanged": {
+    "message": "本地 PDF 的访问权限未更改。"
+  },
   "optFileAccessFirefoxInstructions": {
     "message": "在 Firefox 中打开 about:addons，选择 Anagram → 权限与数据，然后允许访问本地文件。"
   },
@@ -925,6 +931,12 @@
   "optRemove": {
     "message": "移除"
   },
+  "optRemoveRule": {
+    "message": "移除 $1 的规则"
+  },
+  "optRuleHint": {
+    "message": "规则仅对已授权的网站生效。如需授权，请打开该网站，点击工具栏中的 Anagram，再开启自动扫描。"
+  },
   "optBadHost": {
     "message": "请输入类似 example.com 的主机名。"
   },
@@ -949,6 +961,9 @@
   "optCleared": {
     "message": "已清除 ✓"
   },
+  "optReadFailed": {
+    "message": "无法读取此设置，请刷新页面重试。"
+  },
   "optSaveFailed": {
     "message": "更改未能保存。"
   },
@@ -962,11 +977,29 @@
     "message": "$1（$2）",
     "description": "Ready status followed by the processor used (GPU or CPU) in Settings."
   },
+  "onbPurpose": {
+    "message": "检测英文中的 AI 写作和编辑痕迹"
+  },
+  "onbStartHint": {
+    "message": "首次使用时先设置检测器。Anagram 在本机检测段落，试用示例无需授予任何网站的访问权限。"
+  },
+  "onbReadyHint": {
+    "message": "打开英文文章，点击工具栏中的 Anagram，选择“分析此页”。也可以先试用示例，无需授予网站访问权限。"
+  },
+  "optGettingStarted": {
+    "message": "使用入门"
+  },
+  "popupOnceHint": {
+    "message": "可仅分析当前页面，也可以为 $1 开启自动分析。"
+  },
+  "pasteSampleHint": {
+    "message": "这是英文示例。你可以先编辑，也可以直接点击“开始分析”，在本机进行检测。"
+  },
   "onbWhere": {
     "message": "自动阅读（可选）"
   },
   "onbAutoHint": {
-    "message": "网站只需授权一次，以后访问时就会自动检测。"
+    "message": "选择要授权的网站，以后访问时就会自动检测。"
   },
   "onbAddSite": {
     "message": "添加网站"
@@ -1004,11 +1037,14 @@
   "onbStartTitle": {
     "message": "设置 Anagram"
   },
+  "onbChecking": {
+    "message": "正在检查哪些模型可在本机运行…"
+  },
   "onbOnDevice": {
     "message": "在此浏览器中检测"
   },
   "onbDownload": {
-    "message": "下载"
+    "message": "下载模型"
   },
   "setupModelOptions": {
     "message": "模型选项"
@@ -1020,7 +1056,7 @@
     "message": "保存内容"
   },
   "onbModelNotice": {
-    "message": "支持至少 50 个单词的英文段落。"
+    "message": "Anagram 会检测至少含 50 个英文单词的段落。点击标记查看详情。估计结果可能有误。"
   },
   "optReadAhead": {
     "message": "在后台读取整篇 PDF"
@@ -1100,6 +1136,9 @@
   },
   "popupResultsNext": {
     "message": "下一页"
+  },
+  "popupSiteReadFailed": {
+    "message": "无法读取此网站的设置，请重新打开 Anagram 后重试。"
   },
   "popupPageActionFailed": {
     "message": "页面已更改或无法访问。请重新打开 Anagram 后重试。"
@@ -2099,7 +2138,7 @@
     "message": "每段的权重按各类判断的概率分配。"
   },
   "onbTryParagraph": {
-    "message": "试读一段文字"
+    "message": "试用示例"
   },
   "readerPreparedPages": {
     "message": "已准备好 $1 页，共 $2 页，可供分析。",

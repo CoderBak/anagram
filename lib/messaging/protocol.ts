@@ -30,6 +30,8 @@ export const ACTIONS = {
   /** content (a frame's stub, entrypoints/frame.content.ts) → SW: this frame is large enough
    *  and holds text; put the reader in it. The frame and its document come off the sender. */
   READ_FRAME: "readFrame",
+  /** A restored content document checks whether its own site is still granted. */
+  RESTORED_ACCESS: "restoredAccess",
   /** SW (context menu) → content: score the current selection, show a card. */
   ANALYZE_SELECTION: "analyzeSelection",
   /** SW (context menu) → content: analyze this page once, whatever the settings say. */
@@ -38,6 +40,8 @@ export const ACTIONS = {
    *  because the page may hold no content script yet: opening the popup gave the extension
    *  `activeTab`, and only the worker can inject with it (lib/access/worker.ts). */
   ANALYZE_TAB: "analyzeTab",
+  /** Chrome popup → worker: request one website, then enable it if approved. */
+  ENABLE_SITE: "enableSite",
   /** SW (context menu) → content (top frame): describe this page for the developer and
    *  put the description on the clipboard. Answered on a page Anagram is off for too. */
   COPY_DIAGNOSTICS: "copyDiagnostics",
@@ -153,6 +157,8 @@ export interface ScoreBatchReply {
 
 /** SW → popup/options/content (response to GET_BACKEND_STATUS). */
 export interface BackendStatus {
+  /** Last explicit Retry in this worker. Passive status checks do not change it. */
+  retryAt?: number;
   /** Idle is reachable and wakes for scoring; health checks alone never load it. Loading
    *  (the in-browser engine only; the local engine says "not ready") is reachable too: what
    *  is sent waits for the model. */
@@ -308,6 +314,7 @@ export interface CopyDiagnosticsReply {
 /** popup → content: the user pressed Retry — re-check the local engine, re-queue Unavailable units. */
 export interface RetryBackendMessage {
   action: typeof ACTIONS.RETRY_BACKEND;
+  documentId: string;
 }
 
 /** SW → reader (response to PDF_PASS_ONCE): the pass is held, it is safe to navigate. */

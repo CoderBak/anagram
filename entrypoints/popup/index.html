@@ -22,7 +22,7 @@
 
     <main>
       <section class="grp act">
-        <div class="status" id="status">…</div>
+        <div class="status" id="status" role="status">…</div>
         <section class="report" id="pageReport" aria-labelledby="reportTitle" hidden>
           <header class="report-heading" hidden><h2 id="reportTitle" tabindex="-1"></h2></header>
           <div class="report-body"></div>
@@ -38,11 +38,13 @@
       </section>
 
       <section class="grp" id="siteGroup" hidden>
+        <p id="onceHint" hidden></p>
         <div class="field" data-orientation="horizontal">
           <label for="siteEnabled" data-i18n="popupThisSite">Scan this site automatically</label>
-          <input id="siteEnabled" type="checkbox" switch role="switch" data-size="sm" aria-describedby="siteRuleNote" />
+          <input id="siteEnabled" type="checkbox" switch role="switch" data-size="sm" aria-describedby="siteRuleNote siteError" disabled />
         </div>
         <p id="siteRuleNote" hidden></p>
+        <p id="siteError" role="status" hidden></p>
       </section>
 
       <footer class="foot">

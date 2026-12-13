@@ -7,7 +7,8 @@
 //
 //   npm run lint:firefox            # builds the Firefox target first
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +19,11 @@ const INNER_HTML = /^Unsafe assignment to innerHTML$/;
 const IMPORT = /^Unsafe call to import for argument 0$/;
 /** The warnings Anagram's Firefox build carries on purpose, and how many of each. */
 const ACCEPTED = [
+  {
+    code: "FLAGGED_FILE_EXTENSION", message: /^Flagged file extensions found$/, file: /^installer-source\/install\.sh$/, count: 1,
+    why: "The manual cleanup script documented in the user guide. Firefox never runs it. " +
+      "Check the packaged bytes against the native release pin below.",
+  },
   {
     code: "UNSAFE_VAR_ASSIGNMENT", message: INNER_HTML, file: /^(content-scripts\/content\.js|chunks\/reader-[\w-]+\.js)$/, count: 8,
     why: "The chip card and the selection card (lib/render/badge.ts, selectionCard.ts): markup " +
@@ -34,7 +40,7 @@ const ACCEPTED = [
   {
     code: "UNSAFE_VAR_ASSIGNMENT", message: IMPORT,
     file: /^(content-scripts\/content\.js|chunks\/reader-[\w-]+\.js|vendor\/(pdfjs\.min|pdf\.worker)\.mjs|vendor\/pdfjs\/web\/viewer\.mjs|vendor\/document-worker\/worker\.js)$/,
-    count: 9,
+    count: 8,
     why: "import() of files packaged with the extension: our on-demand chunks (runtime.getURL), " +
       "PDF.js's worker and decoders, and the document worker's modules. Nothing remote.",
   },
@@ -57,6 +63,12 @@ const ACCEPTED = [
 if (!existsSync(join(SOURCE, "manifest.json"))) {
   console.error(`No Firefox build in ${SOURCE}: run npm run build:firefox first.`);
   process.exit(2);
+}
+
+const installer = readFileSync(join(SOURCE, "installer-source", "install.sh"));
+const { installers } = JSON.parse(readFileSync(join(ROOT, "native-release.json"), "utf8"));
+if (createHash("sha256").update(installer).digest("hex") !== installers.sh) {
+  throw new Error("The packaged cleanup script differs from the pinned native installer");
 }
 
 const run = spawnSync(

@@ -1,6 +1,6 @@
 # Anagram for Chrome
 
-Public edition planning draft, 2026-12-10. The release target is a browser-only engine with automatic reading on permitted websites and optional automatic PDF opening.
+Public edition planning draft, updated 2026-12-12. The release target is a browser-only engine with automatic reading on permitted websites and optional automatic PDF opening.
 
 ## Proposed listing
 
@@ -8,7 +8,7 @@ Public edition planning draft, 2026-12-10. The release target is a browser-only 
 
 **Short description.** Check English passages for signs of AI writing or editing in your browser.
 
-**Description.** Choose which websites Anagram may check automatically. As you read, it marks English passages with an estimate of AI writing or editing. You can open PDFs from allowed sites in the same reader, or paste a passage for a single check. The first use downloads a model. Passage scoring runs on your device.
+**Description.** Try a sample without granting website access, check a single English article from the toolbar, or choose websites to check automatically. Anagram marks passages with an estimate of AI writing or editing. You can also open PDFs or paste your own text. The first use downloads a model. Passage scoring runs on your device.
 
 ## Proposed permissions and justifications
 
@@ -40,5 +40,9 @@ The shipping Chrome manifest starts with zero required host permissions. The PDF
 
 - Publish a privacy policy for the actual store edition. Explain the page and document content processed locally, preferences, verdict caching, optional daily totals and deletion. State what the model host receives during setup. If the final build fetches a document again from its original website, describe that request too. Use the same disclosures in the dashboard. Chrome requires disclosure even for on-device data handling. [User Data FAQ, question 3](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq)
 - Ship the JavaScript, workers and WebAssembly in the extension package. Limit network downloads to the pinned model weights and declarative data, verified against their hashes. Explain the distinction in the review notes. [Chrome guidance on remotely hosted code](https://developer.chrome.com/docs/extensions/develop/migrate/remote-hosted-code)
-- **Suggested reviewer walkthrough.** On Chrome 137 or later, start the model download. Add one site, approve the browser prompt and enable automatic PDF opening. After the engine is ready, visit two articles on the allowed site and an online PDF from that same origin. Verify the articles are scored without another click, the PDF opens in the reader and refresh reopens the same source. Visit an ungranted origin, then revoke access in Settings and revisit the original site. Repeat with all-site access from a fresh profile. Confirm the behavior with the final public ZIP.
+- **Suggested reviewer walkthrough.** On Chrome 137 or later, finish model setup. Choose Try a sample, then Analyze. Confirm that no website grant was needed. Open an English article and choose Analyze this page in the toolbar. Switch the site's theme and navigate away and back. Add one site, approve the browser prompt and enable automatic PDF opening. Verify automatic checks on two articles, then open an online PDF from that origin and refresh the reader. Revoke access in Settings and revisit the original site. Repeat with all-site access from a fresh profile. Confirm the behavior with the final public ZIP.
 - **Listing assets.** The 128-pixel icon is in [public/icons/icon-128.png](public/icons/icon-128.png). Use a screenshot from the final public build showing a verdict on an article. Verify the publisher contact, public policy URL and working source link in the submission.
+
+## Version history
+
+- **Unreleased dev changes, 2026-12-12.** Guided first check, optional sample, live theme updates, improved Back navigation and clearer failed-save messages. Refresh setup, toolbar, Settings and text analysis screenshots using the final Store build. The existing release scope and permissions are unchanged.

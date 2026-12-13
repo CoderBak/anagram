@@ -52,8 +52,14 @@ const chipStates = (page, sel = BADGE_SEL) => page.evaluate((s) => [...document.
   return [pill.classList.contains("pending") ? "pending" : pill.classList.contains("band-unknown") ? "unavailable" : "verdict"];
 }), sel);
 const allVerdicts = (states) => states.length > 0 && states.every((s) => s === "verdict");
-/** The engine-down state as a page shows it: every chip it has reads "Unavailable". */
-const allUnavailable = (states) => states.length > 0 && states.every((s) => s === "unavailable");
+/** The toolbar explains a stopped engine once. Unfinished paragraphs
+ * stay pending in its counts without leaving a failure or spinner on each. */
+async function expectPaused(tell, page, sel, message) {
+  const counts = async () => (await tell(page, {action:"getTabState", reportOffset:0}))?.report?.counts;
+  await expect.poll(async () => (await counts())?.pending ?? 0, {message, timeout:30_000}).toBeGreaterThan(0);
+  expect(await counts(), message).toMatchObject({read:0, unavailable:0});
+  await expect.poll(() => chipStates(page, sel), {message}).toEqual([]);
+}
 
 /**
  * Texts the engine was asked about again although the host it asked before had answered,
@@ -81,6 +87,30 @@ function unnecessaryResends(host, mark) {
 // Restarts take this long to load their model, as the real engine's do (a few seconds on Apple
 // silicon; less here, and the same shape).
 const STARTUP_MS = 1500;
+
+test("a PDF retries only the failed passage and keeps its chip pending", async ({context, pages, nativeHost, tell}) => {
+  pages.serve({"/retry.pdf": TEST_PDF});
+  const passage = "Anagram rebuilds this document";
+  nativeHost.setState({latency:[40,40], rules:[{contains:passage,
+    result:{bucket:0, score:0, probs:[.25,.25,.25,.25], degraded:true}}]});
+  const page = await openPdfInReader(context, pages.url("/retry.pdf"));
+  await watch(page, PDF_CHIP);
+  const tries = () => nativeHost.textsSince().filter(t => t.includes(passage)).length;
+  const counts = async () => (await tell(page, {action:"getTabState", reportOffset:0}))?.report?.counts;
+  const pill = page.locator(`${PDF_CHIP} .pill.pending`);
+  await expect.poll(tries).toBe(1);
+  await expect(pill).toHaveCount(1);
+  const original = await pill.elementHandle();
+  await expect.poll(tries).toBe(2);
+  expect(await counts()).toMatchObject({pending:1, unavailable:0});
+  nativeHost.setState({rules:[]});
+  await expect.poll(async () => allVerdicts(await chipStates(page, PDF_CHIP))).toBe(true);
+  expect(await original.evaluate(el => el.isConnected && el.classList.contains("scored"))).toBe(true);
+  expect(await counts()).toMatchObject({pending:0, unavailable:0});
+  expect(await seen(page)).toEqual({unavailable:0});
+  expect(tries()).toBe(3);
+  expect(nativeHost.textsSince().filter(t => t.includes("Sentences that run"))).toHaveLength(1);
+});
 
 test("closing an article tab with a wedged native score lets another tab finish", async ({ page, pages, context, nativeHost }) => {
   test.setTimeout(90_000);
@@ -148,7 +178,7 @@ test.describe("the engine dies once", () => {
 test.describe("the engine dies on every batch", () => {
   test.use({ hostState: { crash: { skip: 0, times: -1, delayMs: 150 }, startupMs: 300 } });
 
-  test("given up on after a bounded number of starts: every surface shows the engine down and starts nothing, Retry starts it again, and once mended the verdicts come back", async ({ context, page, pages, extension, nativeHost }) => {
+  test("given up on after a bounded number of starts: the toolbar explains the outage once and Retry recovers the page and PDF", async ({ context, page, pages, extension, nativeHost, tell }) => {
     test.setTimeout(5 * 60_000);
     pages.serve({ "/always.html": PARAS("ALWAYS", 6), "/grouped.pdf": GROUPED_PDF });
     /** Deaths since `from` once no host has died for 12 s (at most a minute): a loop would
@@ -165,16 +195,16 @@ test.describe("the engine dies on every batch", () => {
     };
     const before = nativeHost.crashes();
     await page.goto(pages.url("/always.html"), { waitUntil: "load" });
-    const down = "engine dies on every batch: the page shows the engine-down state (every chip Unavailable, no verdict invented)";
-    await expect.poll(async () => allUnavailable(await chipStates(page)), { message: down, timeout: 60_000 }).toBe(true);
+    await watch(page, BADGE_SEL);
+    await expect.poll(() => nativeHost.crashes(), { timeout: 60_000 }).toBeGreaterThanOrEqual(2);
     // Down may pass at first (a batch that killed two hosts takes the page down, and the engine
     // is asked again once it answers health); the starts must stop all the same.
     const bounded = "engine dies on every batch: restarts stop after a bounded number, nothing loops";
     const first = await quiet(before, bounded);
     expect.soft(first, bounded).toBeGreaterThanOrEqual(2);
     expect.soft(first, bounded).toBeLessThanOrEqual(4);
-    const states = await chipStates(page);
-    expect.soft(allUnavailable(states), `${down}: ${JSON.stringify(states)}`).toBe(true);
+    await expectPaused(tell, page, BADGE_SEL, "no individual errors on an engine outage");
+    expect(await seen(page)).toEqual({unavailable:0});
     const later = nativeHost.crashes();
 
     // The toolbar menu over the page says why: not the generic "not ready" but that the
@@ -187,8 +217,10 @@ test.describe("the engine dies on every batch", () => {
 
     // The reader and the paste page meet the same state and start nothing either.
     const reader = await openPdfInReader(context, pages.url("/grouped.pdf"));
-    const others = "engine dies on every batch: the PDF reader and the paste page show their engine-down state and start no host";
-    await expect.poll(async () => allUnavailable(await chipStates(reader, PDF_CHIP)), { message: `${others} (the reader)` }).toBe(true);
+    const others = "engine dies on every batch: the PDF reader waits and the paste page explains the outage without starting a host";
+    // The reader replaces its initial ticket URL before it starts the scan.
+    await expect(reader.locator("#viewer .textLayer span").first()).toBeAttached();
+    await expectPaused(tell, reader, PDF_CHIP, others);
     const paste = await context.newPage();
     await paste.goto(extension.url("paste.html"));
     await paste.locator("#text").fill(PASTE("PASTEALWAYS"));
@@ -242,7 +274,7 @@ test.describe("the local engine dies on every batch, where the in-browser engine
     test.setTimeout(3 * 60_000);
     pages.serve({ "/fallback.html": PARAS("FALLBACK", 6) });
     await page.goto(pages.url("/fallback.html"), { waitUntil: "load" });
-    await expect.poll(async () => allUnavailable(await chipStates(page)), { message: "the page shows the engine down", timeout: 60_000 }).toBe(true);
+    await expect.poll(() => nativeHost.crashes(), { timeout: 60_000 }).toBeGreaterThanOrEqual(2);
     // Given up on once no host has died for 12 s: a request that killed two hosts takes the
     // engine down for a moment too, and health brings it back until the starts are counted out.
     let last = nativeHost.crashes(), still = Date.now();

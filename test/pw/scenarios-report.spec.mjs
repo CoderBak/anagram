@@ -28,6 +28,8 @@ const piecesOf = (texts, text) => [...new Set(texts.filter((t) => t.length > 200
 /** Select everything in the page's <textarea> and ask for it the way the context menu does. */
 async function analyzeSelection(page, tell) {
   await page.bringToFront();
+  // The actual context menu waits for the content script to read its settings.
+  await expect.poll(async () => (await tell(page, { action: "ping" }))?.ok).toBe(true);
   await page.evaluate(() => {
     const ta = document.getElementById("draft");
     ta.focus();
@@ -93,6 +95,46 @@ test.describe("the three-class selection card", () => {
     expect(await detail.locator("p").textContent()).toBe(text);
     await detail.locator("summary").click();
     await expect(detail.locator("p")).toBeHidden();
+  });
+});
+
+test.describe("Selection lifetime", () => {
+  test.use({ launch: { ignoreDefaultArgs: ["--disable-back-forward-cache"] }, tracing: false });
+
+  test("a selection card closes on navigation and site access withdrawal", async ({ page, pages, tell }) => {
+    pages.serve({
+      "/edit": PAGE("Edit", `<textarea id="draft">A few private words</textarea>
+        <script>addEventListener("pageshow", e => document.body.dataset.restored = e.persisted)</script>`),
+      "/away": PAGE("Away", "Another page"),
+    });
+    await page.goto(pages.url("/edit"));
+    await analyzeSelection(page, tell);
+    await expect(page.locator(".card .close")).toBeVisible();
+    // No pointer press to dismiss the card on its way out.
+    await page.goto(pages.url("/away"));
+    await page.goBack({waitUntil: "commit"});
+    await expect(page.locator("body")).toHaveAttribute("data-restored", "true");
+    await expect(page.locator(BADGE_SEL)).toHaveCount(0);
+    await analyzeSelection(page, tell);
+    await expect(page.locator(".card .close")).toBeVisible();
+    await page.evaluate(() => history.pushState({}, "", "/another-draft"));
+    await expect(page.locator(BADGE_SEL)).toHaveCount(0);
+    await analyzeSelection(page, tell);
+    await expect(page.locator(".card .close")).toBeVisible();
+    await tell(page, {action: "teardown"});
+    await expect(page.locator(BADGE_SEL)).toHaveCount(0);
+  });
+
+  test("moving focus into an embedded editor dismisses the other selection", async ({ page, pages, tell }) => {
+    pages.serve({
+      "/edit": PAGE("Edit", '<textarea id="draft">Short text</textarea><iframe src="/child"></iframe>'),
+      "/child": PAGE("Child", '<textarea>Editor</textarea>'),
+    });
+    await page.goto(pages.url("/edit"));
+    await analyzeSelection(page, tell);
+    await expect(page.locator(".card .close")).toBeVisible();
+    await page.frameLocator("iframe").locator("textarea").focus();
+    await expect(page.locator(BADGE_SEL)).toHaveCount(0, {timeout: 2500});
   });
 });
 
@@ -393,6 +435,27 @@ keyboard("a flagged paragraph inserted above the others comes first in the toolb
 });
 
 // ---- the report's title and coverage line ------------------------------------------------
+test("a long passage stays pending in the toolbar and only its failed window is retried", async ({page, pages, nativeHost}) => {
+  const first = "WINDOWED-START";
+  nativeHost.setState({latency:[40,40], rules:[{contains:first,
+    result:{bucket:0, score:0, probs:[.25,.25,.25,.25], degraded:true}}]});
+  pages.serve({"/passes": PAGE("Multiple passes", `<p>${WINDOWED_TEXT}</p>`)});
+  await page.goto(pages.url("/passes"));
+  await expect(page.locator(".pill.pending")).toBeVisible();
+  const popup = await popupOver(page);
+  await expect(popup.locator("#pageReport")).toContainText("1 pending");
+  await expect(popup.getByRole("button", {name:"Retry", exact:true})).toHaveCount(0);
+  await popup.close();
+  const tries = () => nativeHost.textsSince().filter(t => t.includes(first)).length;
+  await expect.poll(tries).toBe(2);
+  nativeHost.setState({rules:[]});
+  await expect(page.locator(".pill.scored")).toBeVisible();
+  const sends = nativeHost.textsSince();
+  expect(readWhole(piecesOf(sends, WINDOWED_TEXT), WINDOWED_TEXT)).toBe(true);
+  expect(tries()).toBe(3);
+  expect(sends.length).toBe(new Set(sends).size + 2);
+});
+
 keyboard("the report's title says flagged out of read, with no coverage line on a page read whole, and no Copy report or Turn off button", async ({ keys: page }) => {
   const title = "the report's title says flagged out of read, with no coverage line on a page read whole, and no Copy report or Turn off button";
   const menu = await popupOver(page);

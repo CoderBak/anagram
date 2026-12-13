@@ -686,7 +686,7 @@ This area covers when and how fast Anagram reads, scores and draws on a web page
 | `HYDRATION_MARKERS` | 11 selectors (Next, Docusaurus, Gatsby, Nuxt, Astro, SvelteKit, Angular, React ≤17) | `lib/capture/insertionGate.ts:20` | Pages whose chips wait for hydration | Measured | React #418 appeared on jestjs.io 3/3 runs and nextjs.org 2/2; none with the gate. Unlisted frameworks draw immediately. |
 | `HYDRATION_IDLE_MS` + fallback | idle timeout 1200 ms after load; else 200 ms | `lib/capture/insertionGate.ts:36, 132` | When a hydrating page's gate opens | Judgement | Scoring is not gated; only painting waits. |
 | `HYDRATION_MAX_MS` | 2500 ms | `lib/capture/insertionGate.ts:40` | Longest delay for chips on server-rendered pages | Judgement | Bounds what a reader waits for on framework sites. Static pages are unaffected (first chip 232 vs 237 ms). |
-| `DOWN_POLL_MS` | 5000 ms | `lib/capture/orchestrator.ts:85` | Re-probe interval while the engine is down | Judgement | Each frame polls on its own; recovery shows up to 5 s late. |
+| `DOWN_POLL_MS` | 5000 ms | `lib/capture/orchestrator.ts`, `lib/capture/backendWatch.ts` | Interval between health checks while the engine is down | Judgement | A visible frame waits for the previous check to finish. Hidden frames pause and check on return. |
 | `L1_MAX_ENTRIES` | 2000 entries, LRU | `lib/capture/cache.ts:21` | Per-frame verdict cache | Safety | An evicted text costs a worker round trip of a few ms. Max age is `SCORE_CACHE_MAX_AGE_MS` (`lib/cachePolicy.ts`, another area). |
 | `MIN_SHARE_RELIABLE` / `MIN_SHARE_UNSURE` | 85 % / 90 % | `lib/capture/langGate.ts:16-17` | Top-language share for a local "not English" verdict | Judgement | Lower values settle more mixed paragraphs without the engine, changing the report's notEnglish count. |
 | `MAX_ENGLISH_SHARE` | 10 % | `lib/capture/langGate.ts:19` | English share that sends a paragraph to the engine | Judgement | Pairs with the shares above; the engine's fastText stays authoritative. |
@@ -731,7 +731,8 @@ This area covers when and how fast Anagram reads, scores and draws on a web page
 | `SHORT_TOKENS` | 100 tokens | `lib/render/confidence.ts:57` | Length below which confidence falls | Model | About the model's 75-word training minimum. |
 | `SHORT_SLOPE` | 0.37 per ln(tokens) | `lib/render/confidence.ts:58` | Short-text confidence penalty | Measured | 95th percentile of 200 bootstrap fits; leaves a gap of 0.001–0.009 on the test split. |
 | `UNSURE_BELOW` | 0.5 | `lib/render/dist.ts:17` | When the card says "Unsure: close to …" | Judgement | Changes card text only, never counts. |
-| `DARK_LUMINANCE` | 0.15 WCAG luminance (alpha ≤0.1 = unpainted; ≤8 ancestors) | `lib/render/theme.ts:48, 50, 61` | Dark or light chip and mark palette | Judgement | ≈0.42 sRGB-encoded. Highlights switch per page, chips per anchor. |
+| `DARK_LUMINANCE` | 0.15 WCAG luminance | `lib/render/theme.ts` | Dark or light chip and mark palette | Judgement | ≈0.42 sRGB-encoded. Composite translucent backgrounds over the first opaque ancestor, including across slots and shadow roots. A transparent canvas follows the root colour scheme. |
+| Pending theme changes | 64 subtrees per frame | `lib/render/theme.ts` | How many changed elements a scheduled refresh can retain | Safety | More changes collapse into one page-wide refresh. Hidden tabs can wait indefinitely for a frame. |
 
 ### Highlights
 
@@ -773,7 +774,7 @@ This area covers when and how fast Anagram reads, scores and draws on a web page
 | Parameter | Value | Where | Controls | Basis | Notes |
 |---|---|---|---|---|---|
 | Idle-unload choices | 5 min, 1 min, 15 min, never | `lib/ui/componentSettings.ts:120`; `lib/ui/inBrowserEngine.ts:111` | Options offered for unloading the model | Judgement | The same list in two files; the default lives with the engines (another area). |
-| Engine status poll | 1 s busy, 15 s ready, 3 s otherwise | `lib/ui/componentSettings.ts:292`; `lib/ui/inBrowserEngine.ts:325` | Settings page refresh | Judgement | Duplicated in both cards. |
+| Engine status poll | 1 s busy, 15 s ready, 3 s otherwise | `lib/ui/componentSettings.ts`, `lib/ui/inBrowserEngine.ts` | Settings page refresh | Judgement | Both cards share these intervals. After 15 s of loading a saved model, the next status check explains the delay. |
 | Device probe timeouts | GPU adapter 3000 ms; UA hints and storage 2000 ms | `lib/ui/deviceInputs.ts:32, 66, 68` | Inputs to the engine choice | Judgement | A slow `requestAdapter` counts as no GPU, which can steer setup to another engine. |
 
 ### Paste page
@@ -955,14 +956,15 @@ This area takes a paragraph's text from the content script and returns the verdi
 | Warm-up trigger | main frame, http(s), not prerender, tab in front, granted and enabled site, in-browser engine idle or loaded | lib/backend/warmup.ts:43-52 | Preloading a model that was unloaded while idle | Judgement | Saves about 2 s on the first verdict (comment; `extension.mjs --warm`). Never used for the local engine. |
 | `INLINE_BELOW` / `WINDOW` | 4096 B / 64 KiB | lib/webengine/onnx.ts:33-34 | Which tensors become external data; read window | Judgement | Affects memory and I/O only; it keeps 1.4 GB of weights out of WASM memory. |
 | Tokenizer piece cache | 50,000 entries, cleared all at once | lib/webengine/tokenizer.ts:117 | BPE memoization | Judgement | Speed only. Not an LRU. |
-| OPFS `CHUNK` | 8 MiB | lib/webengine/storage.ts:43 | Read/copy/hash chunk size | Platform | The comment says "one read of a gigabyte is refused by some implementations". |
+| OPFS `CHUNK` | 8 MiB | lib/webengine/storage.ts | Maximum synchronous read size | Platform | The runtime normally supplies its own 1 MiB buffer. Direct reads avoid a native file stream stall observed in Chrome 159 during model startup. |
+| Model read yield interval | 50 ms | lib/webengine/storage.ts | Give control messages a turn during session creation | Judgement | Matches the download verifier. Sharing the deadline across tensors prevents many small reads from starving the status checks. |
 | Worker request cap | 2 MiB | lib/webengine/protocol.ts:26 | Envelope size accepted by the worker | Safety | Mirrors native_host.py. |
 
 ### Transport, retries and health
 
 | Parameter | Value | Where | Controls | Basis | Notes |
 |---|---|---|---|---|---|
-| `RECONNECT_MS` | 1500 ms | lib/backend/transport.ts:9 | Minimum gap before reopening a closed port | Judgement | Also the health re-probe interval while down. It doubles into retry waits (below). |
+| `RECONNECT_MS` | 1500 ms | lib/backend/transport.ts:9 | Minimum gap after a connection failure | Judgement | Closing an idle Safari engine tab lets the next request reopen it immediately. Also the health re-probe interval while down. It doubles into retry waits (below). |
 | Default request timeout | 30,000 ms | lib/backend/portTransport.ts:253 | Every score/tokens/health/status call | Judgement | Scores and token counts are timed from their turn in their lane (`LANES`, :45), not from posting, so time waiting behind other batches does not count. |
 | Pending cap | 64 per transport | lib/backend/portTransport.ts:264 | Requests outstanding before "busy" | Safety | Restart probes are exempt. |
 | `CRASH_LIMIT` / `CRASH_WINDOW_MS` | 4 deaths / 120 s | lib/backend/portTransport.ts:31-32 | When the extension gives up restarting an engine | Judgement | Reset by any scored batch or Retry. After it trips, pages show "down until Retry", and statistics count those paragraphs as engine unavailable. |
@@ -1102,7 +1104,7 @@ Some neighbouring values belong to other sections:
 | `MAX_HANDOFF_BYTES` | 50 MiB | `lib/pdf/handoff.ts:18` | Largest PDF relayed from a Chromium PDF tab | Judgement | Is `SOURCE_CAP`, so a web PDF has one limit whichever way it comes. Over it: "too large", nothing read. |
 | `SOURCE_CAP` | 50 MiB | `lib/pdf/sourceTransfer.ts:9` | Largest PDF the private loader fetches (Firefox, local files, refresh) | Judgement | Also the ceiling `readAuthorizedPdf` accepts (`lib/pdf/loader.ts:15`). |
 | `MAX_HANDOFF_TOTAL_BYTES` / `MAX_HANDOFF_TRANSFERS` | 64 MiB / 2 transfers | `lib/pdf/handoff.ts:183-184` | Memory and concurrency of the relay across tabs | Safety | A third concurrent open, or a second near-cap one, fails "busy". |
-| Transfer deadlines (`TICKET_TTL_MS`, `READ_TIMEOUT_MS`, `CLAIM_TIMEOUT_MS`, local XHR, `SOURCE_TIMEOUT`) | 30 s, 30 s, 15 s, 30 s, 45 s | `lib/pdf/handoff.ts:21-27`, `lib/pdf/loader.ts:52`, `lib/pdf/sourceTransfer.ts:10` | How long fetching a document may take | Judgement | A slow 50 MB download fails as "read". The relay and the loader use 30 s and 45 s for the same job. |
+| Transfer deadlines (`TICKET_TTL_MS`, `READ_TIMEOUT_MS`, `CLAIM_TIMEOUT_MS`, local XHR, `SOURCE_TIMEOUT`) | 30 s, 30 s idle (60 s total), 15 s, 30 s, 45 s | `lib/pdf/handoff.ts`, `lib/pdf/loader.ts`, `lib/pdf/sourceTransfer.ts` | How long fetching a document may take | Judgement | Progress on a slow tab transfer extends the deadline within the cap. A stalled transfer releases the shared memory budget. |
 | `CHUNK_BYTES` | 256 KiB | `lib/pdf/handoff.ts:15` | Relay chunk, one in flight | Judgement | Throughput only; no measurement found. |
 | `MAGIC_WINDOW` | 1,024 bytes | `lib/pdf/sourceTransfer.ts:25` | How deep `%PDF-` may sit | Platform | pdf.js's own window. A login page served as PDF is refused as "type". |
 | Glyphs freed once read (`pagesStay`) | when every page of a block has text | `lib/pdf/structured.ts:1816` | When a paragraph's glyphs are let go for good | Measured | 150 MB held at 300 pages otherwise. Unread blocks stay packed (`packPieces`: 525 MB of objects at 2,445 pages), each from when it is drafted: preparing a 2,448-page structure peaked at 1,032 MB live with them unpacked, 162 MB packed (2026-10-05, M4; the PDF benchmark's output unchanged). |
@@ -1356,7 +1358,7 @@ Some neighbouring values belong to other sections:
 - **An absolute value among ratios.** `reflow.ts:144-146` promises ratios only, "never an absolute point value"; the structured path's `ORDER_SLACK` is 3 pt.
 - **Byte caps and deadlines disagree:**
   - Files from disk may be 100 MiB, but web documents only 50 MiB (`SOURCE_CAP`).
-  - Transfer deadlines are 30 s in the relay and 45 s in the loader for the same job.
+  - The relay allows 30 s without progress and 60 s overall. The loader allows 45 s.
 - **Read-ahead ratios differ.** `readAhead.ts:10` describes a 2:1 reading order, and `readingDistance` matches it. `SLOW_SCOPE` reads in a 3:1 ratio.
 
 #### Judgement values that deserve a measurement

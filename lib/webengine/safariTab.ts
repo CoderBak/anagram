@@ -95,7 +95,10 @@ export function safariEnginePort(): NativePort {
     try { old?.disconnect(); } catch { /* already gone */ }
     if (reason) {
       out.error = { message: reason };
-      console.error("Anagram Safari engine:", reason);
+      // A ready port also closes during normal tab teardown. The engine
+      // document reports worker failures, and the transport still rejects
+      // pending requests when the user closes the tab.
+      if (!ready) console.error("Anagram Safari engine:", reason);
       for (const fn of disconnects) fn();
     }
   };
@@ -113,8 +116,11 @@ export function safariEnginePort(): NativePort {
     if (ended) return;
     const connected = browser.runtime.connect({ name: `${ENGINE_PORT}:${channel}:${tabId}` });
     port = connected;
-    connected.onDisconnect.addListener(() => stop(browser.runtime.lastError?.message ??
-      (connected as { error?: { message?: string } }).error?.message ?? "Safari's engine tab disconnected"));
+    connected.onDisconnect.addListener(() => {
+      const message = browser.runtime.lastError?.message ?? (connected as { error?: { message?: string } }).error?.message;
+      if (!ended && ready) out.closedTab = true;
+      stop(message ?? "Safari's engine tab disconnected");
+    });
     connected.onMessage.addListener((message: unknown) => {
       if (ended) return;
       const control = message as { type?: unknown; message?: unknown } | null;

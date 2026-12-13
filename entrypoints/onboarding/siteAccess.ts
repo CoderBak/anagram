@@ -1,19 +1,7 @@
 import { browser } from "#imports";
 import { t, tn } from "../../lib/i18n";
 import { accessSummary, requestAccess } from "../../lib/access/grant";
-import { ALL_SITES, sitePattern } from "../../lib/access/patterns";
-
-/** A pasted page or bare hostname grants only that website, never a wildcard. */
-function websitePattern(input: string): string | null {
-  const address = input.trim();
-  if (!address || /^[/?#]/.test(address) || address.includes("\\")) return null;
-  try {
-    const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(address) ? address : `https://${address}`);
-    // Chromium can serialize a literal "*" as "%2A" inside a hostname.
-    if (url.username || url.password || !/^[a-z0-9._-]+$/i.test(url.hostname)) return null;
-    return sitePattern(url.href);
-  } catch { return null; }
-}
+import { ALL_SITES, sitePattern, websiteAddress } from "../../lib/access/patterns";
 
 export function mountSetupAccess(onAccess: (granted: boolean) => void): void {
   const all = document.querySelector<HTMLButtonElement>("#allowAllSites")!;
@@ -79,13 +67,20 @@ export function mountSetupAccess(onAccess: (granted: boolean) => void): void {
     message.hidden = true;
     showForm(form.hidden);
   });
-  address.addEventListener("input", () => address.setCustomValidity(""));
+  address.addEventListener("input", () => {
+    address.setCustomValidity("");
+    address.removeAttribute("aria-invalid");
+    message.hidden = true;
+  });
   form.addEventListener("submit", event => {
     event.preventDefault();
-    const origin = websitePattern(address.value);
+    const origin = sitePattern(websiteAddress(address.value)?.href);
     if (origin) void grant([origin]);
     else {
-      address.setCustomValidity(t("onbInvalidSite"));
+      message.textContent = t("onbInvalidSite");
+      message.hidden = false;
+      address.setAttribute("aria-invalid", "true");
+      address.setCustomValidity(message.textContent);
       address.reportValidity();
     }
   });

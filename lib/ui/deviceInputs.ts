@@ -12,7 +12,6 @@ import { safariBridge } from "../backend/safariBridge";
 
 interface NavigatorExtras {
   gpu?: AdapterSource;
-  userAgentData?: { getHighEntropyValues(hints: string[]): Promise<{ platform?: string; architecture?: string }> };
   deviceMemory?: number;
 }
 
@@ -36,7 +35,8 @@ function webgl(): DeviceInputs["webgl"] {
   try {
     const gl = document.createElement("canvas").getContext("webgl");
     if (!gl) return null;
-    const debug = gl.getExtension("WEBGL_debug_renderer_info");
+    // Firefox already returns its generalized GPU name through RENDERER.
+    const debug = import.meta.env.BROWSER === "firefox" ? null : gl.getExtension("WEBGL_debug_renderer_info");
     const names = {
       vendor: String(gl.getParameter(debug ? debug.UNMASKED_VENDOR_WEBGL : gl.VENDOR) ?? ""),
       renderer: String(gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? ""),
@@ -57,13 +57,17 @@ async function testDevice(): Promise<Partial<DeviceInputs>> {
 
 export async function readDeviceInputs(): Promise<DeviceInputs> {
   const nav = navigator as Navigator & NavigatorExtras;
-  const [ua, gpu, storage, stored, bridge] = await Promise.all([
-    within(nav.userAgentData?.getHighEntropyValues(["platform", "architecture"]), 2000),
+  const [system, gpu, storage, stored, bridge] = await Promise.all([
+    within(browser.runtime.getPlatformInfo?.(), 2000),
     adapter(nav),
     within(navigator.storage?.estimate(), 2000),
     storedModelBytes(),
     safariBridge(),
   ]);
+  const architecture = system?.arch?.startsWith("arm") ? "arm" : system?.arch?.startsWith("x86") ? "x86" : undefined;
+  // A known Mac architecture or hardware GPU vendor already answers the
+  // installer question. Avoid creating a second graphics context just to ask.
+  const graphics = gpu?.vendor || (system?.os === "mac" && architecture) ? null : webgl();
   const inputs: DeviceInputs = {
     browser: import.meta.env.BROWSER === "safari" ? "safari" : import.meta.env.BROWSER === "firefox" ? "firefox" : "chrome",
     nativeBridge: bridge !== null,
@@ -71,8 +75,8 @@ export async function readDeviceInputs(): Promise<DeviceInputs> {
       typeof (WebAssembly as unknown as { Suspending?: unknown }).Suspending === "function" &&
       typeof (WebAssembly as unknown as { promising?: unknown }).promising === "function" &&
       typeof navigator.storage?.getDirectory === "function" } : {}),
-    platform: ua?.platform, architecture: ua?.architecture, navigatorPlatform: navigator.platform,
-    gpu, webgl: webgl(), storage: storage ? { quota: storage.quota, usage: storage.usage } : undefined, stored,
+    platform: system?.os, architecture, navigatorPlatform: navigator.platform,
+    gpu, webgl: graphics, storage: storage ? { quota: storage.quota, usage: storage.usage } : undefined, stored,
   };
   if (typeof nav.deviceMemory === "number") inputs.deviceMemory = nav.deviceMemory;
   if (import.meta.env.ANAGRAM_TEST_BUILD === "1") Object.assign(inputs, await testDevice());

@@ -605,7 +605,7 @@ export function isBoilerplate(el: Element, page: PageTextSize = pageTextSize(el.
     const hay = chromeNames(el).replace(SKIP_DESTINATION_RE, " ").replace(TAXONOMY_TERM_RE, "$1");
     if (CHROME_TOKEN_RE.test(hay) && !holdsMostOfPage(el, page)) return true;
     if (REPLY_FORM_TOKEN_RE.test(hay) && isReplyForm(el)) return true;
-    if (cls && mediaWikiFurniture(el) !== null) return true;
+    if (mediaWikiFurniture(el, cls, id) !== null) return true;
   }
   if (referenceList(el) !== null) return true;
   if ((cls || id) && siteNotices(el)) return true;
@@ -651,9 +651,10 @@ export const MEDIAWIKI_FURNITURE_RE = /(?:^|\s)(hatnote|references|mw-references
 const CITATION_RE = /(?:^|\s)citation(?:\s|$)/;
 const CS_CITATION_RE = /(?:^|\s)cs[12](?:\s|$)/;
 
-/** The MediaWiki class that makes this element furniture, or null (see above). */
-export function mediaWikiFurniture(el: Element): string | null {
-  const cls = el.getAttribute("class");
+/** The MediaWiki class or id that makes this element furniture, or null (see above). */
+export function mediaWikiFurniture(el: Element, cls = el.getAttribute("class"), id = el.getAttribute("id")): string | null {
+  // Fundraising and other notices arrive asynchronously, outside the article.
+  if (id === "siteNotice" && el.closest(".mediawiki")) return id;
   if (!cls) return null;
   const hit =
     MEDIAWIKI_FURNITURE_RE.exec(cls)?.[1] ??

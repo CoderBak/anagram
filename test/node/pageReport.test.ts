@@ -19,7 +19,8 @@ it("shows scan progress ahead of verdict counts and routine coverage directly af
   vi.stubGlobal("document", document);
   onTestFinished(() => { vi.unstubAllGlobals(); });
   const host = document.getElementById("pageReport")!;
-  const paint = mountReport(host, { jump: vi.fn(), page: vi.fn(), allow: vi.fn() });
+  const retry = vi.fn();
+  const paint = mountReport(host, { jump: vi.fn(), retry, page: vi.fn(), allow: vi.fn() });
   const report: PageReport = {
     documentId: "sample", visible: true, total: 0, offset: 0, entries: [],
     scopeNote: "", commentOrigins: [], pageAction: null,
@@ -32,7 +33,15 @@ it("shows scan progress ahead of verdict counts and routine coverage directly af
   report.counts.unavailable = 1;
   paint(report);
   expect(visibleNote()).toContain("1 unavailable");
+  const button = () => host.querySelector<HTMLButtonElement>('[data-focus="retry"]');
+  expect(button()?.textContent).toBe("Retry");
+  expect(host.querySelector(".report-comment")).toBeNull();
+  button()!.click();
+  expect(retry).toHaveBeenCalledWith("sample");
+  paint(report, true);
+  expect(button()).toBeNull();
   report.counts.unavailable = 0;
   paint(report);
+  expect(button()).toBeNull();
   expect(host.querySelector(".legend + .report-coverage")?.textContent).toBe("1 too short");
 });

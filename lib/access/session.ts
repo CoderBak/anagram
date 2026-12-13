@@ -20,7 +20,7 @@ export function advanceScoringView(): void {
 }
 
 export function sendScoringMessage(message: object, signal?: AbortSignal): Promise<unknown> {
-  // A selection or pasted text has its own lifetime, independent of automatic page scans.
+  // Page scans and selection cards end with the current view. Pasted text has its own lifetime.
   return sendDocumentMessage(signal ? { ...message, scoringView } : message, signal);
 }
 /** What the document says as it goes, said on its port before the port closes. */
@@ -74,7 +74,7 @@ function connection(): Connection {
   try {
     port = browser.runtime.connect({ name: SESSION_PORT });
     timer = setTimeout(() => record.close(), SESSION_HANDSHAKE_MS);
-    onPortDisconnect(port, () => record.close());
+    onPortDisconnect(port, () => { port = undefined; record.close(); });
     port.onMessage.addListener((message) => {
       if (settled || record.signal.aborted || message?.session !== session) return;
       settled = true;

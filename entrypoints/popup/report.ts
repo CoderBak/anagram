@@ -51,6 +51,7 @@ const MIN_MIX = 3;
 
 export function mountReport(host: HTMLElement, hooks: {
   jump(documentId: string, id: string): void;
+  retry(documentId: string): void;
   page(offset: number): void;
   allow(origin: string): void;
 }): (report: PageReport | null, engineAway?: boolean) => void {
@@ -76,7 +77,7 @@ export function mountReport(host: HTMLElement, hooks: {
     const c = report.counts;
     const read = c.read > 0;
     const foreignPage = !read && c.notEnglish > 0 && !c.pending;
-    coverage.textContent = [
+    const summary = [
       ...(c.excluded ? [t("panelCovExcluded",c.excluded)] : []),
       ...(c.short ? [t("panelCovShort", c.short)] : []),
       ...(c.lessReliable ? [t("panelCovLessReliable", c.lessReliable, MODEL_MIN_WORDS)] : []),
@@ -84,7 +85,21 @@ export function mountReport(host: HTMLElement, hooks: {
       ...(c.pending && !engineAway ? [t("panelCovPending", c.pending)] : []),
       ...(c.unavailable && !engineAway ? [t("panelCovUnavailable", c.unavailable)] : []),
     ].join(t("listSeparator"));
-    coverage.hidden = !coverage.textContent;
+    coverage.hidden = !summary;
+    if (c.unavailable && !engineAway) {
+      // Rescan still reads the entire page. Retry keeps the successful tags in place.
+      coverage.classList.add("report-action");
+      const text = document.createElement("span");
+      text.id = "retryCoverage";
+      text.textContent = summary;
+      const retry = document.createElement("button");
+      retry.type = "button"; retry.className = "btn"; retry.dataset.size = "sm"; retry.dataset.variant = "outline";
+      retry.dataset.focus = "retry";
+      retry.textContent = t("panelRetry");
+      retry.setAttribute("aria-describedby", text.id);
+      retry.addEventListener("click", () => hooks.retry(report.documentId));
+      coverage.append(text, retry);
+    } else coverage.textContent = summary;
     const scope = document.createElement("p");
     scope.className = "report-coverage";
     scope.textContent = report.scopeNote;
@@ -106,7 +121,7 @@ export function mountReport(host: HTMLElement, hooks: {
     if (!coverageWithCounts && !coverage.hidden) body.append(coverage);
     for (const origin of report.commentOrigins) {
       const line = document.createElement("p");
-      line.className = "report-comment";
+      line.className = "report-action report-comment";
       const text = document.createElement("span");
       text.textContent = t("panelCommentsElsewhere", commentHost(origin));
       const allow = document.createElement("button");

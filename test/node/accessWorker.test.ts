@@ -1,16 +1,12 @@
 // test/node/accessWorker.test.ts — the worker's half of optional site access.
 //
-// None of this can be driven in a browser suite: a permission prompt is native UI that no
-// automation can click, and `activeTab` cannot be granted synthetically at all. So the
-// three APIs that decide everything — permissions, scripting, tabs — are faked here and
-// the module is asked the questions the product asks it: does a grant register the script
-// and reach the tabs that are already open, does a withdrawal stop them, is any of it
-// upset by the same event arriving twice or by a worker that was evicted halfway.
+// The browser suites exercise preapproved hosts and the real toolbar. Simulate the
+// browser APIs here for rejected calls, concurrent events and browser differences.
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import { ACTIONS } from "../../lib/messaging/protocol";
 import { ALL_SITES, matchesAny } from "../../lib/access/patterns";
-import { ensureInjected, installAccess, readFrame, syncRegistration } from "../../lib/access/worker";
+import { ensureInjected, installAccess, readFrame, requestSelection, restoredAccess, syncRegistration } from "../../lib/access/worker";
 import { documentAuthority } from "../../lib/access/authority";
 
 const SCRIPT = "/content-scripts/content.js";
@@ -42,6 +38,10 @@ interface Tab {
   closed?: boolean;
   /** The addresses of its subframes, as webNavigation reports them. */
   frames?: string[];
+  /** Firefox reports frame numbers without document IDs. */
+  noDocumentId?: boolean;
+  /** WebKit can run a script but fail to serialize its result. */
+  resultError?: boolean;
 }
 
 /** Everything the module touches, recorded. `origins` starts empty because the
@@ -56,7 +56,7 @@ function environment(tabs: Tab[] = [], origins: string[] = [], opts: { refuseMai
     update: [] as string[][],
     unregister: 0,
     injected: [] as { tabId: number; allFrames: boolean; func: boolean; documentIds?: string[]; frameIds?: number[] }[],
-    sent: [] as { tabId: number; action: string }[],
+    sent: [] as { tabId: number; action: string; frameId?: number; documentId?: string }[],
   };
   const onAdded = event<[{ origins?: string[] }]>();
   const onRemoved = event<[{ origins?: string[] }]>();
@@ -116,7 +116,17 @@ function environment(tabs: Tab[] = [], origins: string[] = [], opts: { refuseMai
         ...(target.frameIds ? { frameIds: target.frameIds } : {}),
       });
       if (files) tab.script = true;
-      return [{frameId:0,documentId:`doc-${tab.id}`,result:files ? null : {session:crypto.randomUUID(),url:tab.url ?? "https://one-shot.test/"}}];
+      if (target.allFrames && tab.resultError) {
+        return [tab.url, ...(tab.frames ?? [])].map((_, frameId) => ({
+          frameId, documentId: `doc-${tab.id}-${frameId}`, error: "script error", result: null,
+        }));
+      }
+      const frameId = target.frameIds?.[0] ?? 0;
+      const url = (frameId ? tab.frames?.[frameId - 1] : tab.url) ?? "https://one-shot.test/";
+      return [{
+        frameId, documentId: tab.noDocumentId ? undefined : `doc-${tab.id}-${frameId}`,
+        result: files ? null : {session: crypto.randomUUID(), url},
+      }];
     },
   };
   const tabsApi = {
@@ -124,8 +134,8 @@ function environment(tabs: Tab[] = [], origins: string[] = [], opts: { refuseMai
       if (!info.url) return tabs.map((t) => ({ id: t.id, url: t.url }));
       return tabs.filter((t) => matchesAny(info.url!, t.url)).map((t) => ({ id: t.id, url: t.url }));
     },
-    sendMessage: async (tabId: number, message: { action: string }) => {
-      calls.sent.push({ tabId, action: message.action });
+    sendMessage: async (tabId: number, message: { action: string }, target?: {frameId?: number; documentId?: string}) => {
+      calls.sent.push({ tabId, action: message.action, ...target });
       const tab = tabs.find((t) => t.id === tabId);
       if (!tab?.script) throw new Error("Could not establish connection");
       return message.action === ACTIONS.PING ? { ok: true } : undefined;
@@ -365,6 +375,19 @@ describe("a frame's stub asks for the content script", () => {
     url: "https://example.com/embed", origin: "https://example.com", frameId: 3, documentId: "doc-frame", tab: { id: 1, url: "https://news.test/" }, ...over,
   });
 
+  it("rechecks a restored frame's own grant without injecting into it again", async () => {
+    const env = environment([{id: 1, url: "https://news.test/"}]);
+    env.grant("https://news.test/*");
+    expect(await restoredAccess(frame())).toBe(false);
+    env.grant("https://example.com/*");
+    expect(await restoredAccess(frame())).toBe(true);
+    expect(await restoredAccess(frame({url:"about:srcdoc"}))).toBe(true);
+    expect(await restoredAccess(frame({origin:"https://other.test"}))).toBe(false);
+    env.withdraw("https://example.com/*");
+    expect(await restoredAccess(frame())).toBe(false);
+    expect(env.calls.injected).toEqual([]);
+  });
+
   it("puts it in that frame's document alone, where the frame's address is granted", async () => {
     const env = environment([{ id: 1, url: "https://news.test/" }]);
     env.grant("https://example.com/*");
@@ -397,6 +420,17 @@ describe("a frame's stub asks for the content script", () => {
 });
 
 describe("a grant reaches the tabs that are already open", () => {
+  it("does not start reading when Safari announces a temporary toolbar grant", async () => {
+    const env = environment([{id: 7, url: "https://example.com/article"}]);
+    installAccess();
+    await settle();
+    env.events.onAdded.emit({origins: ["*://*.example.com/*"]});
+    await settle();
+    expect(env.calls.injected).toEqual([]);
+    expect(env.calls.sent).toEqual([]);
+    expect(env.calls.register).toEqual([]);
+  });
+
   it("injects into them, all frames, and tells a one-off page it is an ordinary one now", async () => {
     const env = environment([
       { id: 1, url: "https://example.com/article" },
@@ -409,7 +443,21 @@ describe("a grant reaches the tabs that are already open", () => {
     await settle();
     expect(env.calls.register).toEqual([["https://example.com/*"]]);
     expect(env.calls.injected).toEqual([{ tabId: 1, allFrames: true, func: false }]);
-    expect(env.calls.sent).toEqual([{ tabId: 1, action: ACTIONS.ACCESS_GRANTED }]);
+    expect(env.calls.sent).toEqual([{ tabId: 1, documentId: "doc-1-0", action: ACTIONS.ACCESS_GRANTED }]);
+  });
+
+  it("uses frame access when WebKit cannot serialize the script's return value", async () => {
+    const env = environment([{
+      id: 1, url: "https://site.test/", script: true, resultError: true,
+      frames: ["", "https://other.test/", "https://site.test/comments"],
+    }]);
+    installAccess();
+    await settle();
+    env.grant("https://site.test/*");
+    env.events.onAdded.emit({ origins: ["https://site.test/*"] });
+    await settle();
+    expect(env.calls.sent).toEqual(["doc-1-0", "doc-1-3"].map(documentId =>
+      ({ tabId: 1, documentId, action: ACTIONS.ACCESS_GRANTED })));
   });
 
   it("is not upset by the same grant arriving twice", async () => {
@@ -435,9 +483,10 @@ describe("a grant reaches the tabs that are already open", () => {
     env.grant("https://disqus.com/*");
     env.events.onAdded.emit({ origins: ["https://disqus.com/*"] });
     await settle();
-    // The page's own site was granted before, so it is no one-off to be told otherwise.
-    expect(env.calls.injected).toEqual([{ tabId: 1, allFrames: true, func: false }]);
-    expect(env.calls.sent).toEqual([]);
+    // An earlier withdrawal can leave this frame asleep. Only that frame
+    // should receive a new grant, never the page that embeds it.
+    expect(env.calls.injected).toEqual([{ tabId: 1, allFrames: false, frameIds: [1], func: false }]);
+    expect(env.calls.sent).toEqual([{ tabId: 1, frameId: 1, action: ACTIONS.ACCESS_GRANTED }]);
   });
 
   it("ignores a grant that is not a site at all", async () => {
@@ -453,6 +502,54 @@ describe("a grant reaches the tabs that are already open", () => {
 });
 
 describe("a withdrawal stops the pages at once", () => {
+  it("clears a withdrawn embed after the worker forgot its ports, preserving the rest of the page", async () => {
+    const env = environment([
+      { id: 7, url: "https://site.test/", script: true, frames: ["https://site.test/item", "https://embed.test/comments"] },
+    ]);
+    env.grant("https://site.test/*");
+    installAccess();
+    await settle();
+    env.events.onRemoved.emit({ origins: ["https://embed.test/*"] });
+    await settle();
+    expect(env.calls.sent).toEqual([{ tabId: 7, frameId: 2, action: ACTIONS.TEARDOWN }]);
+  });
+
+  it("uses the withdrawn sites when the permission list is temporarily unavailable", async () => {
+    const env = environment([
+      { id: 11, script: true },
+      { id: 12, url: "https://gone.com/", script: true },
+      { id: 13, url: "https://kept.com/", script: true },
+    ]);
+    env.grant("https://kept.com/*", "https://gone.com/*");
+    installAccess();
+    await settle();
+    const read = vi.spyOn(fakeBrowser.permissions, "getAll").mockRejectedValue(new Error("worker restarting"));
+    try {
+      env.withdraw("https://gone.com/*");
+      env.events.onRemoved.emit({ origins: ["https://gone.com/*"] });
+      await settle();
+      expect(env.calls.sent.filter(c => c.action === ACTIONS.TEARDOWN).map(c => c.tabId)).toEqual([11, 12]);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("ignores changes to permissions unrelated to site access", async () => {
+    const env = environment([{ id: 1, script: true }]);
+    installAccess();
+    await settle();
+    const read = vi.spyOn(fakeBrowser.permissions, "getAll");
+    try {
+      env.events.onRemoved.emit({});
+      env.events.onAdded.emit({ origins: [] });
+      await settle();
+      expect(read).not.toHaveBeenCalled();
+      expect(env.calls.sent).toEqual([]);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("tells every tab it may no longer read to tear itself down, and leaves the others alone", async () => {
     const env = environment([
       { id: 1, url: undefined, script: true }, // withdrawn: the URL is not ours to read
@@ -490,6 +587,23 @@ describe("a withdrawal stops the pages at once", () => {
 });
 
 describe("ensureInjected", () => {
+  it.each([true, false])("only starts and contacts the selected editor (frame IDs only: %s)", async (noDocumentId) => {
+    const env = environment([{ id: 6, url: "https://a.com/", frames: ["https://a.com/editor"], noDocumentId }]);
+    expect(await requestSelection(6, 1)).toBe(true);
+    expect(env.calls.injected).toEqual([
+      { tabId: 6, allFrames: false, func: true, frameIds: [1] },
+      { tabId: 6, allFrames: false, func: false, ...(noDocumentId ? { frameIds: [1] } : { documentIds: ["doc-6-1"] }) },
+    ]);
+    const target = noDocumentId ? { frameId: 1 } : { documentId: "doc-6-1" };
+    expect(env.calls.sent).toEqual([ACTIONS.PING, ACTIONS.PING, ACTIONS.ANALYZE_SELECTION].map(action => ({tabId: 6, action, ...target})));
+  });
+
+  it("does not fall back to selecting text in the parent if the editor is inaccessible", async () => {
+    const env = environment([{ id: 6, url: "https://a.com/", closed: true, script: true }]);
+    expect(await requestSelection(6, 2)).toBe(false);
+    expect(env.calls.sent).toEqual([]);
+  });
+
   it("says yes without injecting anything when the script is already there", async () => {
     const env = environment([{ id: 1, url: "https://a.com/", script: true }]);
     expect(await ensureInjected(1)).toBe(true);

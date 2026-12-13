@@ -32,14 +32,14 @@ if (messageLocale() === "zh-CN") {
   (document.getElementById("guide") as HTMLAnchorElement).href = "https://github.com/CoderBak/anagram/blob/dev/docs/user-guide.zh-CN.md";
 }
 
-// Readers can allow sites during the model download. Otherwise open the first unfinished step,
-// preserving any section the reader explicitly opened or closed.
+// Start with the first unfinished step. A reader can open either optional
+// step during the download and keep it open as setup progresses.
 const steps = ["engineCard", "whereCard", "pinCard"].map((id) => document.getElementById(id)!);
 const chosen = new Map<HTMLElement, boolean>();
 function layout(): void {
   const current = steps.find((step) => !step.classList.contains("done"));
   for (const step of steps) {
-    const open = chosen.get(step) ?? (step === current || (step.id === "whereCard" && !step.classList.contains("done")));
+    const open = chosen.get(step) ?? (step === current);
     step.classList.toggle("open", open);
     step.querySelector(".step-toggle")!.setAttribute("aria-expanded", String(open));
   }
@@ -93,14 +93,20 @@ mountEngineCard({
     if (native?.operation?.name === "update" && !chosen.has(steps[0]!)) chosen.set(steps[0]!, true);
     done("engineCard", ready && !update);
     document.getElementById("tryParagraph")!.hidden = !ready;
+    document.getElementById("startHint")!.hidden = ready;
+    document.getElementById("readyHint")!.hidden = !ready;
+    document.getElementById("readyLabel")!.hidden = !ready || !!update;
   },
 });
 
-/** Chrome does not send an event when the user pins the toolbar icon. */
+/** Chrome 130+ sends a pin-change event. Older builds can recheck on focus. */
 async function checkPin(): Promise<void> {
-  const userSettings = (browser as { action?: { getUserSettings?: () => Promise<{ isOnToolbar?: boolean }> } }).action?.getUserSettings;
-  const pinned = userSettings ? await userSettings().then((u) => u.isOnToolbar === true).catch(() => false) : false;
-  done("pinCard", pinned);
+  const settings = await browser.action?.getUserSettings?.().catch(() => undefined);
+  done("pinCard", settings?.isOnToolbar === true);
 }
-setInterval(() => void checkPin(), 2000);
+if (browser.action?.onUserSettingsChanged) {
+  browser.action.onUserSettingsChanged.addListener(change => {
+    if (change.isOnToolbar !== undefined) done("pinCard", change.isOnToolbar);
+  });
+} else window.addEventListener("focus", () => void checkPin());
 void checkPin();

@@ -19,7 +19,7 @@ import { band, isNoVerdict, detectedLanguage, type Band } from "./band";
 import { coverageNote, shortTextNote, windowReadout } from "./coverage";
 import { appendMarkedText, DIST_CSS, cardHeading, cardRow, distributionHtml, placeMarkers, unsureNote } from "./dist";
 import { countWords, MIN_WORDS } from "../dom/text";
-import { isDarkPage } from "./theme";
+import { isDarkPage, watchPageTheme } from "./theme";
 
 const CARD_CSS = `
 :host { all: initial; }
@@ -67,8 +67,7 @@ const CARD_CSS = `
 :host(.pg-dark) .foot { color: #9a9da6; }
 :host(.pg-dark) .verdict.band-unknown { color: #b9c0c8; }
 :host(.pg-dark) .close { color: #a1a4ad; }
-:host(.pg-dark) @media (pointer: coarse) { .close { width: 44px; height: 44px; } }
-.close:hover { background: rgb(255 255 255 / 0.1); color: #f1f2f4; }
+:host(.pg-dark) .close:hover { background: rgb(255 255 255 / 0.1); color: #f1f2f4; }
 ` + DIST_CSS;
 
 let _sheet: CSSStyleSheet | null = null;
@@ -81,13 +80,13 @@ function sheet(): CSSStyleSheet {
 }
 
 let _host: HTMLElement | null = null;
+let lifetime: AbortController | undefined;
 
-function dismiss(): void {
-  _host?.closest("dialog")?.removeEventListener("close", dismiss);
+export function dismiss(): void {
+  lifetime?.abort();
+  lifetime = undefined;
   _host?.remove();
   _host = null;
-  document.removeEventListener("pointerdown", onOutside, true);
-  document.removeEventListener("keydown", onKey, true);
 }
 
 function onOutside(e: Event): void {
@@ -147,7 +146,11 @@ export async function analyzeSelection(): Promise<void> {
   const host = document.createElement("div");
   host.setAttribute(MARK_ATTR, "host");
   _host = host;
-  host.classList.toggle("pg-dark", isDarkPage());
+  lifetime = new AbortController();
+  const { signal } = lifetime;
+  const refreshTheme = () => host.classList.toggle("pg-dark", isDarkPage());
+  refreshTheme();
+  signal.addEventListener("abort", watchPageTheme(refreshTheme).stop, { once: true });
   // Closed in a web page (chipShadowMode): the card says what the reader asked about their
   // own selection — a draft in a form, say — which is none of the page's business.
   const shadow = host.attachShadow({ mode: chipShadowMode() });
@@ -180,9 +183,21 @@ export async function analyzeSelection(): Promise<void> {
     modal = focused?.closest("dialog:modal");
   }
   (modal ?? document.body ?? document.documentElement).appendChild(host);
-  modal?.addEventListener("close", dismiss);
-  document.addEventListener("pointerdown", onOutside, true);
-  document.addEventListener("keydown", onKey, true);
+  modal?.addEventListener("close", dismiss, { signal });
+  document.addEventListener("pointerdown", onOutside, { signal, capture: true });
+  document.addEventListener("keydown", onKey, { signal, capture: true });
+  // A pointer press in another frame never reaches this document.
+  window.addEventListener("blur", () => {
+    if (window !== window.top || document.activeElement instanceof HTMLIFrameElement) dismiss();
+  }, { signal });
+  // A selection can include a private draft. Its card belongs to this view
+  // only, even when the browser saves the full document for a return visit.
+  window.addEventListener("pagehide", dismiss, { signal });
+  const path = location.pathname;
+  const moved = () => { if (location.pathname !== path) dismiss(); };
+  window.addEventListener("popstate", moved, { signal });
+  const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+  navigation?.addEventListener("currententrychange", moved, { signal });
 
   // Floating UI against the selection rectangle (a virtual element): below it,
   // flipped above near the viewport bottom, shifted to stay on screen. Re-run after
@@ -231,7 +246,7 @@ export async function analyzeSelection(): Promise<void> {
           priority: "viewport",
           blocks: slice,
         };
-        const reply = await requestScores(req);
+        const reply = await requestScores(req, signal);
         backend = reply.backend;
         if (!reply.model || (producing && modelDim(producing) !== modelDim(reply.model))) {
           incompatible = true;
@@ -242,7 +257,7 @@ export async function analyzeSelection(): Promise<void> {
       }
       return answers;
     }, async (texts) => {
-      const reply = await requestTokenCounts(texts);
+      const reply = await requestTokenCounts(texts, undefined, signal);
       backend = reply.backend;
       return reply.counts;
     });

@@ -73,7 +73,7 @@ for (const site of LIVE) {
       const anchors = [...document.querySelectorAll(sel)].map((h) => h.parentElement).filter(Boolean);
       return {
         chips: anchors.length,
-        chrome: anchors.filter((el) => el.closest("nav, header, footer, aside, [role=navigation], [role=banner], [role=contentinfo]")).length,
+        chrome: anchors.filter((el) => el.closest("nav, header, footer, aside, [role=navigation], [role=banner], [role=contentinfo], .mediawiki #siteNotice")).length,
         inPre: anchors.filter((el) => el.closest("pre")).length,
         sample: (anchors[0]?.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60),
       };

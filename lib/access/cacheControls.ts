@@ -1,5 +1,6 @@
 import { browser } from "#imports";
 import { ACTIONS } from "../messaging/protocol";
+import { documentAuthority } from "./authority";
 import type { BackendRouter } from "../backend/router";
 import type { ScoreCacheMode } from "../cachePolicy";
 
@@ -8,7 +9,7 @@ export function invalidateAndNotify(operation: () => Promise<void>): Promise<voi
   try { return operation(); }
   finally {
     void browser.tabs.query({}).then((tabs) => Promise.all(
-      tabs.filter((tab) => tab.id !== undefined).map((tab) =>
+      tabs.filter((tab) => tab.id !== undefined && documentAuthority.mayHaveReader(tab.id)).map((tab) =>
         browser.tabs.sendMessage(tab.id!, { action: ACTIONS.CACHE_CLEARED }).catch(() => undefined)),
     )).catch(() => undefined);
   }

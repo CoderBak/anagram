@@ -74,3 +74,7 @@
 #engine-management .btn[data-variant="outline"] { background-color: transparent; --button-outline: transparent; padding-inline: 8px; }
 #engine-management .btn[data-variant="outline"]:hover:not(:disabled) { background-color: var(--card); --button-outline: var(--border); }
 #engine-delete-leftover { max-width: 100%; white-space: normal; }
+@media (max-width: 360px) {
+  #engine-management .component-inline { padding-inline: 6px; }
+  #engine-management #engine-delete-leftover { padding-inline: 4px; font-size: .75rem; }
+}

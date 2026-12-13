@@ -18,7 +18,7 @@ import { t, type MessageKey } from "../i18n";
 import { defaultRelease, detectorBytes, type DetectorRelease } from "../detectorReleases";
 import { mountSetupDetector } from "./detectorPicker";
 import { decide, type Decision } from "../device";
-import { chooseEngine, readEngine, requestNative, type Engine } from "../backend/engineChoice";
+import { chooseEngine, engineChoice, readEngine, requestNative, type Engine } from "../backend/engineChoice";
 import { ACTIONS } from "../messaging/protocol";
 import { storedModelBytes } from "../webengine/autoSetup";
 import type { ComponentReply } from "../backend/nativeClient";
@@ -127,11 +127,14 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
 
   const modelRow = element("div", undefined, "setup-model");
   modelRow.hidden = true;
+  const checking = element("p", t("onbChecking"), "note setup-checking");
   if (settings) panelHost.before(modelRow, choice, cannot);
   else {
+    // The catalog's own status is inside the collapsed Model options.
+    checking.setAttribute("role", "status");
     const modelOptions = element("details", undefined, "breakdown setup-options");
     modelOptions.append(element("summary", t("setupModelOptions")), modelRow);
-    panelHost.before(choice, cannot, modelOptions);
+    panelHost.before(checking, choice, cannot, modelOptions);
   }
   panelHost.after(tight, switchError);
   const safariNote = element("p", t("safariEngineTabNote"), "engine-note");
@@ -150,18 +153,19 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
   /** What this device can run, read once. */
   let selected: DetectorRelease | null = defaultRelease;
   let inputs: ReturnType<typeof readDeviceInputs> | undefined;
+  const deviceInputs = () => inputs ??= readDeviceInputs();
   const device = async (): Promise<Decision> => {
-    inputs ??= readDeviceInputs();
-    return decision = decide(await inputs, detectorBytes(selected ?? defaultRelease), selected?.minBrowserMemoryGiB);
+    return decision = decide(await deviceInputs(), detectorBytes(selected ?? defaultRelease), selected?.minBrowserMemoryGiB);
   };
   const loadModels = mountSetupDetector(modelRow, pin => {
     selected = pin;
     decision = null;
     paintBusy();
-    if (pin) void device().then(d => { if (!engine && selected === pin) showChoice(d); });
+    if (pin) void device().then(d => { if (!engine && selected === pin) showChoice(d); }, setupError);
   });
 
   function show(next: Engine): void {
+    checking.remove();
     engine = next;
     modelRow.hidden = true;
     safariNote.hidden = !IS_SAFARI || next !== "inbrowser";
@@ -184,7 +188,7 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
       identity.append(heading, status);
     }
     paintTight();
-    void paintSwitch();
+    void paintSwitch().catch(setupError);
   }
 
   /** The in-browser engine on 4 GB: the computer may slow down while it scores. Not under the
@@ -195,6 +199,7 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
   }
 
   function showChoice(d: Decision): void {
+    checking.remove();
     engine = null;
     modelRow.hidden = false;
     safariNote.hidden = true;
@@ -219,8 +224,6 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
       size.textContent = formatSize(bytes);
       oneClickButton.textContent = settings ? t("engineOneClickButton", size.textContent) : t("onbDownload");
       oneClickTitle.textContent = t(settings ? "engineTitle" : "onbOnDevice");
-      if (!settings && d.offer === "auto-inbrowser") oneClickButton.dataset.variant = "outline";
-      else delete oneClickButton.dataset.variant;
       oneClickTight.textContent = d.suggestedMemoryGiB ? t("modelMemoryHint", String(d.suggestedMemoryGiB)) : t("engineTight");
       oneClickTight.hidden = !d.tight && !d.suggestedMemoryGiB;
       source.href = nativePanel.installerSourceUrl(d.os === "windows");
@@ -297,27 +300,48 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
       switchError.textContent = reply?.ok ? "" : t("engineSwitchFailed");
       switchError.hidden = !!reply?.ok;
     }, () => { switchError.textContent = t("engineSwitchFailed"); switchError.hidden = false; })
-      .finally(() => { busy = false; paintBusy(); void paintSwitch(); });
+      .finally(() => { busy = false; paintBusy(); void paintSwitch().catch(setupError); });
   });
 
-  async function start(): Promise<void> {
-    const chosen = await readEngine();
+  function setupError(): void {
+    checking.remove();
+    switchError.textContent = t("optReadFailed");
+    switchError.hidden = false;
+  }
+
+  let generation = 0;
+  async function start(change?: Engine | null): Promise<void> {
+    const current = ++generation;
+    const chosen = change === undefined ? await readEngine() : change;
+    if (generation !== current) return;
     if (chosen) {
       // The crash fallback needs to know the device runs the in-browser engine.
       if (chosen === "native" && !settings) await device().catch(() => null);
+      if (generation !== current) return;
       show(chosen);
       void device().then(paintTight, () => undefined);
       return;
     }
-    const catalog = await loadModels();
+    // A slow catalog should not postpone the independent local checks.
+    const catalog = await loadModels(deviceInputs());
+    if (generation !== current) return;
     selected = catalog.pin;
     const d = await device();
-    if (d.offer === "auto-inbrowser" && !d.suggestedMemoryGiB && !catalog.multiple) { await pickInBrowser("auto"); if (engine) return; }
+    if (generation !== current) return;
+    if (change === undefined && d.offer === "auto-inbrowser" && !d.suggestedMemoryGiB && !catalog.multiple) {
+      await pickInBrowser("auto");
+      if (engine || generation !== current) return;
+    }
     showChoice(d);
   }
-  void start();
+  // A late catalog reply must not reopen the picker after the user has chosen
+  // an engine in another tab. Our own clicks finish in pickNative/pickInBrowser.
+  engineChoice.watch(next => {
+    if (!busy && engine !== next) void start(next).catch(setupError);
+  });
+  void start().catch(setupError);
 
   return {
-    refresh: () => { if (panel) panel.refresh(); else void start(); },
+    refresh: () => { if (panel) panel.refresh(); else void start().catch(setupError); },
   };
 }

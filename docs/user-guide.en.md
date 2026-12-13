@@ -24,7 +24,9 @@ the toolbar. You can add websites while the model downloads. Turn on **Open PDFs
 on allowed sites** to read their PDFs in Anagram too. **Local file settings** opens the separate
 controls for PDFs on your computer. Click a step's title to open or close it.
 
-Step 1 decides how Anagram runs its model. Either way the model runs on this computer:
+Both engines run on this computer. Once setup finishes, choose **Try a sample** to check
+an English paragraph without granting access to a website. You can edit it before choosing
+**Analyze**. To find the sample later, open **Settings → Getting started**.
 
 Setup selects the recommended Hugging Face release and shows the size of its model files.
 If several releases are available, you can choose another before starting the download.
@@ -72,7 +74,10 @@ loads it until Firefox restarts.
 
 Choose **Add a website** or **Allow all sites** in setup. You can also grant a site with
 **Scan this site automatically** in the toolbar menu. Without a grant, **Analyze this page** in the toolbar menu scores the
-page in front of you once. Google Play Books, Libby and VitalSource Bookshelf show the book
+page in front of you once. If you follow a link and go Back, run it again or turn on
+automatic reading for that site.
+
+Google Play Books, Libby and VitalSource Bookshelf show the book
 in a frame from a second address, and the switch asks for both; a reader granted with an
 older version shows as off until you switch it on again.
 
@@ -91,7 +96,9 @@ older version shows as off until you switch it on again.
   itself.
 - To pin Anagram beside the address bar, follow the steps for your browser in Setup.
 - Open the toolbar menu to see the flagged paragraphs on the current page. Click a passage
-  to jump to it, or select **Rescan** to read the page again. The counts below the list show how many passages received each verdict. Use **Scan this site automatically** to apply the same choice on future visits.
+  to jump to it, or select **Rescan** to read the page again. If some scores are unavailable,
+  choose **Retry** beside the count to check just those passages once the engine is ready.
+  The counts below the list show how many passages received each verdict. Use **Scan this site automatically** to apply the same choice on future visits.
   Choose which paragraphs show score labels under **Paragraph marks** in Settings.
   The toolbar icon shows the flagged count.
 - Right-click a selection to score just that text. Alt+Shift+P shows or hides the marks

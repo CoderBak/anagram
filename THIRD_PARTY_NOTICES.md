@@ -202,7 +202,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Vite (8.1.0)
+### Vite (8.1.7)
 
 - Project: https://github.com/vitejs/vite
 - Licence: MIT
@@ -233,7 +233,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Rolldown (1.1.3)
+### Rolldown (1.1.8)
 
 - Project: https://github.com/rolldown/rolldown
 - Licence: MIT
@@ -268,7 +268,7 @@ end of terms and conditions
 The licenses of externally maintained libraries from which parts of the Software is derived are listed [here](https://github.com/rolldown/rolldown/blob/main/THIRD-PARTY-LICENSE).
 ```
 
-### DOMPurify (3.4.16)
+### DOMPurify (3.5.1)
 
 - Project: https://github.com/cure53/DOMPurify
 - Licence: MPL-2.0 OR Apache-2.0 (full text under Licence texts below)

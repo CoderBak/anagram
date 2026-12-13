@@ -11,6 +11,8 @@ import { uiLanguage } from "./harness.mjs";
 import { shippingWithNative } from "./test-build.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+// A browser-only patch can ship without another signed native release.
+const nativeRelease = JSON.parse(readFileSync(join(ROOT, "native-release.json"), "utf8"));
 const shipped = JSON.parse(readFileSync(join(ROOT, "output/chrome-mv3", "manifest.json"), "utf8"));
 assert.deepEqual(shipped.optional_permissions, ["nativeMessaging"], "The shipping build asks for Native Messaging when the local engine is picked");
 // The shipping build with it granted, as picking the local engine grants it (test/inbrowser.mjs
@@ -32,7 +34,7 @@ for (const language of ["en", "zh-CN"]) {
   const logFile = join(temp, "requests.jsonl");
   const script = join(temp, "host.py");
   const launcher = join(temp, "host");
-  let state = { schema_version: 1, version: manifest.version, home: join(temp, "component"),
+  let state = { schema_version: 1, version: nativeRelease.version, home: join(temp, "component"),
     state: "downloading", runtime: null, storage: { models_bytes: 100 }, error: null, operation: null,
     download: { status: "running", bytes_received: 100, total_bytes: 1000, file: "onnx/model.onnx", error: null } };
   const save = () => writeFileSync(stateFile, JSON.stringify(state));
@@ -114,7 +116,8 @@ while True:
     await preview.click();
     await page.locator("#install-cmd").waitFor();
     const installCommand = await page.locator("#install-cmd").innerText();
-    assert.ok(installCommand.includes(`/releases/download/v${manifest.version}/install.sh`));
+    assert.ok(installCommand.includes(`/releases/download/v${nativeRelease.version}/install.sh`));
+    assert.ok(installCommand.includes(nativeRelease.installers.sh));
     assert.ok(installCommand.includes(`ANAGRAM_EXTENSION_ID='${id}'`));
     assert.ok(installCommand.includes(`ANAGRAM_LANG='${language === "en" ? "en" : "zh_CN"}'`));
     await page.locator("#componentSettings").screenshot({ path: join(artifacts, `install-${language}.png`) });

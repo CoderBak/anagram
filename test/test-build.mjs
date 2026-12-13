@@ -1,10 +1,9 @@
 // test/test-build.mjs — the build the browser suites load.
 //
 // Anagram ships with access to NO site: the user grants it, and a permission prompt is
-// native browser UI that neither Playwright nor WebDriver can click (and `activeTab`
-// cannot be granted synthetically at all). A suite driving the shipping build would
-// therefore be looking at an extension that may read nothing, which is not the thing
-// anybody wants tested.
+// native browser UI that neither Playwright nor WebDriver can click. We exercise
+// activeTab separately via Chrome's toolbar action in scenarios-controls. Most
+// tests need to exercise automatic reading on sites the reader has already granted.
 //
 // So the suites load the TEST VARIANT: the same code, built with ANAGRAM_TEST_GRANT_ALL=1,
 // where the two optional site patterns are REQUIRED host permissions instead. The same
@@ -36,7 +35,9 @@ const current = new Set();
 export function ensureTestBuild(dir = "chrome-mv3") {
   const manifest = join(TEST_OUT, dir, "manifest.json");
   if (current.has(dir)) return join(TEST_OUT, dir);
-  if (existsSync(manifest) && readStamp(TEST_OUT, dir) === inputsHash(ROOT)) {
+  // Global setup already checked this build. Rebuilding it in one worker
+  // would delete files currently used by the other workers' browsers.
+  if (existsSync(manifest) && (process.env.ANAGRAM_PW_BUILD === join(TEST_OUT, dir) || readStamp(TEST_OUT, dir) === inputsHash(ROOT))) {
     current.add(dir);
     return join(TEST_OUT, dir);
   }

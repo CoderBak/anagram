@@ -217,7 +217,7 @@ export async function launchFirefox({ nativeFixture, extraPrefs = {}, args = [],
   });
   let extId;
   try {
-    extId = await browser.installExtension(extension);
+    extId = (await browser.installExtension(extension)).id;
   } catch (e) {
     await browser.close().catch(() => {});
     if (String(e).includes("unknown command webExtension.install")) {

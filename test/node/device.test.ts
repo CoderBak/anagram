@@ -1,6 +1,8 @@
 // test/node/device.test.ts — which engine each device is offered (lib/device.ts), row by row.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fakeBrowser } from "wxt/testing/fake-browser";
 import { DISK_MARGIN, TIERS, decide, type DeviceInputs } from "../../lib/device";
+import { readDeviceInputs } from "../../lib/ui/deviceInputs";
 
 const GB = 1e9;
 const roomy = { quota: 200 * GB, usage: 1 * GB };
@@ -14,6 +16,27 @@ const INTEL_MAC = { platform: "macOS", architecture: "x86", navigatorPlatform: "
   webgl: { vendor: "Google Inc. (Apple)", renderer: "ANGLE (Apple, ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics 655, Unspecified Version)" } };
 const WIN_NVIDIA = { platform: "Windows", architecture: "x86", navigatorPlatform: "Win32", gpu: { vendor: "nvidia", architecture: "ampere" },
   webgl: { vendor: "Google Inc. (NVIDIA)", renderer: "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)" } };
+
+describe("checking device support in an extension page", () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it.each([["arm64", "apple-silicon"], ["x86-64", "intel-mac"]])("identifies a %s Mac without opening a WebGL context", async (arch, machine) => {
+    const createElement = vi.fn();
+    vi.stubGlobal("document", {createElement});
+    vi.stubGlobal("navigator", {platform: "MacIntel"});
+    vi.spyOn(fakeBrowser.runtime, "getPlatformInfo").mockResolvedValue({os: "mac", arch} as never);
+    expect(decide(await readDeviceInputs()).machine).toBe(machine);
+    expect(createElement).not.toHaveBeenCalled();
+  });
+
+  it("keeps the renderer fallback when platform information is unavailable", async () => {
+    vi.spyOn(fakeBrowser.runtime, "getPlatformInfo").mockRejectedValue(new Error("unavailable"));
+    vi.stubGlobal("navigator", {platform: "MacIntel"});
+    const gl = {VENDOR: 1, RENDERER: 2, getExtension: () => null, getParameter: (p: number) => p === 2 ? "Apple M1, or similar" : "Mozilla"};
+    vi.stubGlobal("document", {createElement: () => ({getContext: () => gl})});
+    expect(decide(await readDeviceInputs()).machine).toBe("apple-silicon");
+  });
+});
 
 describe("the rule, row by row", () => {
   it("prefers the browser GPU on Apple Silicon", () => {

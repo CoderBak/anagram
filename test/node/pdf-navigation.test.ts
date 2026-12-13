@@ -4,7 +4,7 @@ import { createPdfNavigation } from "../../lib/pdf/navigation";
 import { isInlinePdfResponse } from "../../lib/pdf/route";
 const ticks = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 beforeEach(() => fakeBrowser.reset()); afterEach(() => vi.restoreAllMocks());
-async function setup(origins = ["https://*/*", "http://*/*"]) {
+async function setup(origins = ["https://*/*", "http://*/*"], automatic = true) {
   let before = (_: never) => {}, commit = (_: never) => {}, headers = (_: never) => {}, complete = (_: never) => {};
   let granted = (_: never) => {};
   let current = "https://example.test/document";
@@ -15,7 +15,8 @@ async function setup(origins = ["https://*/*", "http://*/*"]) {
   vi.spyOn(fakeBrowser.permissions, "getAll").mockResolvedValue({origins} as never);
   vi.spyOn(fakeBrowser.permissions.onAdded, "addListener").mockImplementation((f) => { granted = f as never; });
   vi.spyOn(fakeBrowser.tabs, "get").mockImplementation((async () => ({id: 7, url: current})) as never);
-  const open = vi.fn(async () => ({ok: true})), access = vi.fn(async () => true), setting = vi.fn(async () => true);
+  vi.spyOn(fakeBrowser.storage.session, "getKeys").mockImplementation(async () => Object.keys(await fakeBrowser.storage.session.get(null)));
+  const open = vi.fn(async () => ({ok: true})), access = vi.fn(async () => true), setting = vi.fn(async () => automatic);
   const route = createPdfNavigation({open, access, setting}); route.serve(); await ticks();
   const event = (extra = {}) => ({tabId: 7, frameId: 0, url: current, ...extra}) as never;
   return {route, open, access, setting, listen, grant: (added: string[]) => granted({origins: added} as never), before: (url = current) => { current = url; before(event()); },
@@ -54,10 +55,13 @@ describe("PDF navigation without content scripts", () => {
     expect((await restarted.status(7)).pdf).toBe(false);
   });
   it("honors a linked PDF request after worker suspension and consumes it once", async () => {
-    const first = await setup();
+    const first = await setup(undefined, false);
+    expect(first.listen).not.toHaveBeenCalled();
     await first.route.want(7, "https://example.test/document");
-    const e = await setup();
-    e.setting.mockResolvedValue(false);
+    expect(first.listen).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks(); // A new worker gets a fresh set of listeners. Session storage survives.
+    const e = await setup(undefined, false);
+    expect(e.listen).toHaveBeenCalledTimes(1);
     e.before(); e.headers(); e.commit(); await ticks();
     expect(e.open).toHaveBeenCalledWith(7, "https://example.test/document", {auto: false});
     e.before(); e.headers(); e.commit(); await ticks();
@@ -121,6 +125,23 @@ describe("PDF navigation without content scripts", () => {
   });
 });
 describe("optional site access", () => {
+  it("keeps manual PDF detection without flushing Chrome's page cache on every worker start", async () => {
+    const e = await setup(undefined, false);
+    e.grant(["https://example.test/*"]);
+    expect(e.listen).not.toHaveBeenCalled();
+    e.before(); e.commit({ documentId: "extensionless" }); await ticks();
+    await e.route.contentPdf(7, "https://example.test/document", "navigate");
+    expect((await e.route.status(7)).pdf).toBe(true);
+    expect(e.open).not.toHaveBeenCalled();
+    e.setting.mockResolvedValue(true);
+    await e.route.requestHeaders();
+    expect(e.listen).toHaveBeenCalledTimes(1);
+    e.complete(); await ticks();
+    expect(e.open).not.toHaveBeenCalled(); // the existing document has no known GET
+    e.before(); e.headers(); e.commit(); await ticks();
+    expect(e.open).toHaveBeenCalledOnce();
+  });
+
   it("observes response headers only once an http(s) site is granted", async () => {
     const e = await setup([]); expect(e.listen).not.toHaveBeenCalled();
     e.grant(["file:///*"]); expect(e.listen).not.toHaveBeenCalled();

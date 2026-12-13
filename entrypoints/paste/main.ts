@@ -23,6 +23,12 @@ import { resultBands, resultLevel, band, bandLabel, BUCKET_BANDS, flagFromOf, is
 import { formatScore } from "../../lib/render/score";
 import { adoptBandColorRules } from "../../lib/render/scale";
 
+// The setup link selects a packaged example. The URL never carries the text.
+const SAMPLE = "On Saturday I took the long way to the library to see whether the old footbridge had reopened. " +
+  "A hand-painted sign by the river said it would be ready in June, but someone had crossed out June and written July in blue pencil. " +
+  "I followed the bank past two fishermen and a row of willow trees. By the time I reached the next crossing, the rain had stopped. " +
+  "I arrived ten minutes before closing and picked up the book I had reserved.";
+
 localizePage(); followSystemTheme();
 adoptBandColorRules();
 const input = document.getElementById("text") as HTMLTextAreaElement;
@@ -37,6 +43,7 @@ const reading = document.getElementById("reading")!;
 const includeText = document.getElementById("includeText") as HTMLInputElement;
 const clear = document.getElementById("clear") as HTMLButtonElement;
 const wordCount = document.getElementById("words")!;
+const sampleHint = document.getElementById("sampleHint")!;
 const scoreDetails = document.getElementById("scoreDetails")!;
 let generation = 0;
 let minimumWords = MIN_WORDS;
@@ -66,8 +73,14 @@ function clearResult(): void {
   reading.replaceChildren();
 }
 function countShown(): void {
-  clear.hidden = input.value.length === 0 && !status.textContent;
-  const n = sentenceDetector ? detectorWordCount(input.value) : countWords(input.value);
+  const text = input.value;
+  const sample = !input.hidden && text === SAMPLE;
+  if (sampleHint.hidden === sample) {
+    sampleHint.hidden = !sample;
+    input.setAttribute("aria-describedby", sample ? "sampleHint words" : "words");
+  }
+  clear.hidden = text.length === 0 && !status.textContent;
+  const n = sentenceDetector ? detectorWordCount(text) : countWords(text);
   analyze.disabled = n < minimumWords;
   wordCount.textContent = n === 0 ? t("pasteMinimum", minimumWords)
     : n < minimumWords ? t("pasteProgress", n, minimumWords) : tn("pasteWords", n);
@@ -149,7 +162,8 @@ async function analyzePaste(discovered?: ModelInfo): Promise<void> {
       : groupBlocks(paragraphs.map(p => ({ words: p.words, chars: p.text.length })), floor);
     if (!plan) throw new Error("unavailable");
     const groups = plan.filter(group => group.reduce((n, i) => n + blocks[i]!.words, 0) >= floor);
-    const grouped = new Set(groups.flat());
+    const grouped = new Map<number, number>();
+    groups.forEach((group, k) => group.forEach(i => grouped.set(i, k)));
     const units = groups.map((group, k) => ({ id: `p${k}`, text: group.map(i => paragraphs[i]!.text).join("\n\n"), order: k }));
     const windows = await readParagraphs(units, async (blocks) => {
       const out = new Map<string, ScoreResult>();
@@ -184,11 +198,12 @@ async function analyzePaste(discovered?: ModelInfo): Promise<void> {
     // read with anything stands alone, with no verdict.
     const reads: Read[] = [];
     for (let i = 0; i < paragraphs.length; i++) {
-      const k = groups.findIndex((g) => g[0] === i);
-      if (k >= 0) {
+      const k = grouped.get(i);
+      if (k === undefined) reads.push({ paragraphs: [paragraphs[i]!], text: paragraphs[i]!.text, verdict: null });
+      else if (groups[k]![0] === i) {
         const members = groups[k]!.map((m) => paragraphs[m]!);
         reads.push({ paragraphs: members, text: units[k]!.text, verdict: verdicts.get(k)! });
-      } else if (!grouped.has(i)) reads.push({ paragraphs: [paragraphs[i]!], text: paragraphs[i]!.text, verdict: null });
+      }
     }
     const whole = meanVerdict("paste", reads.flatMap((r) => (r.verdict ? [{ result: r.verdict.result, chars: r.text.length }] : [])));
     const coverage = coverageLine(reads, text);
@@ -392,6 +407,7 @@ document.getElementById("copy")!.addEventListener("click", async () => {
     if (report === currentReport) copyStatus.textContent = t("reportCopyFailed");
   }
 });
+if (location.hash === "#sample" && !input.value) input.value = SAMPLE;
 void readStatus().then(s => {
   if (generation === 0 && s?.model) {
     sentenceDetector = s.model.calibration === "anagram-detector/1";

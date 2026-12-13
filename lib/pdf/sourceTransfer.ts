@@ -87,10 +87,16 @@ export function createSourceBroker(readerUrl: (source: string) => string) {
     serve() {
       // Replacing the ticket URL commits the snapshot (or a terminal error).
       // A later visit to a copied ticket must not revive the spent transfer.
-      browser.webNavigation.onHistoryStateUpdated.addListener(({tabId, frameId, url}) => {
-        if (frameId === 0 && page(url, "/reader.html") && !new URL(url).searchParams.has("ticket")) clearPending(tabId);
+      const clearCompleted = (tabId: number, url: string) => {
+        if (page(url, "/reader.html") && !new URL(url).searchParams.has("ticket")) clearPending(tabId);
+      };
+      const history = browser.webNavigation.onHistoryStateUpdated;
+      history?.addListener(({tabId, frameId, url}) => {
+        if (frameId === 0) clearCompleted(tabId, url);
       }, {url: [{urlPrefix: browser.runtime.getURL("/reader.html")}]});
       browser.tabs.onUpdated.addListener((tabId, change) => {
+        // Safari reports top-level URL changes without a history-state event.
+        if (!history && change.url) clearCompleted(tabId, change.url);
         if (change.status === "loading") epochs.set(tabId, (epochs.get(tabId) ?? 0) + 1);
         for (const [key, entry] of held) if (entry.tabId === tabId && !entry.owner) {
           // Firefox delivers a tab's updates apart from its navigation events, and an open

@@ -39,18 +39,28 @@ test.describe("Chrome's back/forward cache", () => {
       });
       return frame.result;
     }, first);
+    const roundTrip = async () => {
+      expect(await connect()).toBe(true);
+      await page.getByRole("link", { name: "Next" }).click();
+      await page.waitForURL(pages.url("/next.html"));
+      await page.goBack({ waitUntil: "commit" });
+      await expect(page.locator("body")).toHaveAttribute("data-persisted", "true");
+      expect(await connect()).toBe(true);
+      const errors = await settings.evaluate(async id => {
+        const info = await chrome.developerPrivate.getExtensionInfo(id);
+        return info.runtimeErrors.filter(e => /Unchecked runtime\.lastError.*back\/forward cache/i.test(e.message))
+          .map(e => [e.source, e.message]);
+      }, extension.extId);
+      expect(errors).toEqual([]);
+    };
     await page.goto(first);
-    expect(await connect()).toBe(true);
-    await page.getByRole("link", { name: "Next" }).click();
-    await page.waitForURL(pages.url("/next.html"));
-    await page.goBack({ waitUntil: "commit" });
-    await expect(page.locator("body")).toHaveAttribute("data-persisted", "true");
-    expect(await connect()).toBe(true);
-    const errors = await settings.evaluate(async id => {
-      const info = await chrome.developerPrivate.getExtensionInfo(id);
-      return info.runtimeErrors.map(e => e.message).filter(message => /Unchecked runtime\.lastError.*back\/forward cache/i.test(message));
-    }, extension.extId);
-    expect(errors).toEqual([]);
+    await test.step("Background worker only", roundTrip);
+    // Chrome delivers runtime.connect to the offscreen document too. Its listener
+    // runs as soon as the page loads, without starting a model or downloading one.
+    await extension.worker().evaluate(() => chrome.offscreen.createDocument({
+      url: "engine.html", reasons: ["WORKERS"], justification: "Exercise the in-browser engine's connection listener",
+    }));
+    await test.step("With the offscreen engine listening", roundTrip);
   });
 });
 

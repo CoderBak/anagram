@@ -19,6 +19,7 @@ function buildTarget(): string {
 const target = buildTarget();
 
 export const IS_SAFARI = target === "safari";
+export const IS_FIREFOX = target === "firefox";
 /** Safari cannot grant extension access to file:// URLs; use the reader's file picker. */
 export const FILE_URL_ACCESS_SUPPORTED = !IS_SAFARI;
 
@@ -29,7 +30,7 @@ export const FILE_URL_ACCESS_SUPPORTED = !IS_SAFARI;
  * built-in pdf.js viewer, a privileged page no content script reaches, so nothing that
  * has to start from the PDF tab itself can exist there.
  */
-export const PDF_TAB_SCRIPTS_RUN = target !== "firefox" && !IS_SAFARI;
+export const PDF_TAB_SCRIPTS_RUN = !IS_FIREFOX && !IS_SAFARI;
 
 /**
  * Does the browser's own page translation relabel the page's language — set `<html lang>` to
@@ -38,4 +39,4 @@ export const PDF_TAB_SCRIPTS_RUN = target !== "firefox" && !IS_SAFARI;
  * (lib/dom/translation.ts). Elsewhere a page that changes its own `lang` is a site switching
  * its language, and it keeps being read.
  */
-export const TRANSLATION_RELABELS_PAGE = target === "firefox";
+export const TRANSLATION_RELABELS_PAGE = IS_FIREFOX;

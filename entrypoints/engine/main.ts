@@ -36,12 +36,13 @@ host.onMessage.addListener((reply) => {
   try { port?.postMessage(reply); } catch { /* the port closed */ }
 });
 host.onDisconnect.addListener(() => {
-  // The worker failed: every port learns it at once, and reconnects to a fresh worker.
-  const message = host.error?.message ?? "The engine worker disconnected";
-  if (IS_SAFARI) console.error("Anagram Safari engine:", message);
+  // Closing the pinned tab also disconnects a healthy worker. Its next
+  // request will start a fresh one. Report only actual worker failures.
+  const message = host.error?.message;
+  if (IS_SAFARI && message) console.error("Anagram Safari engine:", message);
   for (const port of connections) {
     try {
-      if (IS_SAFARI) port.postMessage({ type: ENGINE_FAILED, message });
+      if (IS_SAFARI && message) port.postMessage({ type: ENGINE_FAILED, message });
       else port.disconnect();
     } catch { try { port.disconnect(); } catch { /* gone */ } }
   }
@@ -51,6 +52,9 @@ host.onDisconnect.addListener(() => {
 
 browser.runtime.onConnect.addListener((port) => {
   if (!engineOwner(port.sender, browser.runtime.id, browser.runtime.getURL("/"))) {
+    // Chrome also delivers the article's port here. Acknowledge its BFCache
+    // disconnect error without reading its messages or closing the worker's channel.
+    if (import.meta.env.BROWSER === "chrome") onPortDisconnect(port, () => undefined);
     if (IS_SAFARI && port.name.startsWith(ENGINE_PORT + ":")) {
       console.error("Anagram Safari engine: rejected connection sender", port.sender);
       port.disconnect();

@@ -41,6 +41,17 @@ describe("settings controls bound to storage", () => {
     expect(select.value).toBe("all");
   });
 
+  it("restores the last confirmed value even if the read after a failed write fails too", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const select = new Select();
+    const getValue = vi.fn().mockResolvedValueOnce("all").mockRejectedValue(new Error("unreadable"));
+    bindSelect(select, { getValue, setValue: async () => { throw new Error("quota"); } });
+    await settle();
+    select.value = "flagged"; select.dispatchEvent(new Event("change"));
+    await settle();
+    expect(select.value).toBe("all");
+  });
+
   it("keeps the newer value when a read from another tab finishes first", async () => {
     let finishInitial!: (value: string) => void;
     const initial = new Promise<string>(resolve => { finishInitial = resolve; });

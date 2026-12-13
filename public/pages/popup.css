@@ -25,6 +25,8 @@ main { padding: 0 12px 8px; }
 .grp .field { min-height: 28px; }
 .grp .field > label { font-size: 0.8125rem; font-weight: 450; color: var(--foreground); }
 #siteRuleNote { margin: 4px 0 0; color: var(--muted-foreground); font-size: 0.75rem; line-height: 1.45; overflow-wrap: anywhere; }
+#onceHint, #siteError { margin: 0 0 6px; color: var(--muted-foreground); font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+#siteError { color: var(--destructive); }
 
 .act { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
 .act > :is(.status, .report, .keepopen) { flex: 0 0 100%; min-width: 0; }
@@ -152,27 +154,37 @@ html.dark .chip { border-color: rgb(255 255 255 / 0.08); background: #26282d; co
 .chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
 
 .report-pages { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: 0.71875rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.report-comment { display: flex; gap: 8px; align-items: center; font-size: 0.75rem; margin: 6px 0 0; }
-.report-comment span { flex: 1; color: var(--muted-foreground); }
+.report-action { display: flex; gap: 8px; align-items: center; font-size: 0.75rem; margin: 6px 0 0; }
+.report-action span { flex: 1; color: var(--muted-foreground); }
 
 .foot {
   display: grid;
   gap: 3px;
 }
-.tools { display: flex; flex-wrap: wrap; align-items: center; margin-inline: -3px; gap: 2px; }
+.tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  margin: 4px -3px 0;
+  gap: 2px;
+}
 .tools .btn {
+  flex-direction: column;
+  justify-content: center;
   max-width: 100%;
   min-width: 0;
-  min-height: var(--control-height);
+  min-height: 48px;
   height: auto;
-  padding: 2px 3px;
-  gap: 3px;
-  white-space: nowrap;
-  text-align: start;
-  font-size: 0.78125rem;
+  padding: 4px 2px;
+  gap: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: .75rem;
   color: var(--foreground);
 }
-.tools .btn .action-icon { color: var(--muted-foreground); }
+.tools .btn .action-icon { width: 16px; height: 16px; color: var(--muted-foreground); }
 .tools .btn:hover .action-icon { color: var(--foreground); }
 .engine { margin: 0; font-size: 0.75rem; color: var(--muted-foreground); }
 .stats-today {

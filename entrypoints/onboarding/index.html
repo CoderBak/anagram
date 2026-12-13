@@ -17,20 +17,30 @@
           <img class="logo-dark" src="/icons/icon-96.png" alt="" />
           <h1>Anagram</h1>
         </div>
-        <a class="btn" data-variant="outline" data-size="sm" href="/stats.html" aria-describedby="statsHint">
+        <a class="text-action" href="/stats.html" aria-describedby="statsHint">
           <svg class="action-icon" aria-hidden="true" focusable="false"><use href="/icons/actions.svg#chart"></use></svg>
           <span data-i18n="statsTitle">Reading statistics</span>
         </a>
-        <p class="note" id="statsHint" data-i18n="onbStatsHint">Save daily totals on this device.</p>
+        <p id="statsHint" data-i18n="onbStatsHint" hidden>Save daily totals on this device.</p>
       </header>
       <div class="extension-update" id="extensionUpdate" hidden></div>
+
+      <section class="intro" aria-labelledby="startTitle">
+        <h2 id="startTitle" data-i18n="onbPurpose">Check English text for AI writing and editing</h2>
+        <p id="startHint" data-i18n="onbStartHint">Set up the detector once. Anagram checks passages on this device. You can try a sample without granting access to any website.</p>
+        <p id="readyHint" data-i18n="onbReadyHint" hidden>Open an English article, click Anagram in the toolbar and choose “Analyze this page”. Or try a sample here without granting website access.</p>
+        <a id="tryParagraph" class="btn" href="/paste.html#sample" hidden>
+          <svg class="action-icon" aria-hidden="true" focusable="false"><use href="/icons/actions.svg#text"></use></svg>
+          <span data-i18n="onbTryParagraph">Try a sample</span>
+        </a>
+      </section>
 
       <div class="stack">
         <section class="card step" data-size="sm" id="engineCard" aria-labelledby="engineTitle">
           <header>
             <span class="num" aria-hidden="true"><span>1</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg></span>
-            <h2 id="engineTitle" data-i18n="engineChooseTitle">Choose how Anagram runs</h2>
-            <a id="tryParagraph" class="text-action" href="/paste.html" data-i18n="onbTryParagraph" hidden>Try a paragraph</a>
+            <h2 id="engineTitle" data-i18n="onbStartTitle">Set up Anagram</h2>
+            <span class="ready" id="readyLabel" role="status" hidden data-i18n="componentReady">Ready</span>
             <button type="button" class="step-toggle" aria-controls="engineBody" aria-labelledby="engineTitle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></button>
           </header>
           <section id="engineBody">
@@ -47,15 +57,15 @@
           </header>
           <section id="whereBody">
             <div id="site-access">
-              <p class="step-note" data-i18n="onbAutoHint">Allow a website once to check future pages automatically.</p>
+              <p class="step-note" data-i18n="onbAutoHint">Choose a website to check automatically on future visits.</p>
               <div class="access-actions">
                 <button id="addSite" class="btn" data-variant="outline" data-size="sm" type="button" aria-expanded="false" aria-controls="grantSite" data-i18n="onbAddSite" disabled>Add a website</button>
-                <button id="allowAllSites" class="btn" data-variant="outline" data-size="sm" type="button" data-i18n="accessAllowAll" disabled>Allow all sites</button>
+                <button id="allowAllSites" class="text-action" type="button" data-i18n="accessAllowAll" disabled>Allow all sites</button>
                 <span id="siteStatus" class="note" role="status"></span>
                 <a id="manageAccess" class="text-action" href="/options.html#websites" data-i18n="onbManageAccess" hidden>Manage access</a>
               </div>
               <form id="grantSite" class="access-actions" hidden>
-                <input id="siteAddress" class="input" type="text" inputmode="url" autocapitalize="none" spellcheck="false" autocomplete="off" aria-label="Website address" data-i18n-aria-label="onbSiteAddress" placeholder="example.org" required />
+                <input id="siteAddress" class="input" type="text" inputmode="url" autocapitalize="none" spellcheck="false" autocomplete="off" aria-label="Website address" aria-describedby="grantMessage" data-i18n-aria-label="onbSiteAddress" placeholder="example.org" required />
                 <button id="allowSite" class="btn" data-size="sm" type="submit" data-i18n="onbAllowSite">Allow website</button>
               </form>
               <p id="grantMessage" role="status" class="note" hidden></p>
@@ -85,7 +95,7 @@
               <span class="word"><span class="chip b1"><span class="dot"></span>.50</span><span data-i18n="bandAssisted">AI-assisted</span></span>
               <span class="word"><span class="chip b3"><span class="dot"></span>.95</span><span data-i18n="bandAi">AI-generated</span></span>
             </div>
-            <p class="note" data-i18n="onbModelNotice">English passages of 50 words or more.</p>
+            <p class="note" data-i18n="onbModelNotice">Anagram checks passages of at least 50 English words. Click a mark for details. Estimates can be wrong.</p>
           </section>
           <details class="breakdown setup-options">
             <summary data-i18n="onbReadingPreferences">Reading preferences</summary>

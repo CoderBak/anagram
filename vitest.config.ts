@@ -5,9 +5,7 @@ import { defineConfig } from "vitest/config";
 import { WxtVitest } from "wxt/testing/vitest-plugin";
 
 export default defineConfig({
-  // WXT resolves its plugins against its own vite (rolldown) typings while vitest ships a
-  // nested vite; the plugin objects are runtime-compatible, only the types disagree.
-  plugins: [WxtVitest() as never],
+  plugins: [WxtVitest()],
   test: {
     include: ["test/node/**/*.test.ts"],
     restoreMocks: true,

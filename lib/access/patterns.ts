@@ -1,10 +1,9 @@
 // lib/access/patterns.ts — the match patterns Anagram asks for, and what they cover.
 //
 // Website access is optional. Native Messaging needs no host pattern.
-// Persistent website grants come from the user, all
-// sites at once or one at a time; activeTab also permits one-off analysis. The required
-// nativeMessaging permission is separate from these patterns. The origin and registration
-// rules are pure string work, tested without a browser in test/node/accessPatterns.test.ts.
+// Persistent grants come from the user, one site at a time or all at once.
+// activeTab permits one-off analysis. The origin and registration rules are
+// tested without a browser in test/node/accessPatterns.test.ts.
 //
 // Match patterns carry no port: `http://localhost/*` is every port on that host, which is
 // what a dev server on `localhost:3000` gets from an all-sites grant.
@@ -23,6 +22,22 @@ const OFF_LIMITS = new Set([
   "addons.mozilla.org",
 ]);
 
+/** A pasted page address or bare hostname from either of the website forms. */
+export function websiteAddress(input: string): URL | null {
+  const address = input.trim();
+  if (!address || /^[/?#]/.test(address) || address.includes("\\") || /[\t\r\n]/.test(address)) return null;
+  try {
+    const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(address) ? address : `https://${address}`);
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return null;
+    // Chromium can accept spaces and wildcards in the authority and serialize them
+    // as %20 and %2A. Check the parsed host, leaving a pasted article's path alone.
+    const host = url.hostname;
+    if (host.startsWith("[")) return url; // Valid IPv6 rule. sitePattern excludes it from grants.
+    if (!/^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?$/i.test(host)) return null;
+    return url;
+  } catch { return null; }
+}
+
 /**
  * The origin pattern that covers a tab's page, or null when this is not a page access can
  * be asked for: an extension page, a `file:` URL (a separate switch in the browser's own
@@ -40,7 +55,7 @@ export function sitePattern(url: string | undefined | null): string | null {
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
   const host = u.hostname.toLowerCase();
-  if (host === "" || host.startsWith("[") || OFF_LIMITS.has(host)) return null;
+  if (!/^[a-z0-9._-]+$/.test(host) || OFF_LIMITS.has(host)) return null;
   return `${u.protocol}//${host}/*`;
 }
 

@@ -362,7 +362,11 @@ function fakeOpfs(room: number, full: "partial" | "code" | "throw" = "partial") 
   const handle = (name: string) => ({
     kind: "file",
     getFile: async () => new Blob([files.get(name)! as Uint8Array<ArrayBuffer>]),
-    move: disk.canMove ? async (to: string) => { files.set(to, files.get(name)!); files.delete(name); } : undefined,
+    move: disk.canMove ? async (destination: unknown, to: string) => {
+      if (destination !== dir) throw new TypeError("Expected the destination directory");
+      files.set(to, files.get(name)!);
+      files.delete(name);
+    } : undefined,
     createWritable: async () => {
       let staged: Uint8Array | undefined;
       return {

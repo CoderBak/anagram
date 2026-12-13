@@ -46,6 +46,56 @@ const test = base.extend({
 });
 test.use({ build: "shipping" });
 
+test("PDF switches stay in sync across setup and two Settings tabs", async ({ page, context, extension, storage }) => {
+  const setup = await context.newPage();
+  const other = await context.newPage();
+  await Promise.all([
+    page.goto(extension.url("options.html")),
+    other.goto(extension.url("options.html")),
+    setup.goto(extension.url("onboarding.html")),
+  ]);
+  const automatic = tab => tab.locator("#autoOpenPdfs");
+  const ahead = tab => tab.locator("#pdfReadAhead");
+  await expect(automatic(setup)).toBeEnabled();
+  await expect(ahead(other)).toBeChecked();
+  await automatic(page).check();
+  await ahead(page).uncheck();
+  await expect(automatic(setup)).toBeChecked();
+  await expect(automatic(other)).toBeChecked();
+  await expect(ahead(other)).not.toBeChecked();
+  await automatic(other).uncheck();
+  await expect(automatic(page)).not.toBeChecked();
+  await expect(automatic(setup)).not.toBeChecked();
+  expect(await storage.get(["autoOpenPdfs", "pdfReadAhead"])).toEqual({ autoOpenPdfs: false, pdfReadAhead: false });
+});
+
+test("PDF controls distinguish a failed read, a failed write and declined file access", async ({ page, extension, storage }) => {
+  await page.addInitScript(() => {
+    const get = chrome.storage.local.get.bind(chrome.storage.local);
+    const set = chrome.storage.local.set.bind(chrome.storage.local);
+    chrome.storage.local.get = (keys, ...args) => [keys].flat().includes("autoOpenPdfs")
+      ? Promise.reject(new Error("read failed")) : get(keys, ...args);
+    chrome.storage.local.set = (entries, ...args) => "autoOpenPdfs" in entries
+      ? Promise.reject(new Error("write failed")) : set(entries, ...args);
+    chrome.permissions.request = async () => false;
+  });
+  await page.goto(extension.url("options.html"));
+  const error = page.locator("#pdfSettingsError");
+  const toggle = page.locator("#autoOpenPdfs");
+  await expect(error).toContainText("Couldn’t load");
+  await expect(toggle).toBeDisabled();
+  await storage.set({ autoOpenPdfs: true });
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeEnabled();
+  await expect(error).toBeHidden();
+  await page.locator("label[for=autoOpenPdfs]").click();
+  await expect(error).toContainText("could not be saved");
+  await expect(toggle).toBeChecked();
+  await page.locator("label[for=fileAccess]").click();
+  await expect(page.locator("#fileAccessError")).toContainText("Access to local PDFs was not changed.");
+  await expect(page.locator("#fileAccess")).not.toBeChecked();
+});
+
 for (const language of ["en", "zh-CN"]) {
   test.describe(language, () => {
     test.use({ uiLanguage: language });

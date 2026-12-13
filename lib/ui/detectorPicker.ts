@@ -240,13 +240,18 @@ export function mountSetupDetector(host: HTMLElement, changed: (pin: DetectorRel
   }
   select.addEventListener("change", () => void choose());
 
-  async function load() {
+  async function load(deviceReady?: Promise<unknown>) {
     host.hidden = false;
     label.hidden = select.hidden = files.hidden = choices.length === 0;
     select.disabled = true;
     retry.hidden = true;
     note.textContent = t("detectorChecking");
-    const reply = await browser.runtime.sendMessage({action: "detectorCatalog", setup: true}).catch(() => null);
+    // A selection made before the device check finishes would be overwritten
+    // when the engine card applies the catalog default. Check both at once.
+    const [reply] = await Promise.all([
+      browser.runtime.sendMessage({action: "detectorCatalog", setup: true}).catch(() => null),
+      deviceReady,
+    ]);
     const result: SetupCatalog | undefined = reply?.ok ? reply.value : undefined;
     recommended = result?.recommended ?? null;
     const first = recommended ?? defaultRelease;

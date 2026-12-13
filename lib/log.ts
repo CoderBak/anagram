@@ -9,7 +9,7 @@ function ensureSubscribed(): void {
   _subscribed = true;
   void settings.debug.getValue().then((v) => {
     _enabled = v;
-  });
+  }, () => { /* leave debug logging off until the setting is available */ });
   // Keep the gate live as the setting changes.
   settings.debug.watch((v) => {
     _enabled = v;

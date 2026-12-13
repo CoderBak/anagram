@@ -16,7 +16,7 @@ const firstCard = (page) =>
     const root = document.querySelector(sel)?.shadowRoot;
     return {
       verdict: root?.querySelector(".card .verdict")?.textContent ?? "",
-      words: root?.querySelector(".card .row .k")?.textContent ?? "",
+      words: root?.querySelector(".card .word-count")?.textContent ?? "",
       copy: root?.querySelector(".card .act.copy")?.getAttribute("aria-label") ?? "",
       // Our own chrome declares its language whatever the article is written in.
       lang: root?.querySelector(".pill")?.lang ?? "",
@@ -79,12 +79,12 @@ test.describe("a zh-CN browser", () => {
     const chip = await firstCard(page);
     expect.soft(chip.lang, `${zh} (chip)`).toBe("zh-CN");
     expect.soft(["人工撰写", "轻度 AI 编辑", "重度 AI 编辑", "AI 生成"], `${zh} (chip verdict)`).toContain(chip.verdict);
-    expect.soft({ words: chip.words, copy: chip.copy }, `${zh} (chip card)`).toEqual({ words: "词数", copy: "复制原文" });
+    expect.soft({ words: chip.words, copy: chip.copy }, `${zh} (chip card)`).toEqual({ words: expect.stringMatching(/^\d+ 个词$/), copy: "复制原文" });
 
     const menu = await popupOver(page);
     // The title is flagged out of read, each row is named in Chinese, and there are no Copy
     // report and Turn off buttons; with every paragraph read, there is no coverage line.
-    await expect.poll(() => menuReport(menu), { message: `${zh} (report)` }).toMatchObject({ title: "存疑片段（4/4）", notes: [] });
+    await expect.poll(() => menuReport(menu), { message: `${zh} (report)` }).toMatchObject({ title: "已检查 4 段，其中 4 段已标记", notes: [] });
     const report = await menuReport(menu);
     expect.soft(report.rows, `${zh} (report rows)`).toHaveLength(4);
     for (const row of report.rows) expect.soft(row, `${zh} (report rows)`).toMatch(/^(重度 AI 编辑|AI 生成)，(0\.\d\d|1\.0)：\S/);

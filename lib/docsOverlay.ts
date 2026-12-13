@@ -349,6 +349,13 @@ export function createDocsOverlay(opts: DocsOverlayOptions): DocsOverlay {
 
     const ovl = document.createElement("dialog");
     ovl.setAttribute("aria-labelledby", "anagram-ovl-title");
+    // Escape hides a modal before its queued close event. Reset the toolbar
+    // action synchronously so a quick reopen doesn't invoke Close again.
+    ovl.addEventListener("cancel", event => {
+      if (scroller !== ovl || event.defaultPrevented) return;
+      event.preventDefault();
+      close();
+    });
     ovl.addEventListener("close", () => { if (scroller === ovl) close(); });
     ovl.className = "ovl";
     // The BAR is ours and speaks the UI's language; the paper below it is the user's

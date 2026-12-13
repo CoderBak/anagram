@@ -66,7 +66,7 @@ async function withFirefox(extension, run, { hf = false } = {}) {
     },
   });
   try {
-    check(`Firefox ${await browser.version()}: the extension installs`, (await browser.installExtension(extension)) === GECKO_ID);
+    check(`Firefox ${await browser.version()}: the extension installs`, (await browser.installExtension(extension)).id === GECKO_ID);
     const open = async (path) => {
       const page = await browser.newPage();
       const url = `moz-extension://${UUID}/${path}`;

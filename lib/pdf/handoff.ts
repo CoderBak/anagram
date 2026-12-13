@@ -22,7 +22,7 @@ export const MAX_HANDOFF_BYTES = SOURCE_CAP;
 /** How long held bytes wait for their reader before they are dropped. */
 export const TICKET_TTL_MS = 30_000;
 
-/** How long the worker waits for a tab to hand over the document. */
+/** How long the worker waits for the next chunk, with at most two such intervals in total. */
 export const READ_TIMEOUT_MS = 30_000;
 
 /** How long the reader waits for the worker to answer its ticket. */
@@ -38,9 +38,16 @@ export type HandoffFailure = "large" | "type" | "read" | "busy";
 /** `String.fromCharCode` takes an argument list, and a long one overflows the stack. */
 const BINARY_STEP = 0x8000;
 
+// Older Chrome and the Node test runtime still need the binary string path.
+type Base64Bytes = Uint8Array & {
+  toBase64?(): string;
+  setFromBase64?(text: string): { read: number; written: number };
+};
+
 // ---- bytes as JSON ------------------------------------------------------------------------
 
-export function toBase64(bytes: Uint8Array): string {
+export function toBase64(bytes: Base64Bytes): string {
+  if (bytes.toBase64) return bytes.toBase64();
   let binary = "";
   for (let at = 0; at < bytes.length; at += BINARY_STEP) {
     binary += String.fromCharCode(...bytes.subarray(at, at + BINARY_STEP));
@@ -52,9 +59,20 @@ export function toBase64(bytes: Uint8Array): string {
 export function fromBase64(text: string, into: Uint8Array, at: number): number {
   const size=text === "" ? 0 : validatedChunkBytes(text);
   if(size === null || !Number.isInteger(at) || at < 0 || at+size > into.length) throw new Error("Invalid PDF chunk");
+  decodeChunk(text, into.subarray(at, at + size));
+  return size;
+}
+
+/** The message has already been checked and the destination fits it exactly. */
+function decodeChunk(text: string, into: Base64Bytes): void {
+  if (into.setFromBase64) {
+    const { read, written } = into.setFromBase64(text);
+    if (read !== text.length || written !== into.length) throw new Error("Incomplete PDF chunk");
+    return;
+  }
   const binary = atob(text);
-  for (let i = 0; i < binary.length; i++) into[at + i] = binary.charCodeAt(i);
-  return binary.length;
+  if (binary.length !== into.length) throw new Error("Incomplete PDF chunk");
+  for (let i = 0; i < binary.length; i++) into[i] = binary.charCodeAt(i);
 }
 
 /** How many bytes a base64 string stands for, without decoding it. */
@@ -195,7 +213,8 @@ function isAck(value:unknown,next:number):boolean {
   return v.safeParse(v.strictObject({ack:v.literal(next)}),value).success;
 }
 export function validatedChunkBytes(value:unknown):number|null {
-  if(typeof value!=="string" || !value.length || value.length>Math.ceil(CHUNK_BYTES/3)*4 || value.length%4!==0 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))return null;
+  if (typeof value !== "string" || value.length > Math.ceil(CHUNK_BYTES / 3) * 4 ||
+      value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
   const size=base64Bytes(value);return size>0 && size<=CHUNK_BYTES ? size : null;
 }
 export interface ByteLease {grow(bytes:number):boolean;release():void}
@@ -249,7 +268,17 @@ export async function readPdfFromTab(tabId:number,src:string,opts:{cap?:number;t
     const chunks:Uint8Array[]=[];let bytes=0,settled=false;
     const abort=()=>finish({ok:false,failure:"read"});
     const finish=(result:ReadResult)=>{if(settled)return;settled=true;clearTimeout(timer);opts.signal?.removeEventListener("abort",abort);try{port.disconnect();}catch{}resolve(result);};
-    const timer=setTimeout(abort,opts.timeoutMs ?? READ_TIMEOUT_MS);
+    // A slow tab can still deliver the whole document. Only validated bytes
+    // count as progress, and a trickle cannot hold the shared budget forever.
+    const idle = opts.timeoutMs ?? READ_TIMEOUT_MS;
+    let deadline = performance.now() + idle;
+    const limit = deadline + idle;
+    const checkProgress = () => {
+      const left = deadline - performance.now();
+      if (left <= 0) abort();
+      else timer = setTimeout(checkProgress, Math.ceil(left));
+    };
+    let timer = setTimeout(checkProgress, idle);
     opts.signal?.addEventListener("abort",abort,{once:true});
     port.onMessage.addListener((value)=>{
       if(settled)return;
@@ -260,9 +289,11 @@ export async function readPdfFromTab(tabId:number,src:string,opts:{cap?:number;t
         if(bytes+n>cap){finish({ok:false,failure:"large"});return;}
         // Under the cap, the lease can only be refused for what other tabs are holding.
         if(opts.lease && !opts.lease.grow(n)){finish({ok:false,failure:"busy"});return;}
-        const data=new Uint8Array(n);fromBase64(m.chunk,data,0);
+        const data=new Uint8Array(n);
+        try { decodeChunk(m.chunk, data); } catch { abort(); return; }
         if(chunks.length===0 && !hasPdfMagic(data)){finish({ok:false,failure:"type"});return;}
         bytes+=n;chunks.push(data);
+        deadline = Math.min(limit, performance.now() + idle);
         try{port.postMessage({ack:chunks.length});}catch{abort();}return;
       }
       const done=v.safeParse(DoneSchema,value);
@@ -419,9 +450,10 @@ export async function claimPdfBytes(ticket:string,signal?:AbortSignal):Promise<C
         if(!header.success){abort();return;}out=new Uint8Array(header.output.bytes);name=header.output.name;post({ack:0});return;}
       const chunk=v.safeParse(ChunkSchema,value);
       if(chunk.success){
-        const m=chunk.output,n=validatedChunkBytes(m.chunk);
-        if(n===null || m.seq!==seq || at+n>out.length){abort();return;}
-        try{at+=fromBase64(m.chunk,out,at);}catch{abort();return;}seq++;post({ack:seq});return;
+        const m = chunk.output;
+        if (m.seq !== seq || !m.chunk.length) { abort(); return; }
+        try { at += fromBase64(m.chunk, out, at); } catch { abort(); return; }
+        seq++;post({ack:seq});return;
       }
       if(v.safeParse(v.strictObject({done:v.literal(true)}),value).success && at===out.length && hasPdfMagic(out))finish({bytes:out,...(name ? {name} : {})});else abort();
     });

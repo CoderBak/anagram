@@ -29,18 +29,22 @@ export const test = base.extend({
     /** Resolves to the content script's answer, if it gives one. */
     await use(async (page, message) => {
       const url = page.url();
-      const { found, reply } = await extension.worker().evaluate(async ({ url, message }) => {
-        const tab = (await chrome.tabs.query({})).find((t) => t.url === url);
-        if (!tab) return { found: false };
+      // The worker may not see an extension tab's URL. The reader knows its
+      // own tab ID even as it replaces the opening ticket in its address.
+      const reader = url.split(/[?#]/, 1)[0] === extension.url("reader.html");
+      const readerTabId = reader ? await page.evaluate(async () => (await chrome.tabs.getCurrent()).id) : undefined;
+      const { found, reply } = await extension.worker().evaluate(async ({ url, message, readerTabId }) => {
+        const id = readerTabId ?? (await chrome.tabs.query({})).find((t) => t.url === url)?.id;
+        if (id == null) return { found: false };
         try {
-          if (url.split(/[?#]/, 1)[0] === chrome.runtime.getURL("/reader.html")) {
-            return { found: true, reply: await chrome.runtime.sendMessage({ ...message, readerTabId: tab.id }) };
+          if (readerTabId != null) {
+            return { found: true, reply: await chrome.runtime.sendMessage({ ...message, readerTabId }) };
           }
-          return { found: true, reply: await chrome.tabs.sendMessage(tab.id, message) };
+          return { found: true, reply: await chrome.tabs.sendMessage(id, message) };
         } catch {
           return { found: true, reply: null }; // most of these are answered by nobody
         }
-      }, { url, message });
+      }, { url, message, readerTabId });
       expect(found, `a tab showing ${url}`).toBe(true);
       return reply;
     });

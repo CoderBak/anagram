@@ -7,8 +7,8 @@
 // this machine (test/webengine/model-server.mjs: Chromium resolves its names to a local HTTPS
 // server that answers CORS as Hugging Face does, and nothing else resolves at all):
 //
-//   - on an Apple Silicon Mac the setup page offers both engines, the in-browser one
-//     highlighted, and nothing downloads until one is picked; picking it starts the download;
+//   - on supported CPU-only desktops the setup page offers both engines and nothing
+//     downloads until one is picked; picking the in-browser one starts the download;
 //     picking the local engine asks for Native Messaging and shows the install command, and a
 //     refusal comes back to the choice saying so (a permission prompt is browser UI no
 //     automation can click: the browser's answer is stood in for, in the page and the worker);
@@ -66,14 +66,17 @@ import { LID } from "../scripts/webengine.mjs";
 
 // Partial-download tests stop inside the largest file. Put it first in a private copy
 // so the offline server needs no real tokenizer or other preceding, hash-verified files.
-// The full-model check below uses the ordinary build and the published file order.
+// The zero-filled server can't supply a verified backbone config for the worker's
+// memory check. Simulate a worker without deviceMemory in these partial tests only.
+// The full-model run uses an ordinary worker and checks the config-first path.
 const partialBuilds = mkdtempSync(join(tmpdir(), "anagram-partial-download-"));
 process.on("exit", () => rmSync(partialBuilds, { recursive: true, force: true }));
 function partialBuild(name) {
   const dir = join(partialBuilds, name);
   cpSync(deviceBuild(name, DEVICES[name]), dir, { recursive: true });
   const worker = join(dir, "vendor", "engine", "worker.min.mjs");
-  const order = `self.addEventListener("message", ({ data }) => {
+  const order = `Object.defineProperty(self.navigator, "deviceMemory", { value: undefined });
+  self.addEventListener("message", ({ data }) => {
     if (data.type === "init") data.pin.files.sort((a, b) => b.size_bytes - a.size_bytes);
   }, { once: true });`;
   writeFileSync(worker, order + "\n" + readFileSync(worker, "utf8"));
@@ -961,7 +964,14 @@ async function realRun(files) {
       return s === w("componentReady") || s === w("engineSetupFailed") || s === w("componentNeedsAttention") ? s : null;
     }, 15 * 60_000, 1000);
     console.log(`real: ${ready} after ${((Date.now() - began) / 1000).toFixed(0)} s`);
-    check("real: from install alone, the pinned files download, verify and load to Ready", ready === w("componentReady"), `${ready}: ${await textOf(setup, "#componentSettings .component-error")}`);
+    check("real: setup downloads, verifies and loads the pinned files", ready === w("componentReady"), `${ready}: ${await textOf(setup, "#componentSettings .component-error")}`);
+    // Ask exactly as the toolbar does, without a manual retry or extra wait.
+    const immediate = await setup.evaluate(() => chrome.runtime.sendMessage({ action: "getBackendStatus" }));
+    check("real: Ready immediately enables analysis", immediate?.active === "server" && !!immediate.model, JSON.stringify(immediate));
+    if (await setup.evaluate(() => navigator.deviceMemory > 0)) {
+      const first = server.requests.find(r => !r.preflight && r.file);
+      check("real: a device reporting its memory downloads the configuration before weights", first?.file === "backbone/config.json", first?.file);
+    }
     check("real: the language identifier came from the package, not the network", server.requests.every((r) => HUGGING_FACE.test(r.host) && r.file !== "lid.176.ftz"),
       JSON.stringify(server.requests.map((r) => `${r.host}${r.path}`)));
     const where = await textOf(setup, "#componentSettings .engine-where");

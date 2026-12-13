@@ -23,6 +23,25 @@ function sender(frameId=0,url="https://top.test/article",documentId:string|undef
   return {id:fakeBrowser.runtime.id,url,origin:new URL(url).origin,frameId,documentId,tab:{id:7,url:"https://top.test/article"}};
 }
 describe("document-scoped authorization",()=>{
+  it("tracks only injected tabs in a persistent Firefox background and forgets them on navigation", () => {
+    const firefox = createDocumentAuthority(true);
+    const worker = createDocumentAuthority(false);
+    expect(worker.mayHaveReader(7)).toBe(true);
+    expect(firefox.mayHaveReader(7)).toBe(false);
+    firefox.injected(7);
+    expect(firefox.mayHaveReader(7)).toBe(true);
+    expect(firefox.mayHaveReader(8)).toBe(false);
+    firefox.forget(7, 2000);
+    expect(firefox.mayHaveReader(7)).toBe(false);
+  });
+  it("retires a closed tab without disconnecting its port twice", async () => {
+    const env = environment(), source = sender(), active = env.open(source);
+    const access = await env.authority.authorize(source, active.session);
+    env.authority.forget(7);
+    active.close();
+    expect(access?.signal.aborted).toBe(true);
+    expect(active.port.disconnect).not.toHaveBeenCalled();
+  });
   it("cancels superseded views in either message order while keeping a one-off document grant", async () => {
     const env = environment([]);
     const source = sender();
@@ -52,9 +71,17 @@ describe("document-scoped authorization",()=>{
     expect(parent).not.toBeNull();expect(frame).not.toBeNull();
     env.withdraw("https://frame.test/*");
     expect(frame!.signal.aborted).toBe(true);expect(parent!.signal.aborted).toBe(false);
-    expect(env.sent).toHaveBeenCalledWith(7,{action:ACTIONS.TEARDOWN},{frameId:3,documentId:"doc-child"});
+    expect(env.sent).toHaveBeenCalledWith(7,{action:ACTIONS.TEARDOWN},{documentId:"doc-child"});
     expect(await env.authority.authorize(child,b.session)).toBeNull();
     const renewed=env.open(child);expect(await env.authority.authorize(child,renewed.session)).toBeNull();
+  });
+  it("addresses the frame when the browser has no document ID", async () => {
+    const env = environment();
+    const child = {...sender(3, "https://frame.test/embed"), documentId: undefined};
+    const port = env.open(child);
+    expect(await env.authority.authorize(child, port.session)).not.toBeNull();
+    env.withdraw("https://frame.test/*");
+    expect(env.sent).toHaveBeenCalledWith(7, {action: ACTIONS.TEARDOWN}, {frameId: 3});
   });
   it("serves at most 128 documents of one tab, so a page of tiny frames cannot take every other tab's place",async()=>{
     const env=environment();
@@ -195,10 +222,25 @@ describe("worker message schema and roles",()=>{
     const status=parseWorkerMessage({action:ACTIONS.GET_PDF_STATUS,tabId:7})!;
     expect(permitsMessage("popup",status,sender())).toBe(true);expect(permitsMessage("content",status,sender())).toBe(false);
   });
-  it("lets only a content frame ask for its own reader, and with nothing more than the asking",()=>{
-    const read=parseWorkerMessage({action:ACTIONS.READ_FRAME})!;
+  it("only lets the popup request automatic reading for a single web origin",()=>{
+    const request = (pattern: string) => parseWorkerMessage({action:ACTIONS.ENABLE_SITE, pattern});
+    const site = request("https://www.example.org/*")!;
+    expect(site).not.toBeNull();
+    expect(permitsMessage("popup", site, sender())).toBe(true);
+    for (const role of ["content", "reader", "options", "onboarding", "paste", "stats"] as const) {
+      expect(permitsMessage(role, site, sender())).toBe(false);
+    }
+    for (const pattern of ["https://*/*", "https://*.example.org/*", "file:///*", "<all_urls>",
+      "https://example.org/path", "https://chromewebstore.google.com/*", "https://me@example.org/*"]) {
+      expect(request(pattern),pattern).toBeNull();
+    }
+    expect(parseWorkerMessage({action:ACTIONS.ENABLE_SITE,pattern:"https://example.org/*",frames:["https://*/*"]})).toBeNull();
+  });
+  it.each([ACTIONS.READ_FRAME, ACTIONS.RESTORED_ACCESS])("accepts %s only for the calling content frame",action=>{
+    const read=parseWorkerMessage({action})!;
     expect(read).not.toBeNull();
-    expect(parseWorkerMessage({action:ACTIONS.READ_FRAME,tabId:7})).toBeNull();
+    expect(parseWorkerMessage({action,tabId:7})).toBeNull();
+    expect(parseWorkerMessage({action,url:"https://other.test"})).toBeNull();
     expect(permitsMessage("content",read,sender(3))).toBe(true);
     expect(permitsMessage("content",read,sender(0))).toBe(true);
     for(const role of ["reader","popup","options","onboarding","paste","stats"] as const)expect(permitsMessage(role,read,sender(3))).toBe(false);

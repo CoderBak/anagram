@@ -5,7 +5,7 @@
 // the same replies (lib/backend/nativeProtocol.ts, lib/backend/scoreProtocol.ts).
 import type { NativeOperation, NativePayload, NativeReply } from "./nativeProtocol";
 
-/** A transport that closed, or could not open, is not opened again before this. */
+/** Delay after a connection failure. A closed, idle engine tab can reopen on demand. */
 export const RECONNECT_MS = 1500;
 
 /**

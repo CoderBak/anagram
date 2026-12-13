@@ -11,12 +11,12 @@ body { background: var(--background); }
 }
 #offCard, #emptyCard { padding: 9px 12px; }
 #emptyText { margin: 0; }
-#offCard { margin: 8px 0; display: grid; gap: 4px; }
+#offCard { margin: 8px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .recording-start, .recording-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; }
 .recording-controls { max-width: 100%; min-width: 0; gap: 2px 6px; }
 #offCard .note { margin: 0; }
 #turnOnWarn:empty { display: none; }
-#offCard select { width: auto; max-width: 100%; padding-inline: 8px 24px; background-position: right 7px center; }
+#offCard select { field-sizing: content; width: auto; max-width: 100%; padding-inline: 8px 24px; background-position: right 7px center; }
 #offCard h2, #sections h2 { margin: 0; font-size: var(--section-title-size); font-weight: 600; letter-spacing: -0.015em; }
 #sections { display: grid; gap: 12px; }
 .activity, .distribution {
@@ -68,7 +68,7 @@ table.table tr.pick:hover td, table.table tr[aria-current="true"] td { backgroun
   .activity-summary .plot-controls { grid-area: 1 / 2; }
 }
 @media (max-width: 500px) {
-  .activity, .distribution, .records, #offCard, #emptyCard { padding: 14px; }
+  .activity, .distribution, .records, #emptyCard { padding: 14px; }
   .record-tabs { gap: 0 12px; }
   #sections { gap: 12px; }
   .filter { border: 0; padding: 0; }

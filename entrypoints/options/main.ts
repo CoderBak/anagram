@@ -22,6 +22,7 @@ import {
   normalizeRuleHost,
 } from "../../lib/settings/settings";
 import { hasAccess, requestAccess } from "../../lib/access/grant";
+import { websiteAddress } from "../../lib/access/patterns";
 import { commentOriginOfHost } from "../../lib/access/commentFrames";
 import { ACTIONS } from "../../lib/messaging/protocol";
 import type { CacheCountReply } from "../../lib/messaging/protocol";
@@ -97,9 +98,16 @@ async function renderSites(): Promise<void> {
     remove.dataset.variant = "ghost";
     remove.dataset.size = "xs";
     remove.textContent = t("optRemove");
+    remove.setAttribute("aria-label", t("optRemoveRule", host));
     remove.addEventListener("click", () => {
       // A removal that did not land leaves the row where it is, which is still the truth.
-      void clearSiteOverride(host).then(showSites, (error) => log.error("could not remove a site rule", error));
+      remove.disabled = true;
+      void clearSiteOverride(host).then(() => { addErrorEl.hidden = true; }, (error) => {
+        log.warn("could not remove a site rule", error);
+        remove.disabled = false;
+        addErrorEl.textContent = t("optSaveFailed");
+        addErrorEl.hidden = false;
+      });
     });
     actions.appendChild(remove);
   }
@@ -108,33 +116,22 @@ async function renderSites(): Promise<void> {
 }
 
 function showSites(): void {
-  void renderSites().catch((error) => log.error("could not read the site rules", error));
-}
-
-/**
- * Normalize pasted site input to the hostname a rule is keyed on: trim, lowercase,
- * strip any protocol/credentials/port/path and the leading "www."
- * ("https://www.Example.com/path" → "example.com"). Returns null when nothing usable
- * remains.
- */
-function normalizeHost(raw: string): string | null {
-  const trimmed = raw.trim().toLowerCase();
-  if (trimmed === "") return null;
-  const candidate = trimmed.includes("://") ? trimmed : `https://${trimmed}`;
-  try {
-    const host = normalizeRuleHost(new URL(candidate).hostname);
-    return host === "" ? null : host;
-  } catch {
-    return null;
-  }
+  void renderSites().catch((error) => {
+    log.warn("could not read the site rules", error);
+    addErrorEl.textContent = t("optReadFailed");
+    addErrorEl.hidden = false;
+  });
 }
 
 addRuleEl.addEventListener("submit", (e) => {
   e.preventDefault();
-  const host = normalizeHost(addHostEl.value);
-  if (host === null) {
+  const input = addHostEl.value;
+  const host = normalizeRuleHost(websiteAddress(input)?.hostname ?? "");
+  if (!host) {
     addErrorEl.textContent = t("optBadHost");
     addErrorEl.hidden = false;
+    addHostEl.setAttribute("aria-invalid", "true");
+    addHostEl.focus();
     return;
   }
   addErrorEl.hidden = true;
@@ -144,24 +141,26 @@ addRuleEl.addEventListener("submit", (e) => {
   // leave the page behaving exactly as it did — say which one, or the user is left
   // wondering whether the rule took.
   void effectiveRule(host).then((covering) => {
-    if (covering && covering.host !== host && covering.mode === mode) {
+    if (input === addHostEl.value && covering && covering.host !== host && covering.mode === mode) {
       addNoteEl.textContent = t("optAlreadyCovered", covering.host);
       addNoteEl.hidden = false;
     }
     // The siteOverrides watch below re-renders the table once the write lands.
     return setSiteOverride(host, mode);
   }).then(() => {
-    addHostEl.value = "";
-    addHostEl.focus();
+    // A previous save can land while the reader is entering the next site.
+    if (input === addHostEl.value) addHostEl.value = "";
+    if (addRuleEl.contains(document.activeElement)) addHostEl.focus();
   }, (error) => {
     // Nothing was stored: keep what was typed, and say so where a bad host is reported.
-    log.error("could not save a site rule", error);
+    log.warn("could not save a site rule", error);
     addNoteEl.hidden = true;
     addErrorEl.textContent = t("optSaveFailed");
     addErrorEl.hidden = false;
   });
 });
 addHostEl.addEventListener("input", () => {
+  addHostEl.removeAttribute("aria-invalid");
   addErrorEl.hidden = true;
   addNoteEl.hidden = true;
 });
@@ -170,7 +169,7 @@ localizePage();
 mountExtensionUpdate(document.getElementById("extensionUpdate")!);
 followSystemTheme();
 linkSourceCode();
-bindToggle(enabledEl, settings.enabled);
+settings.enabled.watch(bindToggle(enabledEl, settings.enabled));
 // The site rows first (they come before the toggle in the list), then the PDF rows.
 {
   const holder = document.createElement("div");
@@ -217,10 +216,14 @@ void renderComments().then(() => {
   if (!commentsAllowEl.hidden) commentsAllowEl.focus({ preventScroll: true });
 });
 
-const updateDetector = mountDetectorPicker(document.getElementById("detectorPicker")!);
+const detectorPicker = document.getElementById("detectorPicker")!;
+const updateDetector = mountDetectorPicker(detectorPicker);
 mountEngineCard({
   title: document.getElementById("engineLabel")!,
-  onUpdate: (engine, reply) => { if (reply) updateDetector(reply, engine); },
+  onUpdate: (engine, reply) => {
+    detectorPicker.hidden = reply?.kind !== "ok";
+    if (reply) updateDetector(reply, engine);
+  },
   panelHost: document.getElementById("componentSettings")!,
   settings: true,
 });
@@ -229,7 +232,7 @@ const CLEAR_LABEL = clearCacheEl.textContent ?? t("optClearCache");
 const cacheStatus = document.getElementById("cacheStatus")!;
 const cacheMode = document.getElementById("cacheMode") as HTMLSelectElement;
 void cacheModeStorage.getValue().then((mode) => { cacheMode.value = mode; }, () => {
-  cacheStatus.textContent = t("optSaveFailed");
+  cacheStatus.textContent = t("optReadFailed");
 });
 cacheModeStorage.watch((mode) => { cacheMode.value = mode; });
 cacheMode.addEventListener("change", () => {
@@ -294,9 +297,7 @@ void (async () => {
   presetsEl.addEventListener("change", () => {
     const p = presetsEl.value;
     if (p === "custom") return;
-    statusEl.textContent = "";
-    void choose(p === "off" ? { ...config, on: false } : presetConfig(p as Preset, config.retention))
-      .catch(() => { statusEl.textContent = t("optSaveFailed"); paint(); actionsEl.hidden = false; });
+    changeConfig(p === "off" ? { ...config, on: false } : presetConfig(p as Preset, config.retention));
   });
   for (const days of RETENTION.fine) fineEl.add(new Option(t("optStatsDays", days), String(days)));
   for (const days of RETENTION.detail) detailEl.add(new Option(t("optStatsDays", days), String(days)));
@@ -333,6 +334,11 @@ void (async () => {
     sizeEl.textContent = t("optStatsSizeValue", formatWords(count));
     kept = count;
     updateActions();
+  }
+
+  function changeConfig(next: RecordingConfig): void {
+    statusEl.textContent = "";
+    void choose(next).catch(() => { statusEl.textContent = t("optSaveFailed"); paint(); });
   }
 
   /** Keep `next` from now on; where it keeps less than before, offer to delete what it would
@@ -374,7 +380,7 @@ void (async () => {
   const retention = (): Retention => ({
     fine: Number(fineEl.value) as Retention["fine"], detail: Number(detailEl.value) as Retention["detail"], totals: Number(totalsEl.value) as Retention["totals"],
   });
-  for (const el of [fineEl, detailEl, totalsEl]) el.addEventListener("change", () => void choose({ ...config, retention: retention() }));
+  for (const el of [fineEl, detailEl, totalsEl]) el.addEventListener("change", () => changeConfig({ ...config, retention: retention() }));
   settings.statsConfig.watch((value) => { config = configOf(value); paint(); });
   paint();
   void paintSize();
@@ -401,7 +407,11 @@ void (async () => {
     group.scrollIntoView({ block: "start" });
     group.focus({ preventScroll: true });
   }
-})();
+})().catch((error) => {
+  log.warn("could not initialize reading history", error);
+  document.getElementById("statsActions")!.hidden = false;
+  document.getElementById("statsStatus")!.textContent = t("optReadFailed");
+});
 
 clearCacheEl.addEventListener("click", () => {
   clearCacheEl.disabled = true;

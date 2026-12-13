@@ -31,11 +31,14 @@ import type {
   ScoreBatchReply,
   TopHostReply,
 } from "../lib/messaging/protocol";
-import { ensureInjected, installAccess, readFrame } from "../lib/access/worker";
+import { ensureInjected, installAccess, readFrame, requestSelection, restoredAccess } from "../lib/access/worker";
+import { requestAccess } from "../lib/access/grant";
+import { readerFrames } from "../lib/surfaces/frames";
+import { saveSiteSwitch } from "../lib/settings/siteSwitch";
 import { documentAuthority } from "../lib/access/authority";
 import { applyCacheMode, invalidateAndNotify } from "../lib/access/cacheControls";
 import { callerRole, parseWorkerMessage, permitsMessage, type AccessSender } from "../lib/access/messages";
-import { sendTabControl } from "../lib/messaging/tabControl";
+import { documentTarget, sendTabControl } from "../lib/messaging/tabControl";
 import type { ControlMessage } from "../lib/messaging/protocol";
 import { READER_PAGE, readerQuery, safePdfSource } from "../lib/pdf/source";
 import { createPdfNavigation } from "../lib/pdf/navigation";
@@ -91,10 +94,12 @@ export default defineBackground(() => {
   // A native port can keep this worker alive. Preserve an available extension
   // update for Settings rather than interrupting analysis with an automatic reload.
   browser.runtime.onUpdateAvailable?.addListener((details) => {
-    void browser.storage.local.set({ [EXTENSION_UPDATE_KEY]: details.version });
+    void browser.storage.local.set({ [EXTENSION_UPDATE_KEY]: details.version })
+      .catch(() => console.warn("Could not save the extension update notice"));
   });
   const router = createRouter(getScoreClient());
   const tokenCounter = createTokenCounter(getScoreClient());
+  let retryAt: number | undefined;
   const cacheModes=createCacheModeController((mode,restored)=>applyCacheMode(router,mode,restored),cacheModeStorage);
   // Do not dispatch scoring until persisted privacy preferences have been applied.
   const cacheModeReady=cacheModes.restore();
@@ -130,14 +135,18 @@ export default defineBackground(() => {
   handoff.serve();
   const pdfNavigation = createPdfNavigation({setting: () => settings.autoOpenPdfs.getValue(), open: handoff.open});
   pdfNavigation.serve();
+  settings.autoOpenPdfs.watch(enabled => {
+    if (enabled) void pdfNavigation.requestHeaders();
+  });
 
   // The in-browser engine's download, pushed to the popup and the panels that show it.
+  const readSetup = () => readEngineSetup(op => engineTransport().request(op));
   const setupFeed = createSetupFeed({
-    read: async () => (await engineTransport().current()) === "inbrowser" ? readEngineSetup((op) => engineTransport().request(op)) : null,
+    read: async () => (await engineTransport().current()) === "inbrowser" ? (await readSetup()).setup : null,
     tell: async (listener, setup) => {
       const message = {action: ACTIONS.ENGINE_SETUP, setup};
       const reply = listener === "pages" ? await browser.runtime.sendMessage(message)
-        : await browser.tabs.sendMessage(listener.tabId, message, {frameId: listener.frameId, ...(listener.documentId ? {documentId: listener.documentId} : {})});
+        : await browser.tabs.sendMessage(listener.tabId, message, documentTarget(listener));
       return (reply as {ok?: unknown} | undefined)?.ok === true;
     },
   });
@@ -204,13 +213,13 @@ export default defineBackground(() => {
   // LINKS to a .pdf, which is where a reader decides to open one — the tab that is
   // already showing a PDF is served by the ball's own action chip and by the popup.
   browser.runtime.onInstalled.addListener((details) => {
-    if (details.reason === "install" || details.reason === "update") {
-      void browser.storage.local.remove(EXTENSION_UPDATE_KEY);
-      if (details.reason === "update") {
-        void browser.storage.local.remove(RETIRED_SETTINGS);
-        if (typeof globalThis.indexedDB?.databases !== "function")
-          void upgradeScoreCache().catch(() => console.warn("Could not upgrade the score cache"));
-      }
+    // A first install has nothing to retire. Its event can arrive after the
+    // worker has already stored a notice for a newer version.
+    if (details.reason === "update") {
+      void browser.storage.local.remove([EXTENSION_UPDATE_KEY, ...RETIRED_SETTINGS])
+        .catch(() => console.warn("Could not clear the previous version’s settings"));
+      if (typeof globalThis.indexedDB?.databases !== "function")
+        void upgradeScoreCache().catch(() => console.warn("Could not upgrade the score cache"));
     }
     void browser.contextMenus.removeAll().then(() => {
       browser.contextMenus.create({
@@ -331,8 +340,7 @@ export default defineBackground(() => {
     }
     if (info.menuItemId !== "anagram-analyze-selection") return;
     try {
-      await ensureInjected(tab.id);
-      await browser.tabs.sendMessage(tab.id, { action: ACTIONS.ANALYZE_SELECTION }, { frameId: info.frameId ?? 0 });
+      if (!await requestSelection(tab.id, info.frameId ?? 0)) badge.feedback(tab.id, false);
     } catch { badge.feedback(tab.id, false); }
   });
 
@@ -377,12 +385,21 @@ export default defineBackground(() => {
     if (!role || !permitsMessage(role,msg,sender)) return {ok:false,error:"forbidden"};
     // A frame's stub has no session: whether its frame may be read is the grant's to say.
     if (msg.action === ACTIONS.READ_FRAME) return {ok:await readFrame(sender)};
+    if (msg.action === ACTIONS.RESTORED_ACCESS) return {granted: await restoredAccess(sender)};
     const needsDocument=role === "content" || role === "reader" || role === "paste";
     const document=needsDocument ? await documentAuthority.authorize(sender,"session" in msg ? msg.session : undefined) : null;
     if (needsDocument && (!document || document.signal.aborted)) return {ok:false,error:"forbidden"};
     switch(msg.action) {
       case ACTIONS.ANALYZE_TAB:
         return {ok: await analyzePage(msg.tabId)};
+      case ACTIONS.ENABLE_SITE: {
+        // Chrome forwards the click for this synchronous turn. Request first,
+        // before any await. Approval can arrive after the popup has closed.
+        const host = new URL(msg.pattern).hostname;
+        if (!await requestAccess([msg.pattern, ...readerFrames(host)])) return {ok:false,error:"declined"};
+        await saveSiteSwitch(host, true);
+        return {ok:true};
+      }
       case ACTIONS.OPEN_PDF_READER: {
         const tabId=role === "popup" ? msg.tabId! : sender.tab!.id!;
         const src=role === "popup" ? msg.url! : sender.url!;
@@ -434,15 +451,21 @@ export default defineBackground(() => {
       }
       case ACTIONS.GET_BACKEND_STATUS: {
         // A probe is somebody's Retry: an engine given up on after it kept dying may start again.
-        if (msg.probe===true) engineTransport().retry?.();
+        if (msg.probe===true) {
+          retryAt = Date.now();
+          engineTransport().retry?.();
+        }
         const engine=await engineTransport().current();
-        const status=await getScoreClient().status(msg.probe===true);
+        const status = { ...await getScoreClient().status(msg.probe === true), retryAt };
         // No engine yet: setup is what is missing, and its page decides which.
         if (engine === null) return {...status,engine,setup:{state:"needed",percent:0}} satisfies BackendStatus;
         // The in-browser engine is down until it is set up, and then loading: the popup and the
         // panel say how far setup has got, and offer its page, instead of "not ready".
         if (engine !== "inbrowser" || (status.active !== "down" && status.active !== "loading") || status.server.code === "engine_crashed") return {...status,engine} satisfies BackendStatus;
-        const setup=await readEngineSetup((op) => engineTransport().request(op));
+        const { setup, ready } = await readSetup();
+        // The model may have finished during the reconnect delay. Confirm
+        // health now so the first toolbar click can already analyze a page.
+        if (ready) return { ...await getScoreClient().status(true), retryAt, engine } satisfies BackendStatus;
         // A running download is then pushed to the popup and the panel as it moves.
         const listener:SetupListener|null=role === "popup" ? "pages" : role === "content" ? {tabId:sender.tab!.id!,frameId:sender.frameId ?? 0,documentId:sender.documentId} : null;
         if (listener) setupFeed.follow(listener,setup);

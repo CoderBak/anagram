@@ -556,22 +556,46 @@ test("an in-flight verdict waits until a fast nested scroll settles to change th
   await expect(page.locator("main .pill.scored")).toHaveCount(1);
 });
 
-test("a temporary unavailable verdict recovers on its own and a lasting failure stops retrying", async ({ page, pages, nativeHost }) => {
+test("temporary failures stay pending through both retries and only a lasting failure becomes Unavailable", async ({ page, pages, nativeHost, tell }) => {
   const failure = { bucket: 0, probs: [0.25, 0.25, 0.25, 0.25], score: 0, degraded: true };
   const temporary = { contains: "TRANSIENT", result: failure };
+  const twice = { contains: "TWICE", result: failure };
   const persistent = { contains: "LASTING", result: failure };
   const human = { contains: "CHECKED", result: { bucket: 0, probs: [1, 0, 0, 0], score: 0, tokens: 110 } };
-  nativeHost.setState({ rules: [temporary, persistent, human] });
-  pages.serve({ "/retry": PAGE("Retry", ["TRANSIENT", "LASTING", "CHECKED"].map(tag =>
+  nativeHost.setState({ latency: [40, 40], rules: [temporary, twice, persistent, human] });
+  pages.serve({ "/retry": PAGE("Retry", ["TRANSIENT", "TWICE", "LASTING", "CHECKED"].map(tag =>
     `<p id="${tag}">${PARA(tag)}</p>`).join("")) });
+  // Check every painted frame, including when a retry replaces the original host.
+  await page.addInitScript(sel => {
+    window.failed = new Set();
+    function check() {
+      for (const host of document.querySelectorAll(sel)) {
+        if (host.shadowRoot?.querySelector(".pill.band-unknown:not(.pending)")) window.failed.add(host.closest("p").id);
+      }
+      requestAnimationFrame(check);
+    }
+    requestAnimationFrame(check);
+  }, BADGE_SEL);
   await page.goto(pages.url("/retry"));
-  await expect(page.locator("#TRANSIENT .pill:not(.pending) .num")).toHaveText("Unavailable");
+  const report = () => tell(page, {action: "getTabState", reportOffset: 0});
+  const tries = tag => nativeHost.textsSince().filter(text => text.includes(tag)).length;
+  await expect(page.locator("#CHECKED .pill.scored")).toHaveCount(1);
+  await expect(page.locator(".pill.pending")).toHaveCount(3, {timeout: 3000});
+  expect(await report()).toMatchObject({scored: 1, unavailable: 0, report: {counts: {read: 1, pending: 3, unavailable: 0}}});
+  const chip = await page.locator("#TWICE .pill").elementHandle();
+  nativeHost.setState({ rules: [twice, persistent, human] });
+  await expect.poll(() => tries("TWICE")).toBe(2);
   nativeHost.setState({ rules: [persistent, human] });
   await expect(page.locator("#TRANSIENT .pill.scored")).toHaveCount(1, {timeout: 12000});
-  const tries = tag => nativeHost.textsSince().filter(text => text.includes(tag)).length;
-  await expect.poll(() => tries("LASTING"), {timeout: 12000}).toBe(3);
-  await page.waitForTimeout(2000);
+  expect(await report()).toMatchObject({scored: 2, unavailable: 0, report: {counts: {read: 2, pending: 2, unavailable: 0}}});
+  await expect(page.locator("#TWICE .pill.scored")).toHaveCount(1);
+  expect(await chip.evaluate(el => el.isConnected && el.classList.contains("scored"))).toBe(true);
+  await expect(page.locator("#LASTING .pill:not(.pending) .num")).toHaveText("Unavailable");
+  expect(await report()).toMatchObject({scored: 4, unavailable: 1, report: {counts: {read: 3, pending: 0, unavailable: 1}}});
+  await page.waitForTimeout(ABSENCE_MS);
+  expect(await page.evaluate(() => [...window.failed])).toEqual(["LASTING"]);
   expect(tries("LASTING")).toBe(3);
+  expect(tries("TWICE")).toBe(3);
   expect(tries("TRANSIENT")).toBe(2);
   expect(tries("CHECKED")).toBe(1);
   const tick = page.locator("#CHECKED .pill.band-human");

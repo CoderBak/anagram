@@ -947,7 +947,7 @@ function handleControl(msg: ControlMessage, sendResponse: (response?: unknown) =
     case ACTIONS.RUN_PAGE_ACTION: sendResponse({ ok: !!live?.runPageAction(msg.documentId, msg.id) }); return;
     case ACTIONS.NEXT_FLAGGED: live?.jumpFlagged(1); break;
     case ACTIONS.PREV_FLAGGED: live?.jumpFlagged(-1); break;
-    case ACTIONS.RETRY_BACKEND: live?.retryBackend(); break;
+    case ACTIONS.RETRY_BACKEND: sendResponse({ ok: started && !!live?.retryBackend(msg.documentId) }); return;
     case ACTIONS.CACHE_CLEARED: live?.forgetCached(); break;
     case ACTIONS.TEARDOWN: started = false; live?.stop(); break;
     default: sendResponse({ ok: false }); return;

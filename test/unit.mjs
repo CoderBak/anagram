@@ -1589,6 +1589,14 @@ const results = await page.evaluate(() => {
     check("a wiki's reference list is never read, a list of the same name elsewhere still is", inWiki.length === 0 && elsewhere.length === 1, JSON.stringify([inWiki.length, elsewhere.length]));
   }
   {
+    const notice = '<div id="siteNotice"><div id="centralNotice"><p class="frb-message">' + words(100) + '</p></div></div>';
+    sandbox.innerHTML = '<div class="mediawiki">' + notice + '<main><p>' + words(90) + '</p></main></div>';
+    const article = PW.collectUnits(sandbox);
+    sandbox.innerHTML = notice;
+    check("a MediaWiki fundraiser is skipped, the article and a similarly named block elsewhere are kept",
+      article.length === 1 && article[0].container.closest("main") !== null && PW.collectUnits(sandbox).length === 1);
+  }
+  {
     // Regression: Wikipedia Vector-2022 body classes ("…-toc-pinned-…") must
     // never classify a page-level container as chrome.
     const b = document.createElement("body");

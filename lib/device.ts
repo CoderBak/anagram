@@ -10,8 +10,7 @@ export interface DeviceInputs {
   webRuntime?: boolean;
   /** A packaged Safari app has an XPC bridge; a temporary extension does not. */
   nativeBridge?: boolean;
-  /** `navigator.userAgentData.getHighEntropyValues(["platform", "architecture"])`: "macOS",
-   *  "Windows", "Linux", "Chrome OS"…, and "arm" or "x86". Chrome only. */
+  /** Extension platform information, with the architecture normalized to "arm" or "x86". */
   platform?: string;
   architecture?: string;
   /** `navigator.platform`, where there is nothing better: Firefox says "MacIntel" on every Mac. */
@@ -21,7 +20,7 @@ export interface DeviceInputs {
    *  cannot bind FP16's (each tier's `maxTensorBytes`; an unknown FP16 follows `fits`); `f16`
    *  says the adapter exposes `shader-f16`, which the FP16 model cannot run without. */
   gpu?: { vendor?: string; architecture?: string; description?: string; fits?: boolean; fitsFp16?: boolean; f16?: boolean } | null;
-  /** WebGL's UNMASKED_VENDOR_WEBGL / UNMASKED_RENDERER_WEBGL, where WebGPU says nothing. */
+  /** WebGL vendor and renderer, when platform information and WebGPU are inconclusive. */
   webgl?: { vendor?: string; renderer?: string } | null;
   /** `navigator.deviceMemory` in GB (Chrome only; rounded down to a power of two). */
   deviceMemory?: number;

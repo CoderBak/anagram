@@ -49,6 +49,23 @@ function setup() {
 }
 
 describe("private PDF source tickets", () => {
+  it("retires the completed reader ticket from tab updates when there is no history event", async () => {
+    const navigation = fakeBrowser.webNavigation;
+    const history = navigation.onHistoryStateUpdated;
+    try {
+      Reflect.set(navigation, "onHistoryStateUpdated", undefined);
+      const remove = vi.spyOn(fakeBrowser.storage.session, "remove");
+      const e = setup();
+      await e.broker.open(7, "https://example.test/document");
+      e.loading(e.current());
+      e.loading("https://example.test/reader.html");
+      expect(remove).not.toHaveBeenCalled();
+      e.loading(fakeBrowser.runtime.getURL("/reader.html"));
+      expect(remove).toHaveBeenCalledWith("pdfPendingReader:7");
+    } finally {
+      Reflect.set(navigation, "onHistoryStateUpdated", history);
+    }
+  });
   it("discloses only the exact source to an iframe of the live, same-tab reader", async () => {
     const e = setup(); await e.broker.open(7, "https://example.test/document");
     const owner = e.reader(); await ticks();

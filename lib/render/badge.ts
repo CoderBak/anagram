@@ -43,7 +43,7 @@ import { coverageNote, shortTextNote, windowReadout } from "./coverage";
 import { appendMarkedText, cardHeading, cardRow, distributionHtml, placeMarkers, unsureNote } from "./dist";
 import { levelOf } from "./scale";
 import { BADGE_CSS, FLASH_PULSE_MS, FLASH_PULSES } from "./badge.css";
-import { isDarkContext } from "./theme";
+import { isDarkContext, themeReader } from "./theme";
 
 export interface BadgeLayer {
   render(unit: Unit, verdict: UnitVerdict): void;
@@ -55,8 +55,8 @@ export interface BadgeLayer {
   /** Show/hide all badges without removing them (instant toggle, keeps results). */
   setVisible(visible: boolean): void;
   refreshOpenCards(): void;
-  /** Forget cached background verdicts (site theme toggled; used by Rescan). */
-  resetTheme(): void;
+  /** Update existing chips and open cards in place, preserving keyboard focus. */
+  refreshTheme(units: Iterable<Unit>, affected?: (el: Element) => boolean): void;
   /** Briefly pulse a badge (toolbar result jump target). */
   flash(id: string): void;
   teardownAll(): void;
@@ -115,8 +115,6 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     selectMark(host ? markButton(host) ?? null : null);
   }
 
-  // Dark-context verdict per container (invalidated via resetTheme on Rescan).
-  let darkCache = new WeakMap<Element, boolean>();
   let visible = true;
   /** Everything the layer knows about one box that clips (or is about to clip) its own
    *  text, keyed by the box. See planFor() for the rule the group exists to keep. */
@@ -385,7 +383,7 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
         hosts.set(unit.id, own);
         host = own;
         host.classList.toggle("pg-hidden", !visible);
-        host.classList.toggle("pg-dark", darkFor(themeAnchor(unit, host), darkCache));
+        host.classList.toggle("pg-dark", isDarkContext(themeAnchor(unit, host)));
         return host;
       }
       const placement = insertionPoint(unit);
@@ -407,7 +405,7 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
       }
     }
     host.classList.toggle("pg-hidden", !visible);
-    host.classList.toggle("pg-dark", darkFor(themeAnchor(unit, host), darkCache));
+    host.classList.toggle("pg-dark", isDarkContext(themeAnchor(unit, host)));
     return host;
   }
 
@@ -677,8 +675,19 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     repairTabStop();
   }
 
-  function resetTheme(): void {
-    darkCache = new WeakMap();
+  function refreshTheme(units: Iterable<Unit>, affected?: (el: Element) => boolean): void {
+    if (!hosts.size) return;
+    const isDark = themeReader();
+    const changes: HTMLElement[] = [];
+    for (const unit of units) {
+      const host = hosts.get(unit.id);
+      if (!host?.isConnected) continue;
+      const anchor = themeAnchor(unit, host);
+      if (affected && !affected(anchor)) continue;
+      if (host.classList.contains("pg-dark") !== isDark(anchor)) changes.push(host);
+    }
+    // All the style reads precede any writes, even on a page of hundreds of chips.
+    for (const host of changes) host.classList.toggle("pg-dark");
   }
 
   function flash(id: string): void {
@@ -712,7 +721,7 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     _openCardHost = null;
   }
 
-  return { render, renderPending, remove, placed, setVisible, refreshOpenCards, resetTheme, flash, teardownAll };
+  return { render, renderPending, remove, placed, setVisible, refreshOpenCards, refreshTheme, flash, teardownAll };
 }
 
 /** Copy with execCommand fallback (Clipboard API can be permission-blocked). */
@@ -852,13 +861,17 @@ function positionCard(host: HTMLElement): void {
   const card = root?.querySelector(".card") as HTMLElement | null;
   if (!target || !card) return;
   const caret = card.querySelector(".caret") as HTMLElement | null;
+  // The button's pseudo-element expands its hit area without moving the
+  // paragraph. Keep the popover's hover bridge outside that area too, or
+  // hovering the top of a chip makes the card intercept the following click.
+  const extra = Math.max(0, -parseFloat(getComputedStyle(target, "::before").top) || 0);
   void computePosition(target, card, {
     placement: "top",
     // Top-layer elements are positioned against the viewport; the fallback card is
     // positioned inside the host.
     strategy: card.hasAttribute("popover") ? "fixed" : "absolute",
     middleware: [
-      offset(9),
+      offset(9 + extra),
       flip({ padding: 8 }),
       shift({ padding: 8, crossAxis: true }),
       ...(caret ? [arrow({ element: caret, padding: 10 })] : []),
@@ -1109,13 +1122,4 @@ function isInlineFlowElement(el: Element): boolean {
   } catch {
     return false;
   }
-}
-
-/** Cached per-anchor dark verdict via the shared theme probe. */
-function darkFor(el: Element, cache: WeakMap<Element, boolean>): boolean {
-  const hit = cache.get(el);
-  if (hit !== undefined) return hit;
-  const dark = isDarkContext(el);
-  cache.set(el, dark);
-  return dark;
 }

@@ -32,6 +32,7 @@ import { countWords } from "../dom/text";
 import { repairSplits } from "../dom/splits";
 import { eachShadowRoot, eachShadowRootInSlices, noteShadowHost, shadowAttachedEvent, shadowRootOf } from "../dom/shadow";
 import { finishInSlices } from "../slices";
+import { watchPageTheme } from "../render/theme";
 
 export interface Observers {
   observeUnit(unit: Unit): void;
@@ -96,11 +97,17 @@ const MOST_HELD = 10_000;
 // the box it expands is the button's sibling — a scan root one level above the dirty
 // node covers both, so the post is scored the moment it opens.
 export const WATCHED_ATTRS = ["class", "style", "hidden", "open", "aria-hidden", "aria-expanded", "contenteditable"];
+const THEME_ATTRS = ["data-theme", "data-mode", "data-appearance", "data-dark-mode", "data-color-scheme", "data-color-mode", "data-bs-theme", "data-md-color-scheme"];
+
+function isSheet(node: Node): boolean {
+  return node instanceof HTMLStyleElement || (node instanceof HTMLLinkElement && node.relList.contains("stylesheet"));
+}
 
 /** Where an observed element stands: on screen, within the prefetch margin, or beyond it. */
 type Zone = "viewport" | "near" | "far";
 
 export function createObservers(opts: {
+  onThemeChange?(roots?: ReadonlySet<Element>): void;
   /** Removing a boundary may make surviving paragraphs eligible for shared context. */
   tracksSiblings?(): boolean;
   onVisible(unit: Unit): void;
@@ -147,6 +154,7 @@ export function createObservers(opts: {
   /** More changed than is held (MOST_HELD): the next drain reads the whole page. */
   let wholePage = false;
   let started = false;
+  let theme: ReturnType<typeof watchPageTheme> | undefined;
   /** Shadow roots the single MutationObserver also watches (it accepts many targets). */
   let observedRoots = new WeakSet<ShadowRoot>();
   const pendingRoots = new Set<ShadowRoot>();
@@ -157,7 +165,7 @@ export function createObservers(opts: {
     // repairSplits tells the page's own writes from the walker's cuts by the old value.
     characterDataOldValue: true,
     attributes: true,
-    attributeFilter: [...WATCHED_ATTRS, "lang", "role", "dir", "data-author", "data-speaker", "itemscope", "itemprop", "typeof"],
+    attributeFilter: [...WATCHED_ATTRS, ...THEME_ATTRS, "lang", "role", "dir", "data-author", "data-speaker", "itemscope", "itemprop", "typeof"],
   };
 
   function watchReveal(el: Element): void {
@@ -218,6 +226,12 @@ export function createObservers(opts: {
       // Keystrokes in a draft cannot change a published passage. Keep structural
       // changes observable so moving a paragraph out of the editor still discovers it.
       const parent = rec.target.nodeType === Node.TEXT_NODE ? rec.target.parentElement : rec.target;
+      // Components can rewrite a style inside the article or a shadow root.
+      // It changes the paint but contributes no passage text.
+      if (parent instanceof HTMLStyleElement) {
+        sheetChanged(parent);
+        continue;
+      }
       if (rec.type !== "attributes" && parent instanceof HTMLElement && parent.isContentEditable &&
           (rec.type === "characterData" || ([...rec.addedNodes, ...rec.removedNodes].every(n => n.nodeType === Node.TEXT_NODE)))) continue;
       if (rec.type === "characterData") {
@@ -230,6 +244,13 @@ export function createObservers(opts: {
       if (rec.type === "attributes") {
         const el = rec.target as Element;
         if (inSelfHost(el)) continue;
+        if (THEME_ATTRS.includes(rec.attributeName!)) {
+          theme?.changed(el);
+          continue; // a palette switch alone calls for no new text walk
+        }
+        // Palette changes are already coalesced per frame. Don't make a second
+        // switch wait for the much slower debounce on reading the text again.
+        if (rec.attributeName === "class" || rec.attributeName === "style") theme?.changed(el);
         const now = Date.now();
         const last = attrScanAt.get(el) ?? 0;
         if (now - last < ATTR_RESCAN_MIN_MS) {
@@ -253,6 +274,10 @@ export function createObservers(opts: {
       }
       rec.addedNodes.forEach((n) => {
         if (inSelfHost(n)) return;
+        if (n instanceof Element) {
+          if (isSheet(n)) sheetChanged(rec.target);
+          else if (removed.has(n)) theme?.changed(n); // moved to a new background
+        }
         if (n.nodeType === Node.ELEMENT_NODE && NO_SCORE_TAGS.has(n.nodeName.toUpperCase())) return;
         if (holding) dirty.add(n);
         // A root attached before its host was added, which the walk of this subtree will
@@ -262,6 +287,7 @@ export function createObservers(opts: {
       if (holding) {
         rec.removedNodes.forEach((n) => {
           if (inSelfHost(n)) return;
+          if (isSheet(n)) sheetChanged(rec.target);
           removed.add(n);
           if (opts.tracksSiblings?.() && (n.nodeType === Node.ELEMENT_NODE || (n.nodeType === Node.TEXT_NODE && n.textContent?.trim())))
             dirty.add(rec.previousSibling ?? rec.nextSibling ?? rec.target);
@@ -269,6 +295,11 @@ export function createObservers(opts: {
       }
     }
     overflowed();
+  }
+
+  function sheetChanged(target: Node): void {
+    const root = target.getRootNode();
+    theme?.changed(root instanceof ShadowRoot ? root.host : undefined);
   }
 
   /** More is held than MOST_HELD: let it all go, and have the next drain read the whole page. */
@@ -310,6 +341,8 @@ export function createObservers(opts: {
       dirty.clear();
       removed.clear();
       quiet.clear();
+      theme?.stop();
+      if (opts.onThemeChange) theme = watchPageTheme(opts.onThemeChange);
       opts.onDocumentReplaced?.();
       return;
     }
@@ -459,17 +492,24 @@ export function createObservers(opts: {
   function observeRoot(root: ShadowRoot): void {
     if (observedRoots.has(root)) return;
     observedRoots.add(root);
-    if (started) mo.observe(root, MO_OPTIONS);
+    if (started) {
+      mo.observe(root, MO_OPTIONS);
+      theme?.watchRoot(root);
+    }
     else pendingRoots.add(root);
   }
 
   function start(): void {
     if (started) return;
     started = true;
+    if (opts.onThemeChange) theme = watchPageTheme(opts.onThemeChange);
     // The Document node, not <html>: document.open()/write() replaces <html>, and an
     // observer on the old element would never hear from the new tree.
     mo.observe(document, MO_OPTIONS);
-    for (const root of pendingRoots) mo.observe(root, MO_OPTIONS);
+    for (const root of pendingRoots) {
+      mo.observe(root, MO_OPTIONS);
+      theme?.watchRoot(root);
+    }
     pendingRoots.clear();
     // …and every shadow root already on the page, walked into or not: every element of it, a
     // slice at a time (a table of twenty thousand rows is a hundred thousand of them). The
@@ -481,6 +521,8 @@ export function createObservers(opts: {
 
   function stop(): void {
     started = false;
+    theme?.stop();
+    theme = undefined;
     reveals = new WeakSet();
     const attached = shadowAttachedEvent();
     if (attached) document.removeEventListener(attached, onShadowAttached, true);

@@ -3,8 +3,8 @@
 //
 // What both engine transports share (lib/backend/transport.ts): requests go out on one
 // port with an id each and replies come back by id, in any order; a request is bounded
-// by a timeout and an abort signal; a port that closes rejects everything pending and is
-// not opened again before RECONNECT_MS; the pending set is bounded. The local engine's
+// by a timeout and an abort signal; a failed connection backs off for RECONNECT_MS;
+// the pending set is bounded. The local engine's
 // transport opens a Native Messaging port to the host (lib/backend/nativeTransport.ts), the
 // in-browser engine's a port to its offscreen document or a worker (lib/webengine/client.ts).
 //
@@ -48,6 +48,8 @@ export interface NativePort {
   onMessage: {addListener(fn: (value: unknown) => void): void};
   onDisconnect: {addListener(fn: () => void): void};
   error?: {message?: string};
+  /** A user-closable engine tab disconnected normally after its handshake. */
+  closedTab?: boolean;
 }
 interface Pending {
   op: NativeOperation;
@@ -177,10 +179,8 @@ export class PortTransport implements EngineTransport {
     }
   }
 
-  /** The port closed without our asking. An engine that had been answering and died while
-   *  it worked, or while work waited for it to load, crashed; any other close means it is
-   *  not there (not installed, stopped, failing to start), which the next request after
-   *  RECONNECT_MS finds out again. */
+  /** An engine that had been answering and died with work outstanding crashed.
+   *  Losing an idle tab is normal. Only a new request should open its replacement. */
   private lost(port: NativePort, message: string, stalled = false): void {
     if (this.port !== port) return;
     this.port = null;
@@ -190,7 +190,8 @@ export class PortTransport implements EngineTransport {
     if ((this.answered || stalled) && outstanding) { this.crashed(port); return; }
     this.stopRestart();
     this.connectionError = message;
-    this.retryAt = Date.now() + RECONNECT_MS;
+    const idleTab = port.closedTab && this.answered && this.pending.size === 0;
+    this.retryAt = idleTab ? 0 : Date.now() + RECONNECT_MS;
     this.rejectAll(new NativeTransportError("native_unavailable", message));
     this.notifyDisconnect();
   }

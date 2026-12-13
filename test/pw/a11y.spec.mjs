@@ -584,6 +584,10 @@ test("a chip's open detail card is accessible and a pointer copy preserves the p
 test("the selection card", async ({ open, site, axe, extension }) => {
   const page = await open(site("/selection.html"));
   await page.bringToFront();
+  await expect.poll(() => extension.sw.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return (await chrome.tabs.sendMessage(tab.id, { action: "ping" }, { frameId: 0 }).catch(() => null))?.ok;
+  })).toBe(true);
   await page.evaluate(() => {
     const ta = document.getElementById("draft");
     ta.focus();

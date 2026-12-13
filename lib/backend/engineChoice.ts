@@ -1,15 +1,18 @@
 // lib/backend/engineChoice.ts — the two engines by name, for the worker (./engines.ts) and
 // the pages alike; no transport in here.
-import { browser, storage } from "#imports";
+import { browser } from "#imports";
+import { defineItem } from "../settings/item";
 import type { DetectorRelease } from "../detectorReleases";
 
 import { ACTIONS } from "../messaging/protocol";
 import { IS_SAFARI } from "../surface";
 
-export const nativeSetupRelease = storage.defineItem<DetectorRelease | null>("local:nativeSetupRelease", { fallback: null });
+export const nativeSetupRelease = defineItem<DetectorRelease | null>("local:nativeSetupRelease", { fallback: null });
 
 export type Engine = "native" | "inbrowser";
 export const ENGINES: readonly Engine[] = ["native", "inbrowser"];
+/** Setup and Settings can be open at once. Follow decisions made in the other tab. */
+export const engineChoice = defineItem<Engine | null>("local:engine", { fallback: null });
 
 /** The permission the local engine needs, asked for when the person picks it. */
 export const NATIVE_PERMISSION = { permissions: ["nativeMessaging" as const] };
@@ -23,12 +26,14 @@ export interface SetEngineReply {
   error?: string;
 }
 
-/** The engine in use, asked of the worker; null before one is chosen, or when it cannot say. */
+/** Ask the worker first (including upgraded native installs). A worker restart must not
+ *  send a user with a saved choice through automatic setup again. */
 export async function readEngine(): Promise<Engine | null> {
   try {
     const reply = await browser.runtime.sendMessage({ action: ACTIONS.GET_ENGINE }) as { engine?: unknown } | undefined;
-    return reply?.engine === "native" || reply?.engine === "inbrowser" ? reply.engine : null;
-  } catch { return null; }
+    if (reply?.engine === "native" || reply?.engine === "inbrowser" || reply?.engine === null) return reply.engine;
+  } catch { /* The worker may be starting again. */ }
+  return engineChoice.getValue();
 }
 
 /**

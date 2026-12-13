@@ -144,8 +144,8 @@
     "description": "Card action: copy the paragraph's text."
   },
   "cardFootUnavailable": {
-    "message": "Choose Rescan in the toolbar.",
-    "description": "Chip card footnote when the local engine is down."
+    "message": "Open Anagram in the toolbar to try again.",
+    "description": "Card footnote when a passage could not be scored."
   },
   "cardFootUnsupported": {
     "message": "Only English text is scored.",
@@ -225,7 +225,7 @@
   },
   "panelRetry": {
     "message": "Retry",
-    "description": "Panel action beside the daemon-down notice."
+    "description": "Retry a failed operation, such as the unavailable passages in the toolbar report."
   },
   "panelCommentsElsewhere": {
     "message": "Anagram needs permission to read comments from $1.",
@@ -671,6 +671,10 @@
     "message": "Starting the model…",
     "description": "In-browser edition: engine status while the downloaded model is loaded into memory."
   },
+  "engineSlowStart": {
+    "message": "The model is saved on this device. Starting it can take a few minutes.",
+    "description": "Shown during a slow model start, after the files have been saved."
+  },
   "engineProgress": {
     "message": "$1 of $2",
     "description": "Download progress in bytes, e.g. 880 MB of 1.4 GB."
@@ -1115,6 +1119,10 @@
     "message": "Open PDFs in Anagram automatically",
     "description": "Switch: open PDFs in the reader automatically."
   },
+  "optFileAccessUnchanged": {
+    "message": "Access to local PDFs was not changed.",
+    "description": "The browser declined a request to grant or remove file access."
+  },
   "optFileAccessFirefoxInstructions": {
     "message": "In Firefox, open about:addons, choose Anagram → Permissions and data, and allow access to local files.",
     "description": "Instructions where the browser has no settings page to open."
@@ -1183,6 +1191,14 @@
     "message": "Remove",
     "description": "Button that removes a rule; also the hidden header of that column."
   },
+  "optRemoveRule": {
+    "message": "Remove rule for $1",
+    "description": "Accessible label of the remove button for website $1."
+  },
+  "optRuleHint": {
+    "message": "Rules apply only to allowed sites. To allow a site, open it and turn on automatic scanning in the toolbar.",
+    "description": "A rule sets a preference for a site that has browser access."
+  },
   "optBadHost": {
     "message": "Enter a hostname like example.com.",
     "description": "Validation error of the add-rule form."
@@ -1215,6 +1231,10 @@
     "message": "Cleared ✓",
     "description": "Confirmation after the cache was cleared."
   },
+  "optReadFailed": {
+    "message": "Couldn’t load this setting. Reload the page to try again.",
+    "description": "A stored preference could not be read."
+  },
   "optSaveFailed": {
     "message": "The change could not be saved.",
     "description": "Error when a setting could not be written."
@@ -1231,12 +1251,36 @@
     "message": "$1 ($2)",
     "description": "Ready status followed by the processor used (GPU or CPU) in Settings."
   },
+  "onbPurpose": {
+    "message": "Check English text for AI writing and editing",
+    "description": "Heading explaining the purpose of the extension on first use."
+  },
+  "onbStartHint": {
+    "message": "Set up the detector once. Anagram checks passages on this device. You can try a sample without granting access to any website.",
+    "description": "First-use guidance before a detector is ready."
+  },
+  "onbReadyHint": {
+    "message": "Open an English article, click Anagram in the toolbar and choose “Analyze this page”. Or try a sample here without granting website access.",
+    "description": "How to analyze one page or try a sample after setup."
+  },
+  "optGettingStarted": {
+    "message": "Getting started",
+    "description": "Settings link back to the setup and first-use guide."
+  },
+  "popupOnceHint": {
+    "message": "Check this page once, or turn on automatic scans for $1.",
+    "description": "Explains the two choices on an inactive site. $1 is the host name."
+  },
+  "pasteSampleHint": {
+    "message": "This is a sample. Edit it or choose Analyze to check it on this device.",
+    "description": "Shown only for the packaged sample in the text editor."
+  },
   "onbWhere": {
     "message": "Automatic reading (optional)",
     "description": "Setup section for automatic reading on websites the user allows."
   },
   "onbAutoHint": {
-    "message": "Allow a website once to check future pages automatically.",
+    "message": "Choose a website to check automatically on future visits.",
     "description": "Setup page, before requesting optional website access."
   },
   "onbAddSite": {
@@ -1287,12 +1331,16 @@
     "message": "Set up Anagram",
     "description": "Heading for first-time detector setup."
   },
+  "onbChecking": {
+    "message": "Checking which models can run on this device…",
+    "description": "Shown during the initial device and model checks when Model options is closed."
+  },
   "onbOnDevice": {
     "message": "Scan in this browser",
     "description": "Name of the browser download option."
   },
   "onbDownload": {
-    "message": "Download",
+    "message": "Download model",
     "description": "Setup download action. File size is displayed alongside."
   },
   "setupModelOptions": {
@@ -1308,8 +1356,8 @@
     "description": "Accessible label for the recording level menu."
   },
   "onbModelNotice": {
-    "message": "English passages of 50 words or more.",
-    "description": "Setup page: the licence and fair-use notice for the model, in the spirit of Pangram's own."
+    "message": "Anagram checks passages of at least 50 English words. Click a mark for details. Estimates can be wrong.",
+    "description": "Explains the minimum length and limitations of passage estimates."
   },
   "optReadAhead": {
     "message": "Read whole PDFs in the background",
@@ -1414,6 +1462,10 @@
   "popupResultsNext": {
     "message": "Next",
     "description": "Toolbar menu, flagged list paging: next page."
+  },
+  "popupSiteReadFailed": {
+    "message": "Couldn’t load this site’s settings. Reopen Anagram to try again.",
+    "description": "The site switch is unavailable until its stored rules can be read."
   },
   "popupPageActionFailed": {
     "message": "The page changed or is no longer available. Reopen Anagram and try again.",
@@ -2740,8 +2792,8 @@
     "description": "Explanation of probability-weighted shares when using paragraphs or time."
   },
   "onbTryParagraph": {
-    "message": "Try a paragraph",
-    "description": "Setup link to the paste tool once the engine is ready."
+    "message": "Try a sample",
+    "description": "Open the paste tool with an editable English example."
   },
   "readerPreparedPages": {
     "message": "Prepared $1 of $2 pages for analysis.",

@@ -16,6 +16,7 @@ header.hdr #settings { align-self: center; }
   box-shadow: none;
 }
 .editor { container-type: inline-size; }
+#sampleHint { margin: 2px 0 5px; font-size: .8125rem; }
 #results { border-top: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
 .reading-title { font-size: 0.8125rem; font-weight: 600; color: var(--muted-foreground); margin: 4px 0 0; }
 .count { font-size: 0.78125rem; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }

@@ -97,6 +97,12 @@ describe("bytes as JSON", () => {
     fromBase64(toBase64(big), back, 0);
     expect(back.every((b) => b === 0xab)).toBe(true);
   });
+
+  it("decodes only the selected region of an existing byte buffer", () => {
+    const bytes = new Uint8Array(8).fill(255);
+    expect(fromBase64("AAECAw==", bytes.subarray(1, 7), 1)).toBe(4);
+    expect([...bytes]).toEqual([255, 255, 0, 1, 2, 3, 255, 255]);
+  });
 });
 
 describe("what counts as a PDF", () => {
@@ -337,7 +343,7 @@ function mockPort(sender?:unknown) {
 }
 const ticks=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
 describe("PDF chunk validation and backpressure",()=>{
-  it.each(["bad!","YQ=","Y===","", "A".repeat(Math.ceil(CHUNK_BYTES/3)*4+4)])("refuses malformed or oversized encoded chunks",(value)=>{
+  it.each(["bad!", "YQ=", "Y===", "A==A", "AA=\n", "Y Q=", "", "A".repeat(Math.ceil(CHUNK_BYTES/3)*4+4)])("refuses malformed or oversized encoded chunks",(value)=>{
     expect(validatedChunkBytes(value)).toBeNull();
   });
   it("does not silently decode past the destination buffer",()=>{
@@ -357,6 +363,33 @@ describe("PDF chunk validation and backpressure",()=>{
     const result=readPdfFromTab(7,"https://example.test/a.pdf");
     p.receive({chunk:toBase64(pdfOf(64)),seq:0});expect(p.port.postMessage).toHaveBeenLastCalledWith({ack:1});
     p.receive({done:true,bytes:63});expect(await result).toEqual({ok:false,failure:"read"});
+  });
+  it("allows a progressing transfer to finish beyond the initial wait", async () => {
+    vi.useFakeTimers();
+    const p = mockPort();
+    vi.spyOn(fakeBrowser.tabs, "connect").mockReturnValue(p.port as never);
+    const result = readPdfFromTab(7, "https://example.test/a.pdf", {timeoutMs: 100});
+    vi.advanceTimersByTime(80);
+    p.receive({chunk: toBase64(pdfOf(64)), seq: 0});
+    vi.advanceTimersByTime(70);
+    p.receive({done: true, bytes: 64});
+    expect(await result).toMatchObject({ok: true, bytes: 64});
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it.each([false, true])("stops a stalled transfer or one past the overall limit (progress %s)", async progress => {
+    vi.useFakeTimers();
+    const p = mockPort();
+    vi.spyOn(fakeBrowser.tabs, "connect").mockReturnValue(p.port as never);
+    const result = readPdfFromTab(7, "https://example.test/a.pdf", {timeoutMs: 100});
+    if (progress) for (let seq = 0; seq < 3; seq++) {
+      vi.advanceTimersByTime(60);
+      p.receive({chunk: toBase64(pdfOf(64)), seq});
+    }
+    vi.advanceTimersByTime(progress ? 19 : 99);
+    expect(p.port.disconnect).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(await result).toEqual({ok: false, failure: "read"});
+    expect(p.port.disconnect).toHaveBeenCalledOnce();
   });
   it("rejects duplicate or out-of-order chunks without adding them",async()=>{
     const p=mockPort();vi.spyOn(fakeBrowser.tabs,"connect").mockReturnValue(p.port as never);

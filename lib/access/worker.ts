@@ -22,7 +22,8 @@
 import { browser } from "#imports";
 import { ACTIONS } from "../messaging/protocol";
 import type { PingReply } from "../messaging/protocol";
-import { browsingOrigins, matchesAny } from "./patterns";
+import { documentTarget } from "../messaging/tabControl";
+import { browsingOrigins, matcher, matchesAny } from "./patterns";
 import { pageAddress, type AccessSender } from "./messages";
 import { createLogger } from "../log";
 import { documentAuthority } from "./authority";
@@ -220,40 +221,62 @@ function sameMatches(a: readonly string[], b: readonly string[]): boolean {
  * injection (it would draw everything twice); the message is for that case, and is what
  * turns a one-off page into an ordinary one.
  */
-async function injectGranted(origins: string[]): Promise<void> {
+async function injectGranted(added: string[]): Promise<void> {
+  // Safari also announces an activeTab click through permissions.onAdded.
+  // Only lasting grants appear in getAll(). Recheck after registration so
+  // a site withdrawn in the meantime cannot start an automatic scan either.
+  const granted = new Set(await grantedMatches().catch(() => []));
+  const origins = added.filter(origin => granted.has(origin));
   if (origins.length === 0) return;
+  const allowed = matcher([...granted]);
   // A book's frame is never a tab's own address: the reader's site is (lib/surfaces/frames.ts).
   const tabs = await browser.tabs.query({ url: [...origins, ...readerSitesFor(origins)] }).catch(() => []);
-  const inject = (tabId: number): Promise<unknown> =>
-    browser.scripting
-      .executeScript({ target: { tabId, allFrames: true }, files: [CONTENT_SCRIPT] })
-      .catch(() => undefined); // a tab that navigated away, or a page nobody may inject
   await Promise.all(
-    tabs.map(async (tab) => {
-      if (tab.id == null) return;
-      await inject(tab.id);
-      void browser.tabs
-        .sendMessage(tab.id, { action: ACTIONS.ACCESS_GRANTED })
-        .catch(() => undefined);
+    tabs.map(async ({ id: tabId, discarded }) => {
+      if (tabId == null || discarded) return;
+      const injected = await browser.scripting
+        .executeScript({ target: { tabId, allFrames: true }, files: [CONTENT_SCRIPT] })
+        .catch(() => []);
+      // The tab may still contain scripts on withdrawn sites. Wake only
+      // the documents the browser let us inject into this time.
+      if (injected.length) documentAuthority.injected(tabId);
+      let permitted: Set<number> | undefined;
+      for (const frame of injected) {
+        // WebKit reports an error both for a refused frame and when a
+        // running script returns a Promise it can't serialize. Check the
+        // actual grant instead of interpreting a browser's error text.
+        if ("error" in frame && frame.error) {
+          if (!permitted) {
+            const current = await browser.webNavigation.getAllFrames({ tabId }).catch(() => null);
+            permitted = new Set(current?.filter(f => allowed(f.url)).map(f => f.frameId));
+          }
+          if (!permitted.has(frame.frameId)) continue;
+        }
+        void browser.tabs.sendMessage(tabId, { action: ACTIONS.ACCESS_GRANTED }, documentTarget(frame)).catch(() => undefined);
+      }
     }),
   );
-  // A page of another site that shows a frame of this one — the comment thread Disqus puts
-  // in a page (lib/access/commentFrames.ts) — holds the frame, not the site: its own frames
-  // are injected, and its top frame, granted before, refuses the second script.
-  const framing = await tabsFraming(origins, new Set(tabs.map((tab) => tab.id)));
-  await Promise.all(framing.map(inject));
+  // Another site can host a frame from the newly granted site, such as
+  // a comment thread. A previously withdrawn frame needs the grant message
+  // too, since it ignores a second copy of the script.
+  const skip = new Set(tabs.map(tab => tab.id));
+  const matches = matcher(origins);
+  const all = await browser.tabs.query({}).catch(() => []);
+  for (const tab of all) {
+    if (tab.id == null || tab.discarded || skip.has(tab.id)) continue;
+    await updateEmbedded(tab.id, matches, ACTIONS.ACCESS_GRANTED);
+  }
 }
 
-/** The tabs, other than `skip`, with a subframe at one of `origins`. */
-async function tabsFraming(origins: string[], skip: Set<number | undefined>): Promise<number[]> {
-  const all = await browser.tabs.query({}).catch(() => []);
-  const found: number[] = [];
-  for (const tab of all) {
-    if (tab.id == null || skip.has(tab.id)) continue;
-    const frames = await browser.webNavigation.getAllFrames({ tabId: tab.id }).catch(() => null);
-    if (frames?.some((frame) => frame.frameId !== 0 && matchesAny(origins, frame.url))) found.push(tab.id);
+/** Limit a change of access to the affected documents inside another page. */
+async function updateEmbedded(tabId: number, matches: (url: string) => boolean,
+  action: typeof ACTIONS.ACCESS_GRANTED | typeof ACTIONS.TEARDOWN): Promise<void> {
+  const frames = await browser.webNavigation.getAllFrames({ tabId }).catch(() => null);
+  for (const frame of frames ?? []) {
+    if (frame.frameId === 0 || !matches(frame.url)) continue;
+    if (action === ACTIONS.ACCESS_GRANTED && !await injectDocument(tabId, frame)) continue;
+    await browser.tabs.sendMessage(tabId, { action }, documentTarget(frame)).catch(() => undefined);
   }
-  return found;
 }
 
 /**
@@ -261,13 +284,26 @@ async function tabsFraming(origins: string[], skip: Set<number | undefined>): Pr
  * we have no permission for — that is the same test — so the pass is written the safe way
  * round: anything not covered by what is still granted is told to stop.
  */
-async function stopWithdrawnTabs(): Promise<void> {
-  const matches = await grantedMatches();
+async function stopWithdrawnTabs(removed: string[]): Promise<void> {
+  // When a fresh list is temporarily unavailable, use the withdrawal event
+  // for visible URLs. Unrelated sites must not lose their results.
+  const remaining = await grantedMatches().catch(() => null);
+  const gone = matcher(removed);
+  const keep = remaining && matcher(remaining);
   const tabs = await browser.tabs.query({}).catch(() => []);
+  const parents: number[] = [];
   for (const tab of tabs) {
-    if (tab.id == null || documentAuthority.hasOnce(tab.id)) continue;
-    if (tab.url && matchesAny(matches, tab.url)) continue;
-    void browser.tabs.sendMessage(tab.id, { action: ACTIONS.TEARDOWN }).catch(() => undefined);
+    if (tab.id == null || tab.discarded || !documentAuthority.mayHaveReader(tab.id)) continue;
+    if (documentAuthority.hasOnce(tab.id) || (tab.url && (keep ? keep(tab.url) : !gone(tab.url)))) {
+      parents.push(tab.id);
+    } else {
+      void browser.tabs.sendMessage(tab.id, { action: ACTIONS.TEARDOWN }).catch(() => undefined);
+    }
+  }
+  // A sleeping MV3 worker has forgotten the ports of already marked frames.
+  // A grant for their parent must not keep the withdrawn frames running.
+  for (const tabId of parents) {
+    await updateEmbedded(tabId, url => gone(url) && !keep?.(url), ACTIONS.TEARDOWN);
   }
 }
 
@@ -301,15 +337,30 @@ export async function readFrame(sender: AccessSender): Promise<boolean> {
   const address = pageAddress(sender);
   if (tabId === undefined || frameId === undefined || !address) return false;
   if (!matchesAny(await grantedMatches().catch(() => []), address)) return false;
-  // Firefox names no documents: there, the frame.
-  const target = sender.documentId ? { tabId, documentIds: [sender.documentId] } : { tabId, frameIds: [frameId] };
-  return browser.scripting.executeScript({ target, files: [CONTENT_SCRIPT] }).then(() => true, () => false);
+  return injectDocument(tabId, { frameId, documentId: sender.documentId });
 }
 
-/** Is a content script listening in this tab? Only the top frame is asked. */
-async function ping(tabId: number): Promise<boolean> {
+function injectDocument(tabId: number, { frameId, documentId }: { frameId: number; documentId?: string }): Promise<boolean> {
+  // Firefox names no documents: there, the frame.
+  const target = documentId ? { tabId, documentIds: [documentId] } : { tabId, frameIds: [frameId] };
+  return browser.scripting.executeScript({ target, files: [CONTENT_SCRIPT] }).then(() => {
+    documentAuthority.injected(tabId);
+    return true;
+  }, () => false);
+}
+
+/** A page in the back/forward cache can miss both grant and withdrawal messages. */
+export async function restoredAccess(sender: AccessSender): Promise<boolean> {
+  const address = pageAddress(sender);
+  if (sender.tab?.id === undefined || !address) return false;
+  documentAuthority.injected(sender.tab.id);
+  return matchesAny(await grantedMatches(), address);
+}
+
+/** Ask the listener that will receive the action. */
+async function ping(tabId: number, target: ReturnType<typeof documentTarget>): Promise<boolean> {
   try {
-    const reply = (await browser.tabs.sendMessage(tabId, { action: ACTIONS.PING }, { frameId: 0 })) as
+    const reply = (await browser.tabs.sendMessage(tabId, { action: ACTIONS.PING }, target)) as
       | PingReply
       | undefined;
     return reply?.ok === true;
@@ -333,32 +384,58 @@ async function ping(tabId: number): Promise<boolean> {
  * listening on its own account.
  */
 export async function ensureInjected(tabId: number): Promise<boolean> {
+  return (await prepareInjection(tabId)) !== null;
+}
+
+/**
+ * A small editor in a frame may have only the lightweight bootstrap. Its
+ * parent answering a ping says nothing about the editor. Keep the whole
+ * operation in the selected frame, including the one-time access grant.
+ */
+export async function requestSelection(tabId: number, frameId: number): Promise<boolean> {
+  const target = await prepareInjection(tabId, frameId);
+  if (!target) return false;
+  await browser.tabs.sendMessage(tabId, { action: ACTIONS.ANALYZE_SELECTION }, target);
+  return true;
+}
+
+async function prepareInjection(tabId: number, frameId?: number): Promise<ReturnType<typeof documentTarget> | null> {
+  const scope = frameId === undefined ? { tabId, allFrames: true } : { tabId, frameIds: [frameId] };
   // The flag first, in the same isolated world the content script will read it from: a
   // script that arrives this way analyzes nothing until the action asks it to, exactly as
   // it behaves on a site the user has switched off.
   const identities = await browser.scripting
-    .executeScript({ target: { tabId, allFrames: true }, func: markOnDemand })
-    .catch(() => browser.scripting.executeScript({target:{tabId},func:markOnDemand}).catch(()=>[]));
+    .executeScript({ target: scope, func: markOnDemand })
+    .catch(() => frameId === undefined
+      ? browser.scripting.executeScript({ target: { tabId }, func: markOnDemand }).catch(() => [])
+      : []);
+  const selected = frameId === undefined ? undefined : identities.find((item) => item.frameId === frameId);
+  if (frameId !== undefined && !selected?.result) return null;
+  const target = selected ? documentTarget(selected) : { frameId: 0 };
   const matches = await grantedMatches().catch(()=>[]);
   for (const identity of identities) {
     const value=identity.result;
     if (value && !matchesAny(matches,value.url)) documentAuthority.grantOnce({tabId,frameId:identity.frameId,
       documentId:identity.documentId,session:value.session,url:value.url});
   }
-  if (await ping(tabId)) return true;
+  if (await ping(tabId, target)) { documentAuthority.injected(tabId); return target; }
   const injected = await browser.scripting
-    .executeScript({ target: { tabId, allFrames: true }, files: [CONTENT_SCRIPT] })
+    .executeScript({
+      target: selected?.documentId ? { tabId, documentIds: [selected.documentId] } : scope,
+      files: [CONTENT_SCRIPT],
+    })
     // activeTab covers the frames of the tab it was granted for, but a page that refuses
     // an all-frames injection is still worth the top frame on its own.
-    .catch(() =>
-      browser.scripting.executeScript({ target: { tabId }, files: [CONTENT_SCRIPT] }).catch(() => null),
-    );
-  if (injected === null) return false;
+    .catch(() => frameId === undefined
+      ? browser.scripting.executeScript({ target: { tabId }, files: [CONTENT_SCRIPT] }).catch(() => null)
+      : null);
+  if (injected === null) return null;
+  documentAuthority.injected(tabId);
   for (let i = 0; i < PING_TRIES; i++) {
-    if (await ping(tabId)) return true;
+    if (await ping(tabId, target)) return target;
     await sleep(PING_GAP_MS);
   }
-  return false;
+  return null;
 }
 
 /**
@@ -372,14 +449,17 @@ const LEAVING_MS = 2000;
 
 export function installAccess(): void {
   browser.permissions.onAdded.addListener((added) => {
-    documentAuthority.grantsAdded();
     const origins = browsingOrigins(added.origins);
+    if (!origins.length) return;
+    documentAuthority.grantsAdded();
     void syncRegistration().then(() => injectGranted(origins));
   });
   browser.permissions.onRemoved.addListener((removed) => {
     // Abort affected documents synchronously; registration changes can await the browser.
-    documentAuthority.revoke(browsingOrigins(removed.origins));
-    void syncRegistration().then(stopWithdrawnTabs);
+    const origins = browsingOrigins(removed.origins);
+    if (!origins.length) return;
+    documentAuthority.revoke(origins);
+    void syncRegistration().then(() => stopWithdrawnTabs(origins));
   });
   // An update wipes dynamic registrations; a browser restart brings back the persisted
   // one, which is re-asserted anyway in case a grant changed while the browser was shut.

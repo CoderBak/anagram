@@ -12,7 +12,8 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import release from "../../anagramd/detector-release.json" with {type: "json"};
 import { test, expect } from "./fixtures.mjs";
-import { scriptEngine } from "../webengine/scripted-engine.mjs";
+import { scriptDevice, scriptEngine } from "../webengine/scripted-engine.mjs";
+import { DEVICES } from "./devices.mjs";
 import { DOWNLOAD_BYTES, NO_MODEL_HOSTS } from "../webengine/model-server.mjs";
 
 const progressAt45Percent = `${Math.round(DOWNLOAD_BYTES * 0.45 / 1e6)} MB of ${(DOWNLOAD_BYTES / 1e9).toFixed(1)} GB`;
@@ -107,7 +108,7 @@ test.describe("the setup page", () => {
   });
 
   test("the detector link follows the selected revision before installation", async ({ extension }) => {
-    const page = await openScripted(extension, "options.html", "ready");
+    const page = await openScripted(extension, "options.html", "ready_cpu");
     const current = page.locator("#detectorPicker .detector-name");
     const pin = await import("../../anagramd/detector-release.json", { with: { type: "json" } });
     const {release, revision, repository} = pin.default;
@@ -123,6 +124,111 @@ test.describe("the setup page", () => {
     await expect(current).toHaveAttribute("href", base + next.revision);
     await page.selectOption("#detector-release", release + "@" + revision);
     await expect(current).toHaveAttribute("href", base + revision);
+  });
+
+  test("Settings shows only the setup picker until an engine is chosen", async ({ extension }) => {
+    const page = await openScripted(extension, "options.html", "needed", { engine: null });
+    await painted(page);
+    await expect(page.locator("#setup-model")).toBeVisible();
+    await expect(page.locator("#detectorPicker")).toBeHidden();
+    await expect(page.getByRole("link", { name: "Getting started" })).toHaveAttribute("href", "/onboarding.html");
+    await page.locator("#siteRulesToggle").click();
+    const address = page.locator("#addHost");
+    await address.fill("not a website");
+    await address.press("Enter");
+    await expect(address).toBeFocused();
+    await expect(address).toHaveValue("not a website");
+    await expect(address).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#addError")).toBeVisible();
+    await expect(page.locator("#sites tr")).toHaveCount(0);
+    await address.fill("https://www.example.org/path with spaces");
+    await expect(address).not.toHaveAttribute("aria-invalid", "true");
+    await address.press("Enter");
+    await expect(page.locator("#sites")).toContainText("example.org");
+    await expect(page.getByRole("button", {name:"Remove rule for example.org"})).toBeVisible();
+    await expect(page.locator("#ruleHint")).toBeVisible();
+    // A save can complete while another address is already being entered.
+    await address.fill("first.example");
+    await address.evaluate(el => {
+      el.form.requestSubmit();
+      el.value = "second.example";
+      el.dispatchEvent(new Event("input", {bubbles:true}));
+    });
+    await expect(page.locator("#sites")).toContainText("first.example");
+    await expect(address).toHaveValue("second.example");
+  });
+
+  test("two changes to site rules can finish together without undoing either removal", async ({ extension, storage }) => {
+    await storage.set({siteOverrides: {"example.com": "off", "example.org": "off"}});
+    const page = await openScripted(extension, "options.html", "ready_cpu");
+    await page.locator("#siteRulesToggle").click();
+    const buttons = page.locator("#sites button");
+    await expect(buttons).toHaveCount(2);
+    // Both changes are requested before storage can reply to the first read.
+    await buttons.evaluateAll(elements => elements.forEach(button => button.click()));
+    await expect(buttons).toHaveCount(0);
+    expect((await storage.get("siteOverrides")).siteOverrides).toEqual({});
+  });
+
+  test("Settings follows setup in another tab without reloading or starting a second download", async ({ extension, storage }) => {
+    await storage.set({ engine: null });
+    const page = await openScripted(extension, "options.html", "ready_cpu", { engine: null });
+    await expect(page.locator("#engine-pick-inbrowser")).toBeVisible();
+    await page.evaluate(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = (message, ...args) => message.action === "getEngine"
+        ? Promise.resolve({engine: "inbrowser"}) : send(message, ...args);
+    });
+    await storage.set({ engine: "inbrowser" });
+    await expect(page.locator("#componentSettings .component-status")).toBeVisible();
+    await expect(page.locator("#engine-pick-inbrowser")).toBeHidden();
+    await expect(page.locator("#detectorPicker")).toBeVisible();
+    expect(await page.evaluate(() => window.__engineOps)).not.toContain("models.download");
+  });
+
+  test("failed changes restore saved preferences and report the problem on the page", async ({ extension, storage }) => {
+    await storage.set({ displayMode: "all", enabled: true });
+    const page = await openScripted(extension, "options.html", "ready_cpu");
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+    await page.selectOption("#statsPresets", "daily");
+    await page.locator("#statsKeep summary").click();
+    const totals = page.locator("#statsTotals");
+    const before = await totals.inputValue();
+    const next = await totals.evaluate(el => Array.from(el.options).find(option => option.value !== el.value).value);
+    await page.evaluate(() => {
+      const set = chrome.storage.local.set.bind(chrome.storage.local);
+      chrome.storage.local.set = (entries, ...args) => {
+        if (["displayMode", "enabled", "statsConfig", "siteOverrides"].some(key => key in entries)) {
+          return Promise.reject(new Error("storage quota"));
+        }
+        return set(entries, ...args);
+      };
+      window.restoreWrites = () => { chrome.storage.local.set = set; };
+    });
+    await totals.selectOption(next);
+    await expect(page.locator("#statsStatus")).toContainText("could not be saved");
+    await expect(totals).toHaveValue(before);
+    await page.selectOption("#displayMode", "flagged");
+    await expect(page.locator("#readingPreferences [role=alert]")).toContainText("could not be saved");
+    await expect(page.locator("#displayMode")).toHaveValue("all");
+    await page.locator("label[for=enabled]").click();
+    await expect(page.locator("#enabled")).toBeChecked();
+    await expect(page.locator("#siteRows .row-error:visible")).toContainText("could not be saved");
+    await page.locator("#siteRulesToggle").click();
+    const address = page.locator("#addHost");
+    await address.fill("example.org");
+    await address.press("Enter");
+    await expect(page.locator("#addError")).toContainText("could not be saved");
+    await expect(address).toHaveValue("example.org");
+    await page.evaluate(() => window.restoreWrites());
+    await address.press("Enter");
+    await expect(page.locator("#sites")).toContainText("example.org");
+    await page.selectOption("#displayMode", "flagged");
+    await expect(page.locator("#readingPreferences [role=alert]")).toHaveCount(0);
+    await expect.poll(() => storage.get(["displayMode"])).toEqual({displayMode: "flagged"});
+    expect(errors).toEqual([]);
   });
 
   test("teaches toolbar pinning in two short steps, which the toolbar menu's link opens", async ({ extension }) => {
@@ -214,6 +320,56 @@ test.describe("the setup page", () => {
     });
   }
 
+  test("a recovered status check clears its warning without hiding failed actions", async ({ extension }) => {
+    const page = await openScripted(extension, "options.html", "loading");
+    const panel = page.locator("#componentSettings");
+    const error = panel.locator(".component-error");
+    const details = panel.locator(".component-details");
+    await expect(panel.locator(".component-status")).toHaveText("Starting the model…");
+    await page.evaluate(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      window.__engineState = "ready_gpu";
+      let disconnect = true;
+      chrome.runtime.sendMessage = (message, ...args) => {
+        if (disconnect && message?.action === "anagram.nativeRequest" && message.op === "status") {
+          disconnect = false;
+          return Promise.resolve({v: 1, id: "scripted", ok: false, status: 503, error: {code:"unavailable", message:"Interrupted status read"}});
+        }
+        if (message?.action === "anagram.nativeRequest" && message.op === "engine.settings") {
+          return Promise.resolve({v: 1, id: "scripted", ok: false, status: 507, error: {code:"settings_storage_full", message:"No space"}});
+        }
+        return send(message, ...args);
+      };
+    });
+    await expect(error).toBeVisible();
+    await expect(details).toHaveText("Interrupted status read");
+    await expect(panel.locator(".component-status")).toHaveText("Ready (GPU)", {timeout: 7000});
+    await expect(error).toBeHidden();
+    await expect(details).toBeHidden();
+    await page.locator("#engine-manage").click();
+    await page.locator("#idleUnload").selectOption("60");
+    await expect(error).toHaveText("Free up disk space and choose the idle setting again.");
+    await expect(page.locator("#idleUnload")).toHaveValue("300");
+  });
+
+  test("a slow start explains that the model is saved and clears the note when ready", async ({ extension }) => {
+    const page = await openScripted(extension, "onboarding.html", "loading", {}, {width: 320, height: 660});
+    const panel = page.locator("#componentSettings");
+    const note = panel.getByText(/model is saved/i);
+    await expect(panel.locator(".component-status")).toHaveText("Starting the model…");
+    await expect(note).toBeHidden();
+    await page.evaluate(() => {
+      const now = performance.now.bind(performance);
+      performance.now = () => now() + 30_000;
+    });
+    await expect(note).toBeVisible();
+    await expect(panel.locator(".engine-keepopen")).toBeHidden();
+    await page.evaluate(() => { window.__engineState = "ready_gpu"; });
+    await expect(page.locator("#tryParagraph")).toBeVisible();
+    await expect(note).toBeHidden();
+    expect(await page.evaluate(() => window.__engineOps)).not.toContain("models.download");
+  });
+
   test("verification names the work being done and omits transfer estimates", async ({ extension }) => {
     const page = await openScripted(extension, "onboarding.html", "verifying");
     await expect(page.getByRole("progressbar")).toHaveAccessibleName("Verifying model files…");
@@ -272,12 +428,18 @@ test.describe("the setup page", () => {
   });
 });
 
-test.describe("Settings", () => {
-  for (const engine of ["inbrowser", "native"]) {
-    test(`keeps the idle setting selected during a ${engine} status poll`, async ({ extension }) => {
+test.describe("Settings during an engine status check", () => {
+  // The real first-run tab also opens. Use a device that waits for a choice
+  // so it cannot replace the scripted native engine with an automatic pick.
+  test.use({ build: device("linux-cpu"), launch: { args: [NO_MODEL_HOSTS] } });
+
+  for (const [engine, label] of [["inbrowser", "In-browser engine"], ["native", "Local engine"]]) {
+    test(`keeps the idle setting selected while polling the ${label.toLowerCase()}`, async ({ extension }) => {
       const page = await openScripted(extension, "options.html", "ready_gpu", { engine });
+      await expect(page.locator("#engineLabel")).toHaveText(label);
       await page.locator("#engine-manage").click();
       const idle = page.locator("#idleUnload");
+      await expect(idle).toBeVisible();
       await expect(idle).toBeEnabled();
       await page.evaluate(() => {
         const send = chrome.runtime.sendMessage.bind(chrome.runtime);
@@ -295,12 +457,15 @@ test.describe("Settings", () => {
         document.dispatchEvent(new Event("visibilitychange"));
       });
       await page.waitForFunction(() => typeof window.releaseStatus === "function");
+      await expect(page.locator("#engineLabel")).toHaveText(label);
       await idle.selectOption("900");
       await page.evaluate(() => window.releaseStatus());
       await expect.poll(() => page.evaluate(() => window.submittedIdle)).toBe(900);
     });
   }
+});
 
+test.describe("Settings", () => {
   test.use({ build: device("apple-silicon"), launch: { args: [NO_MODEL_HOSTS] } });
 
   test("lays settings in a focused column without redundant navigation, with the three reading choices on one line", async ({ extension }) => {
@@ -408,6 +573,32 @@ test.describe("Settings", () => {
 test.describe("first download with several detector releases", () => {
   test.use({ build: device("linux-cpu"), launch: { args: [NO_MODEL_HOSTS] } });
 
+  test("a delayed release list cannot undo a setup choice in another tab", async ({ extension, storage }) => {
+    await storage.set({engine: null});
+    const page = await extension.context.newPage();
+    await scriptEngine(page, "ready_cpu", {engine: null});
+    await page.addInitScript(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = (msg, ...args) => {
+        if (msg.action === "detectorCatalog" && msg.setup) return new Promise(resolve => {
+          window.finishCatalog = () => resolve({ok: false});
+        });
+        return send(msg, ...args);
+      };
+    });
+    await page.goto(extension.url("onboarding.html"));
+    await page.waitForFunction(() => !!window.finishCatalog);
+    await expect(page.locator(".setup-checking")).toBeVisible();
+    await storage.set({engine: "inbrowser"});
+    await expect(page.locator("#tryParagraph")).toBeVisible();
+    await page.evaluate(() => window.finishCatalog());
+    await expect(page.locator("#setup-model-status")).toHaveText("Couldn’t check the recommended model.");
+    await expect(page.locator(".setup-checking")).toHaveCount(0);
+    await expect(page.locator("#engine-pick-inbrowser")).toBeHidden();
+    await expect(page.locator("#tryParagraph")).toBeVisible();
+    expect(await page.evaluate(() => window.__engineOps)).not.toContain("models.download");
+  });
+
   test("shows a pending catalog check and retries a failed model lookup without starting a download", async ({extension}) => {
     const page = await extension.context.newPage();
     const other = { ...release, release: "2026-12-03-200m", revision: "a".repeat(40) };
@@ -428,12 +619,17 @@ test.describe("first download with several detector releases", () => {
       };
     }, { recommended: release, other });
     await page.goto(extension.url("onboarding.html"));
+    const checking = page.locator(".setup-checking");
+    await expect(checking).toHaveText("Checking which models can run on this device…");
+    await expect(checking).toBeVisible();
     await page.getByText("Model options", { exact: true }).click();
+    await expect(checking).toBeHidden();
     const row = page.locator(".setup-model");
     await expect(row.getByRole("status")).toHaveText("Checking releases…");
     await expect(row.getByRole("status")).toBeVisible();
     await page.evaluate(() => window.finishCatalog());
     await expect(row.getByRole("status")).toHaveText("Couldn’t check for other models.");
+    await expect(checking).toHaveCount(0);
     await row.getByRole("button", { name: "Retry" }).click();
     await expect(row.getByRole("combobox")).toBeDisabled();
     await page.evaluate(() => window.finishCatalog());
@@ -470,20 +666,27 @@ test.describe("first download with several detector releases", () => {
     const files = page.locator(".setup-model").getByRole("link", { name: "View on Hugging Face" });
     await expect(files).toHaveAttribute("href", `https://huggingface.co/${release.repository}/tree/${release.revision}`);
     await expect(page.locator("#setup-download-size")).toHaveText("1.6 GB");
+    const download = page.getByRole("button", {name: "Download model", exact: true});
+    await expect(download).toBeEnabled();
+    await expect(download).toHaveAccessibleDescription("Scan in this browser 1.6 GB");
     await select.selectOption(smaller.revision);
     await expect(select.locator("selectedcontent")).toHaveText("200M · 2026-12-01");
     await expect(files).toHaveAttribute("href", `https://huggingface.co/${smaller.repository}/tree/${smaller.revision}`);
     await expect(page.locator("#setup-download-size")).toHaveText("704 MB");
+    await expect(download).toHaveAccessibleDescription("Scan in this browser 704 MB");
     expect(await page.evaluate(() => window.chosenRelease)).toBeUndefined();
-    await page.locator("#engine-pick-inbrowser").click();
+    await download.click();
     expect(await page.evaluate(() => window.chosenRelease)).toEqual(smaller);
   });
 });
 
 test.describe("model memory in Setup", () => {
-  test.use({ build: device("linux-4gb-f16"), launch: {args: [NO_MODEL_HOSTS]} });
+  // The install tab sees the offline catalog (one model). Keep it at the engine
+  // choice so it cannot start that download as the two-model tab opens.
+  test.use({ build: device("linux-cpu"), launch: {args: [NO_MODEL_HOSTS]} });
   test("a 4 GB GPU device can return to the smaller model before any download", async ({ extension }) => {
     const page = await extension.context.newPage();
+    await scriptDevice(page, DEVICES["linux-4gb-f16"]);
     const qwen = {...release, revision: "b".repeat(40), release: "2026-11-28-0.8b-qwen3.5_research", minBrowserMemoryGiB: 8};
     await page.addInitScript(({recommended, qwen}) => {
       const send = chrome.runtime.sendMessage.bind(chrome.runtime);
