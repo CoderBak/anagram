@@ -1,6 +1,6 @@
 # Anagram for Chrome · 0.13.0
 
-[Download the Chrome ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-marketplace-chrome.zip) · [Matching source ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-source-0.13.0.zip) · [SHA-256 checksums](SHA256SUMS) · [Submission notes](https://github.com/CoderBak/anagram/blob/cf9027bded8971e0199a6ba43348b40cd713cdbb/CHROMEWEBSTORE.md) · [Privacy policy](https://github.com/CoderBak/anagram/blob/marketplace/PRIVACY.md)
+[Download the Chrome ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-marketplace-chrome.zip) · [Matching source ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-source-0.13.0.zip) · [SHA-256 checksums](SHA256SUMS) · [Submission notes](https://github.com/CoderBak/anagram/blob/fbc25c17137889a1a6d6742558a212c5ef83481f/CHROMEWEBSTORE.md) · [Privacy policy](https://github.com/CoderBak/anagram/blob/marketplace/PRIVACY.md)
 
 This Chrome Web Store candidate runs in the browser. It needs Chrome 137 or later and a one-time model download of about 1.6 GB. To try it, extract the Chrome ZIP, enable **Developer mode** in `chrome://extensions` and choose **Load unpacked**. Choose **Download model** and then **Try a sample**. Scores are estimates and can be wrong.
 
@@ -18,9 +18,7 @@ The following five 1280 × 800 screenshots cover the main features.
 
 ## Verification
 
-The [source commit](https://github.com/CoderBak/anagram/tree/cf9027bded8971e0199a6ba43348b40cd713cdbb) includes [build instructions](https://github.com/CoderBak/anagram/blob/cf9027bded8971e0199a6ba43348b40cd713cdbb/README.md). Rebuilding the source ZIP with Node 22 on macOS produced a byte-for-byte match for the tested Chrome ZIP. Its SHA-256 is `565080f5021f94f2b2b98c3d530acd1cedc2a375b8c8a7ccbb615a01d143287c`.
-
-The [unpacked upgrade test](https://github.com/CoderBak/anagram/blob/cf9027bded8971e0199a6ba43348b40cd713cdbb/test/marketplace-upgrade.mjs) preserved the extension ID, saved preferences and daily totals when moving from 0.12.3 to 0.13.0 in a temporary Chrome 159 profile.
+The [source commit](https://github.com/CoderBak/anagram/tree/fbc25c17137889a1a6d6742558a212c5ef83481f) includes [build instructions](https://github.com/CoderBak/anagram/blob/fbc25c17137889a1a6d6742558a212c5ef83481f/README.md). Rebuilding the source ZIP with Node 22 on macOS produced a byte-for-byte match for the tested Chrome ZIP. Its SHA-256 is `565080f5021f94f2b2b98c3d530acd1cedc2a375b8c8a7ccbb615a01d143287c`.
 
 ## Screenshots
 
@@ -87,5 +85,3 @@ Daily recording is off in a new profile.
 Totals recorded during this browser session after saving was enabled.
 
 [![Daily totals](screenshots/statistics.png)](screenshots/statistics.png)
-
-[Previous version and gallery](https://github.com/CoderBak/anagram/tree/main/marketplace/0.12.3#readme)
