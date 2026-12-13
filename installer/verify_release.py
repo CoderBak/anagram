@@ -23,7 +23,7 @@ import re
 import sys
 import tempfile
 
-SIGNER = "https://github.com/CoderBak/anagram/.github/workflows/release.yml@refs/tags/v"
+SIGNER = "https://github.com/CoderBak/anagram-plugin/.github/workflows/release.yml@refs/tags/v"
 ISSUER = "https://token.actions.githubusercontent.com"
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 

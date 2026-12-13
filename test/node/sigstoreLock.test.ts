@@ -51,9 +51,9 @@ describe("the release's signature check", () => {
   });
 
   it("trusts only the release workflow at a version tag, the repository the installers download from", () => {
-    expect(script).toContain('SIGNER = "https://github.com/CoderBak/anagram/.github/workflows/release.yml@refs/tags/v"');
+    expect(script).toContain('SIGNER = "https://github.com/CoderBak/anagram-plugin/.github/workflows/release.yml@refs/tags/v"');
     expect(script).toContain('ISSUER = "https://token.actions.githubusercontent.com"');
-    expect(read("install.sh")).toContain("https://github.com/CoderBak/anagram/releases/latest/download");
+    expect(read("install.sh")).toContain("https://github.com/CoderBak/anagram-plugin/releases/latest/download");
     expect(read("install.sh")).toContain('"$RELEASE_URL/anagram.tar.gz.sigstore.json"');
     expect(read("install.ps1")).toContain("'/anagram.zip.sigstore.json'");
   });

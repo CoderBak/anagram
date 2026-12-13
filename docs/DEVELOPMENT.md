@@ -1,6 +1,6 @@
 # Development
 
-Use `dev` for the full extension, [marketplace](https://github.com/CoderBak/anagram/tree/marketplace) for the Chrome review edition and [main](https://github.com/CoderBak/anagram) for downloads. Use Node 22. Run `npm ci` after cloning or changing the lockfile. The install and build scripts regenerate the files under `public/vendor/` and the Basecoat stylesheet.
+Use [dev](https://github.com/CoderBak/anagram-plugin/tree/dev) for the full extension and [main](https://github.com/CoderBak/anagram-plugin) for download links. Use Node 22. Run `npm ci` after cloning or changing the lockfile. The install and build scripts regenerate the files under `public/vendor/` and the Basecoat stylesheet.
 
 ## Builds
 

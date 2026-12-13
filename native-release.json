@@ -1,7 +1,7 @@
 {
-  "version": "0.12.0",
+  "version": "0.14.0",
   "installers": {
-    "sh": "d1194e624ae84289600c21f3bde63435f4fa8a86db29c83050beccaa10049f6f",
-    "ps1": "b261f4ca6b1681b84471f5b23fdaa7ff2fda331ceb35b148827dfb66f98edde6"
+    "sh": "da9650238c302ecaba375429fba83b895c00f185bc1bca6a6bcaf6acad45d12e",
+    "ps1": "0079f554e1cfe3bea851980d24cf8571ff98eefe937a4ff3755b90c2a65ccd4e"
   }
 }

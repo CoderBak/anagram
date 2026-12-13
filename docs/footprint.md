@@ -82,8 +82,8 @@ reader hands it; the document's bytes are copied into it and nowhere else.
 | `lib/pdf/navigation.ts` | `http://*/*` | filters main-frame response observations used to recognize a PDF; does not initiate a request |
 | `lib/pdf/navigation.ts` | `https://*/*` | the corresponding HTTPS response-observation filter |
 | `lib/docs.ts` | `https://docs.google.com/document/` | builds the address of the document the tab is on |
-| `lib/ui/installationCommand.ts` | `https://github.com/CoderBak/anagram/releases/download/v$` | builds the version-pinned install command the user runs once, which runs the installer only with the SHA-256 the extension was built with; the extension does not fetch it |
-| `lib/ui/sourceCode.ts` | `https://github.com/CoderBak/anagram/tree/v$` | the "Source code" link in the Settings and setup footers, to the running version's release tag; opened only when clicked |
+| `lib/ui/installationCommand.ts` | `https://github.com/CoderBak/anagram-plugin/releases/download/v$` | builds the version-pinned install command the user runs once, which runs the installer only with the SHA-256 the extension was built with; the extension does not fetch it |
+| `lib/ui/sourceCode.ts` | `https://github.com/CoderBak/anagram-plugin/tree/v$` | the "Source code" link in the Settings and setup footers, to the running version's release tag; opened only when clicked |
 | `lib/ui/basecoat-vega.cdn.min.css` | `http://www.w3.org/2000/svg` | the SVG namespace inside data-URI icons; a name, not an address |
 | `lib/ui/basecoat-vega.cdn.min.css` | `https://tailwindcss.com` | the licence banner of the vendored Basecoat stylesheet |
 | `lib/diagnostics/anonymise.ts` | `https://schema.org/Article` | an example in a comment about `itemtype` vocabularies |
@@ -127,10 +127,10 @@ reader hands it; the document's bytes are copied into it and nowhere else.
 | `lib/access/commentFrames.ts` | `https://www.facebook.com/*` | the same, for Facebook's comments plugin |
 | `lib/access/commentFrames.ts` | `https://utteranc.es/*` | the same, for utterances |
 | `lib/access/commentFrames.ts` | `https://giscus.app/*` | the same, for giscus |
-| `entrypoints/onboarding/index.html` | `https://github.com/CoderBak/anagram/blob/dev/docs/user-guide.en.md` | the user-guide link on the setup page; opened only when clicked |
-| `entrypoints/onboarding/main.ts` | `https://github.com/CoderBak/anagram/blob/dev/docs/user-guide.zh-CN.md` | the same link for a Chinese browser |
-| `entrypoints/options/index.html` | `https://github.com/CoderBak/anagram/blob/dev/PRIVACY.md` | the privacy-policy link on the settings page; opened only when clicked |
-| `entrypoints/stats/index.html` | `https://github.com/CoderBak/anagram/blob/dev/PRIVACY.md` | the privacy-policy link on the statistics page; opened only when clicked |
+| `entrypoints/onboarding/index.html` | `https://github.com/CoderBak/anagram-plugin/blob/dev/docs/user-guide.en.md` | the user-guide link on the setup page; opened only when clicked |
+| `entrypoints/onboarding/main.ts` | `https://github.com/CoderBak/anagram-plugin/blob/dev/docs/user-guide.zh-CN.md` | the same link for a Chinese browser |
+| `entrypoints/options/index.html` | `https://github.com/CoderBak/anagram-plugin/blob/dev/PRIVACY.md` | the privacy-policy link on the settings page; opened only when clicked |
+| `entrypoints/stats/index.html` | `https://github.com/CoderBak/anagram-plugin/blob/dev/PRIVACY.md` | the privacy-policy link on the statistics page; opened only when clicked |
 | `lib/ui/actionIcon.ts` | `http://www.w3.org/2000/svg` | SVG namespace for the locally packaged action icons |
 | `entrypoints/stats/main.ts` | `http://www.w3.org/2000/svg` | the SVG namespace the trend chart is drawn in; a name, not an address |
 | `entrypoints/reader/index.html` | `http://www.apache.org/licenses/LICENSE-2.0` | the retained upstream PDF.js license notice in an HTML comment |

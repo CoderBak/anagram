@@ -592,7 +592,7 @@ fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self.assertNotIn('ANAGRAM_RELEASE_URL', run.call_args.kwargs['env'])
                 reg.update(self.home, lock_fd=fd, release='0.6.1')
                 self.assertEqual(run.call_args.kwargs['env']['ANAGRAM_RELEASE_URL'],
-                                 'https://github.com/CoderBak/anagram/releases/download/v0.6.1')
+                                 'https://github.com/CoderBak/anagram-plugin/releases/download/v0.6.1')
                 run.reset_mock()
                 for release in ('v0.6.1', '0.6', '0.6.1-rc.1', '01.6.1', '0.6.1\n', '\u0660.\u0666.\u0661', '0.6.1/../x', 6):
                     with self.subTest(release=release), self.assertRaisesRegex(ValueError, 'MAJOR.MINOR.PATCH'):

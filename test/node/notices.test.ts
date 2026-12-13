@@ -30,7 +30,7 @@ function shippedSources(): string[] {
 
 /** A repository on a code host: an address that names somebody's project. */
 const PROJECT_URL = /https?:\/\/(?:www\.)?(?:github\.com|gitlab\.[a-z0-9.-]+|bitbucket\.org|codeberg\.org|sourceforge\.net|[a-z0-9.-]+\.googlesource\.com)\/[^\s"'`)<>{}\]]+/g;
-const OURS = /^https?:\/\/github\.com\/CoderBak\/anagram(?:[/?#]|$)/i;
+const OURS = /^https?:\/\/github\.com\/CoderBak\/anagram-plugin(?:[/?#]|$)/i;
 
 const COMPONENTS = components();
 const covered = (url: string): boolean =>

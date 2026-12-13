@@ -488,7 +488,7 @@ export class Engine {
         ]);
         const lid = new FastText(lidBytes);
         // Tokenizer offsets and extraction order affect sentence labels in cached verdicts.
-        const version = release ? release.revision+(fittedRelease(release.release)?"-crf4-fit040":"-crf4") : this.modelVersion(files, bytes, lidBytes);
+        const version = release ? release.revision+(fittedRelease(release.release)?"-crf4-fit040-weighted":"-crf4") : this.modelVersion(files, bytes, lidBytes);
         const entry = release ? entryFor("backbone/model.safetensors") : files.get(modelFileName(this.tier))!;
         let session: LoadedSession | null = null;
         let lastError: unknown = null;

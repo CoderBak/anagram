@@ -7,7 +7,7 @@ param(
   [ValidateSet('chrome','firefox')][string]$Browser = $env:ANAGRAM_BROWSER,
   [ValidateSet('en','zh_CN')][string]$Language = $(if ($env:ANAGRAM_LANG) {$env:ANAGRAM_LANG} else {'en'}),
   [string]$ComponentHome = $(if ($env:ANAGRAM_HOME) {$env:ANAGRAM_HOME} else {Join-Path $env:LOCALAPPDATA 'Anagram'}),
-  [string]$ReleaseUrl = $(if ($env:ANAGRAM_RELEASE_URL) {$env:ANAGRAM_RELEASE_URL} else {'https://github.com/CoderBak/anagram/releases/latest/download'}),
+  [string]$ReleaseUrl = $(if ($env:ANAGRAM_RELEASE_URL) {$env:ANAGRAM_RELEASE_URL} else {'https://github.com/CoderBak/anagram-plugin/releases/latest/download'}),
   [string]$DetectorManifest = $env:ANAGRAM_DETECTOR_MANIFEST,
   [switch]$CleanupOnly,
   # Only the fixed maintenance worker passes a live, already locked stream.
@@ -553,7 +553,7 @@ import re
 import sys
 import tempfile
 
-SIGNER = "https://github.com/CoderBak/anagram/.github/workflows/release.yml@refs/tags/v"
+SIGNER = "https://github.com/CoderBak/anagram-plugin/.github/workflows/release.yml@refs/tags/v"
 ISSUER = "https://token.actions.githubusercontent.com"
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 

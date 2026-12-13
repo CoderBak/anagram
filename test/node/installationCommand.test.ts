@@ -27,11 +27,11 @@ const RUN_TIMEOUT = 75_000;
 describe("native installation command", () => {
   it.each(["mac", "linux"])("pins %s scripts and assets to the installed extension version", (os) => {
     const result = installationCommand(os, "chrome", chromeId, "0.4.0", "en", installers)!;
-    expect(result.scriptUrl).toBe("https://github.com/CoderBak/anagram/releases/download/v0.4.0/install.sh");
+    expect(result.scriptUrl).toBe("https://github.com/CoderBak/anagram-plugin/releases/download/v0.4.0/install.sh");
     expect(result.command).toContain(`ANAGRAM_EXTENSION_ID='${chromeId}'`);
     expect(result.command).toContain("ANAGRAM_BROWSER='chrome'");
     expect(result.command).toContain("ANAGRAM_LANG='en'");
-    expect(result.command).toContain("ANAGRAM_RELEASE_URL='https://github.com/CoderBak/anagram/releases/download/v0.4.0'");
+    expect(result.command).toContain("ANAGRAM_RELEASE_URL='https://github.com/CoderBak/anagram-plugin/releases/download/v0.4.0'");
     expect(result.command).not.toContain("latest");
   });
   it("checks the installer against the digest it was built with before running it", () => {
@@ -59,7 +59,7 @@ describe("native installation command", () => {
     expect(result.platform).toBe("windows");
     expect(result.scriptUrl).toMatch(/v0\.4\.0\/install\.ps1$/);
     expect(result.command).toContain(`-ExtensionId '${chromeId}' -Browser 'chrome' -Language 'zh_CN'`);
-    expect(result.command).toContain("-ReleaseUrl 'https://github.com/CoderBak/anagram/releases/download/v0.4.0'");
+    expect(result.command).toContain("-ReleaseUrl 'https://github.com/CoderBak/anagram-plugin/releases/download/v0.4.0'");
     expect(result.command).not.toContain("curl");
   });
   it.each([

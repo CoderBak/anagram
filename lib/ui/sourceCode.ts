@@ -9,7 +9,7 @@
 import { browser } from "#imports";
 
 export function sourceCodeUrl(version: string): string {
-  return `https://github.com/CoderBak/anagram/tree/v${encodeURIComponent(version)}`;
+  return `https://github.com/CoderBak/anagram-plugin/tree/v${encodeURIComponent(version)}`;
 }
 
 /** Point the page's #sourceCode link at the running version's source. */

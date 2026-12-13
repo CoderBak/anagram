@@ -178,8 +178,8 @@ const INVISIBLES_RE =
 /** Un-rendered inline LaTeX ($\tau^{2}$): only spans that contain a command — "$5 and $10" stays. */
 const RAW_LATEX_RE = /\$[^$\n]*\\[A-Za-z]+[^$\n]*\$/g;
 
-/** Bump when the model form changes; caches from older rules must never match. */
-export const SCORING_NORMALIZATION_VERSION = "9";
+/** Bump when normalized text or verdict rules change so cached labels stay valid. */
+export const SCORING_NORMALIZATION_VERSION = "10";
 
 /** Closing punctuation that ends a word: not the ".5" of a number, not ":-)" in a sentence. */
 const CLOSING_RE = /[.,;:!?)]+(?=\s|$)/y;

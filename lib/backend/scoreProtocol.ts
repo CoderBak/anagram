@@ -1,6 +1,7 @@
 // Validate local component responses before results can become chips or cache entries.
 // A batch's own model identity records which configuration produced its verdicts.
 import * as v from "valibot";
+import { labeledCharacterBucket } from "../detectorFormat";
 import { BUCKET_COUNT, CONTRACT_VERSION } from "../contract";
 import type { ScoreBlock, ScoredBatch, ScoreResult, TokenCounts } from "../contract";
 
@@ -131,7 +132,12 @@ function toResult(r: v.InferOutput<typeof ResultSchema>): ScoreResult {
   if (r.lang) out.lang = r.lang;
   if (typeof r.lang_prob === "number") out.lang_prob = r.lang_prob;
   if (r.insufficient) out.insufficient = true;
-  if (r.documentFractionBasis) out.documentFractionBasis = r.documentFractionBasis;
+  if (r.documentFractionBasis) {
+    out.documentFractionBasis = r.documentFractionBasis;
+    // An older native host can return the correct character shares with its previous verdict.
+    if (r.probs.length === 3 && !r.degraded && !r.unsupported && !r.insufficient)
+      out.bucket = labeledCharacterBucket(r.probs, 1);
+  }
   if (r.preprocessing) out.preprocessing=r.preprocessing;
   if (r.sourceRanges) out.sourceRanges=r.sourceRanges;
   if (r.labeledChars) out.labeledChars=r.labeledChars;

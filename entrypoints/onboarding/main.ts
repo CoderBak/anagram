@@ -29,7 +29,7 @@ linkSourceCode();
 adoptBandColorRules();
 document.getElementById("version")!.textContent = `v${browser.runtime.getManifest().version}`;
 if (messageLocale() === "zh-CN") {
-  (document.getElementById("guide") as HTMLAnchorElement).href = "https://github.com/CoderBak/anagram/blob/dev/docs/user-guide.zh-CN.md";
+  (document.getElementById("guide") as HTMLAnchorElement).href = "https://github.com/CoderBak/anagram-plugin/blob/dev/docs/user-guide.zh-CN.md";
 }
 
 // Start with the first unfinished step. A reader can open either optional

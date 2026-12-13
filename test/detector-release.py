@@ -116,6 +116,16 @@ def fixture(day, label):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_weighted_verdict_boundaries(self):
+        from fitted_releases import labeled_character_bucket
+
+        for h, a, g, expected in (
+            (85, 12, 3, 0), (80, 20, 0, 0), (90, 0, 10, 0), (79, 21, 0, 1),
+            (0, 41, 59, 1), (0, 40, 60, 2), (20, 0, 80, 2),
+        ):
+            with self.subTest(counts=(h, a, g)):
+                self.assertEqual(labeled_character_bucket(np.array([h, a, g])), expected)
+
     def test_checkpoint_typography_with_pasted_controls(self):
         self.assertEqual(detector.normalize("\u001eA\u200b–B\u0085—\u0085C\u001f"), "A - B -- C")
         self.assertEqual([m.end() for m in detector.SENTENCE.finditer("A.\u0085B.\u001eC.")], [2, 5, 8])

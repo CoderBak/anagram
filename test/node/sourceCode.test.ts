@@ -10,7 +10,7 @@ const read = (...parts: string[]): string => readFileSync(join(ROOT, ...parts), 
 
 describe("the source code link", () => {
   it("points at the release tag of the running version", () => {
-    expect(sourceCodeUrl("0.7.0")).toBe("https://github.com/CoderBak/anagram/tree/v0.7.0");
+    expect(sourceCodeUrl("0.7.0")).toBe("https://github.com/CoderBak/anagram-plugin/tree/v0.7.0");
   });
 
   it.each([["options", "footer", "modelLine"], ["onboarding", "nav", "onbUserGuide"]])("sits in the %s page's links and is pointed at the source when the page starts", (page, tag, other) => {

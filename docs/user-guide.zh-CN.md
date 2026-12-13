@@ -11,8 +11,8 @@
 此版本尚待 Mac 真机验证；打包与验证
 步骤见[开发文档](DEVELOPMENT.md#safari)。
 
-使用 Chrome 137 或更高版本时，请下载 [Chrome 完整版 ZIP](https://github.com/CoderBak/anagram/releases/download/v0.13.1/anagram-chrome-0.13.1.zip)。
-如果选择[已签名的本地引擎](https://github.com/CoderBak/anagram/releases/tag/v0.12.0)，安装命令会自动下载所需文件。
+使用 Chrome 137 或更高版本时，请下载 [Chrome 完整版 ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-chrome-0.14.0.zip)。
+如果选择[已签名的本地引擎](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.14.0)，安装命令会自动下载所需文件。
 解压到一个准备长期保留的文件夹。打开 `chrome://extensions`，开启右上角的“开发者模式”，点击
 “加载已解压的扩展程序”，选择该文件夹。之后不要移动它，位置是插件 ID 的一部分。
 
@@ -51,7 +51,7 @@
 
 发行版提供本地引擎的安装命令。本地开发版禁用该命令。
 
-使用 Firefox 153 或更高版本（含 ESR）时，请下载 [Firefox 版 ZIP](https://github.com/CoderBak/anagram/releases/download/v0.13.1/anagram-firefox-0.13.1.zip)。Firefox 只有在 ESR、Developer Edition 和
+使用 Firefox 153 或更高版本（含 ESR）时，请下载 [Firefox 版 ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-firefox-0.14.0.zip)。Firefox 只有在 ESR、Developer Edition 和
 Nightly 中、并在 `about:config` 里把 `xpinstall.signatures.required` 设为 false 时，才会长期
 保留未签名的附加组件；其他版本可在 `about:debugging` 中临时加载，重启 Firefox 后失效。
 
@@ -64,7 +64,7 @@ Google Play 图书、Libby 和 VitalSource Bookshelf 在来自
 另一个地址的框架中显示书籍，开关会同时申请这两个地址；用旧版本授权过的阅读器会显示为
 关闭，重新打开一次开关即可。
 
-- 绿点表示检测器将段落判为人工撰写，其他已评分的段落保留数字标签。悬停或轻触任一标记即可同时查看检测结果和人工撰写、AI 辅助、AI 生成的文字占比。分数为 AI 生成占比加上 AI 辅助占比的一半。在包含不同类别的段落中，彩色下划线会标出对应句子的类别。
+- 绿点表示检测器将段落判为人工撰写，其他已评分的段落保留数字标签。悬停或轻触任一标记即可同时查看检测结果和人工撰写、AI 辅助、AI 生成的文字占比。分数为 AI 生成占比加上 AI 辅助占比的一半。使用 11 月 28 日的模型时，分数不超过 10% 判为人工撰写，达到 80% 判为 AI 生成，两者之间判为 AI 辅助。在包含不同类别的段落中，彩色下划线会标出对应句子的类别。
 - 按 Tab 键可聚焦段落标记，用上下方向键切换标记，按 Enter 或空格查看判定，按 Esc 返回标记。
 - 当前版本分析至少 50 个词的英文正文。同一作者的相邻短段落可合并分析。
 - 在**设置 → 段落标记**中，可选择仅标记 AI 生成段落，或同时标记 AI 辅助段落。

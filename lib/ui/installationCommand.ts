@@ -26,7 +26,7 @@ export function installationCommand(os: string, browser: "chrome" | "firefox" | 
   // Only an alternate revision needs to travel with the version-pinned installer.
   const manifest = detector && detector.revision !== defaultRelease.revision ? btoa(JSON.stringify(detector)) : "";
   const shellQuote = (value: string): string => "'" + value.replaceAll("'", "'\\''") + "'";
-  const release = `https://github.com/CoderBak/anagram/releases/download/v${version}`;
+  const release = `https://github.com/CoderBak/anagram-plugin/releases/download/v${version}`;
   if (os === "mac" || os === "linux") {
     const scriptUrl = `${release}/install.sh`;
     // macOS has shasum, Linux's coreutils sha256sum; both check a "<digest>  <file>" line.

@@ -83,7 +83,7 @@ if __name__ == "__main__":
     if arguments.check_native_pin:
         pin = json.loads((Path(__file__).resolve().parents[1] / "native-release.json").read_text())
         for ext, expected in pin["installers"].items():
-            url = f"https://github.com/CoderBak/anagram/releases/download/v{pin['version']}/install.{ext}"
+            url = f"https://github.com/CoderBak/anagram-plugin/releases/download/v{pin['version']}/install.{ext}"
             with urlopen(url, timeout=30) as response:
                 if hashlib.file_digest(response, "sha256").hexdigest() != expected:
                     raise ValueError(f"Installer checksum mismatch at {url}")

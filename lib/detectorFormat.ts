@@ -16,11 +16,13 @@ export interface DetectorMeta {
   stride: number;
   min_words: number;
 }
-/** Applies the published verdict thresholds to counts or length-weighted shares. */
+/** HF inference.py at 14777ab. Ten times the weighted AI count keeps both
+ * inclusive thresholds exact. Combined readings can have fractional weights. */
 export function labeledCharacterBucket(shares: readonly number[], total: number): number {
+  const scaledAI = 5 * shares[1]! + 10 * shares[2]!;
   const tolerance = 32 * Number.EPSILON * total;
-  if (10 * shares[0]! >= 9 * total - tolerance) return 0;
-  return 5 * (2 * shares[2]! + shares[1]!) >= 8 * total - tolerance ? 2 : 1;
+  if (scaledAI <= total + tolerance) return 0;
+  return scaledAI >= 8 * total - tolerance ? 2 : 1;
 }
 
 export interface Crf {

@@ -7,7 +7,7 @@ umask 077
 
 UV_VERSION="0.11.18"
 PYTHON_VERSION="${ANAGRAM_PYTHON:-3.12.13}"
-RELEASE_URL="${ANAGRAM_RELEASE_URL:-https://github.com/CoderBak/anagram/releases/latest/download}"
+RELEASE_URL="${ANAGRAM_RELEASE_URL:-https://github.com/CoderBak/anagram-plugin/releases/latest/download}"
 MARKER=".anagram-home"
 BROWSER="${ANAGRAM_BROWSER:-}"
 EXTENSION_ID="${ANAGRAM_EXTENSION_ID:-}"
@@ -872,7 +872,7 @@ import re
 import sys
 import tempfile
 
-SIGNER = "https://github.com/CoderBak/anagram/.github/workflows/release.yml@refs/tags/v"
+SIGNER = "https://github.com/CoderBak/anagram-plugin/.github/workflows/release.yml@refs/tags/v"
 ISSUER = "https://token.actions.githubusercontent.com"
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 

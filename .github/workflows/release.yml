@@ -43,7 +43,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: node scripts/release.mjs
+      - name: Check the release version and build the signed inputs
+        run: |
+          node scripts/bump.mjs --check
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./native-release.json').version")"
+          node scripts/notices.mjs --check
+          node scripts/release.mjs
+          npm run source-bundle
+          (cd dist && sha256sum anagram-source-*.zip > "anagram-source-${GITHUB_REF_NAME#v}.zip.sha256")
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
@@ -54,7 +62,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/sigstore"
           "$RUNNER_TEMP/sigstore/bin/python" -m pip install --quiet --require-hashes --no-deps --only-binary :all: -r installer/sigstore.txt
-          ( cd dist && "$RUNNER_TEMP/sigstore/bin/python" -m sigstore sign anagram.tar.gz anagram.zip install.sh install.ps1 anagram-chrome-*.zip anagram-firefox-*.zip )
+          ( cd dist && "$RUNNER_TEMP/sigstore/bin/python" -m sigstore sign anagram.tar.gz anagram.zip install.sh install.ps1 anagram-chrome-*.zip anagram-firefox-*.zip anagram-source-*.zip )
           "$RUNNER_TEMP/sigstore/bin/python" - "${GITHUB_REF_NAME#v}" <<'PY'
           import sys
           sys.path.insert(0, "installer")
@@ -82,8 +90,11 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           body_path: ${{ runner.temp }}/release-notes.md
+          draft: true
           files: |
             dist/*.sigstore.json
+            dist/anagram-source-*.zip
+            dist/anagram-source-*.zip.sha256
             dist/anagram.tar.gz
             dist/anagram.tar.gz.sha256
             dist/anagram.zip

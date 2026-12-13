@@ -56,7 +56,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: native component test dependencies (no model runtimes)
-        run: python -m pip install 'numpy>=1.26' 'pydantic>=2' emoji filelock psutil 'huggingface_hub==1.31.0' 'tokenizers==0.23.2'
+        run: python -m pip install 'numpy>=1.26' 'pydantic>=2' emoji filelock psutil 'huggingface_hub==1.31.0' 'tokenizers==0.23.2' 'markdown-it-py==4.2.0' 'mwparserfromhell==0.7.2' 'regex==2026.12.2'
       - name: isolated native registration safety (no real browser registration)
         run: python test/native_registration.py
       - name: native browser setup (EN/ZH, isolated profiles, real stdio)
@@ -176,7 +176,7 @@ jobs:
           echo "PUBLIC_TEST_DIR=$root" >> "$GITHUB_ENV"
           version=$(node -p "require('./package.json').version")
           archive="anagram-chrome-$version.zip"
-          url="https://github.com/CoderBak/anagram/releases/download/v$version"
+          url="https://github.com/CoderBak/anagram-plugin/releases/download/v$version"
           for file in "$archive" "$archive.sigstore.json"; do
             curl --fail --silent --show-error --location --retry 2 "$url/$file" -o "$root/$file"
           done

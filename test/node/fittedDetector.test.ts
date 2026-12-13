@@ -52,6 +52,8 @@ describe("November 28 fitted releases, upstream 3c1c990", () => {
   it("recognizes both runtime-suffixed browser versions and the native host", () => {
     for (const ver of [
       "revision-crf4-fit040-wasm",
+      "revision-crf4-fit040-weighted-wasm",
+      "revision-ort-cpu-fit040-weighted",
       "revision-crf4-fit040-webgpu",
       "revision-ort-cpu-fit040",
     ])

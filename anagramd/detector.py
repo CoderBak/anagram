@@ -9,6 +9,7 @@ import threading
 import time
 import unicodedata
 
+from fitted_releases import FITTED_RELEASES, labeled_character_bucket
 from inference_passes import PassQueue
 
 SOURCE = "CoderBak/anagram-detectors"
@@ -183,13 +184,12 @@ class Detector:
 
         plain_tree(root)
         self.pin, self.lid = pin, lid
-        from fitted_releases import FITTED_RELEASES
         self.fitted = pin["release"] in FITTED_RELEASES
         self.meta = json.loads((root / "model.json").read_text())
         self.crf = json.loads((root / "crf.json").read_text())
         check_metadata(self.meta, self.crf, pin)
         self.max_length = self.meta["window"] + 2
-        self.version = pin["revision"] + ("-ort-cpu-fit040" if self.fitted else "-ort-cpu-crf3")
+        self.version = pin["revision"] + ("-ort-cpu-fit040-weighted" if self.fitted else "-ort-cpu-crf3")
         self.tokenizer = Tokenizer.from_file(str(root / "tokenizer/tokenizer.json"))
         cfg = json.loads((root / "backbone/config.json").read_text())
         architecture = self.meta.get("architecture", "modernbert")
@@ -334,8 +334,7 @@ class Detector:
         labels = path[owner if all_chars else owner[solid]]
         counts = np.bincount(labels, minlength=3)
         shares = counts / max(1, len(labels))
-        h, a, g = counts
-        bucket = (0 if 10*h >= 9*len(labels) else 2 if 5*(2*g+a) >= 8*len(labels) else 1) if all_chars else int(shares.argmax())
+        bucket = labeled_character_bucket(counts) if all_chars else int(shares.argmax())
         result = dict(
             **({"documentFractionBasis": "all_labeled_characters"} if all_chars else {}),
             sentenceLabels=[int(path[a]) for a in visible_starts],

@@ -192,7 +192,7 @@ try {
     # Stay in this process so the installer can validate and borrow the actual
     # locked FileStream. A flag/environment variable never bypasses its lock.
     $pinned = @{}
-    if ($Release) { $pinned.ReleaseUrl = "https://github.com/CoderBak/anagram/releases/download/v$Release" }
+    if ($Release) { $pinned.ReleaseUrl = "https://github.com/CoderBak/anagram-plugin/releases/download/v$Release" }
     & $installer -ComponentHome $ComponentHome -Browser $plan.browser -ExtensionId $plan.extension_id -Language $plan.language -MaintenanceLock $homeLock @pinned
   } else {
     if ($resuming) {

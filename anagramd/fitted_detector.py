@@ -1,6 +1,7 @@
 """Inference adapter for the 0.4.0 prose filter shipped on the two November 28 branches."""
 
 from fitted_language import document_language
+from fitted_releases import labeled_character_bucket
 from anagram_filter import Policy, Preprocessor
 from training_input import source_view, training_passages
 
@@ -83,11 +84,10 @@ def score(raw, run, lid):
         mask = int(evidence[a])
         if mask in (1, 2, 4):
             ranges.append([edges[a], edges[b], mask.bit_length() - 1])
-    h, a, g = map(int, counts)
-    total = h + a + g
+    total = int(counts.sum())
     probs = (counts / total).tolist()
     return dict(
-        bucket=0 if 10 * h >= 9 * total else 2 if 5 * (2 * g + a) >= 8 * total else 1,
+        bucket=labeled_character_bucket(counts),
         probs=probs,
         score=probs[2] + probs[1] / 2,
         tokens=tokens,

@@ -408,7 +408,7 @@ export function render() {
     "# Third-party notices",
     "",
     "Anagram is free software under the GNU Affero General Public License v3.0 or later",
-    "(LICENSE, beside this file). Its source is at https://github.com/CoderBak/anagram.",
+    "(LICENSE, beside this file). Its source is at https://github.com/CoderBak/anagram-plugin.",
     "",
     "Anagram ships, bundles or adapts the third-party work below, and each keeps its own licence.",
     "Every entry names the project, the version or commit Anagram uses, its licence and",

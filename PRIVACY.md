@@ -181,6 +181,6 @@ The local uninstaller checks its file records and model hashes, including checkp
 
 ## Contact
 
-Open an issue at <https://github.com/CoderBak/anagram/issues>.
+Open an issue at <https://github.com/CoderBak/anagram-plugin/issues>.
 
 Opening setup for a new engine or checking for detector updates contacts Hugging Face for release names, commits and file metadata. Selecting a release downloads its verified model files. These requests carry no reading text, page addresses or reading history.

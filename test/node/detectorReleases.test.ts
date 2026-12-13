@@ -47,6 +47,25 @@ describe("dated detector releases", () => {
     expect(labeledCharacterBucket([0, 4, 6], 10)).toBe(2);
   });
 
+  it.each([
+    [85, 12, 3, 0], [80, 20, 0, 0], [90, 0, 10, 0], [79, 21, 0, 1],
+    [0, 41, 59, 1], [0, 40, 60, 2], [20, 0, 80, 2],
+  ])("uses the weighted AI share for %i human, %i assisted and %i generated characters", (h, a, g, expected) => {
+    const counts = [h, a, g];
+    expect(labeledCharacterBucket(counts, 100)).toBe(expected);
+    const parts = counts.map((labeledChars, bucket) => ({
+      chars: 200,
+      result: {
+        id: String(bucket), bucket, labeledChars, score: bucket / 2,
+        probs: counts.map((_, i) => Number(i === bucket)),
+        documentFractionBasis: "all_labeled_characters" as const,
+      },
+    }));
+    const summary = meanVerdict("paste", parts)!;
+    expect(summary.bucket).toBe(expected);
+    expect(summary.score).toBeCloseTo((g + a / 2) / 100);
+  });
+
   it("rejects a non-finite head output before assigning sentence labels", async () => {
     const input = { clsId: 0, sepId: 1, encodeWithOffsets: () => ({ ids: [2], offsets: [[0, 1] as [number, number]] }) };
     const run = async () => ({ token: Float32Array.of(NaN), segment: new Float32Array(15), mixed: new Float32Array(2) });

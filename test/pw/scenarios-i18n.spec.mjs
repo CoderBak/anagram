@@ -67,7 +67,7 @@ test.describe("a zh-CN browser", () => {
       })), { message: `${zh} (options)` })
       .toEqual({
         lang: "zh-CN", engine: "本地引擎", componentStatus: "就绪", update: true, marks: "下划线", flagged: "仅存疑",
-        fabricatedCommand: false, source: "源代码（AGPL-3.0）", sourceHref: `https://github.com/CoderBak/anagram/tree/v${EXTENSION_VERSION}`,
+        fabricatedCommand: false, source: "源代码（AGPL-3.0）", sourceHref: `https://github.com/CoderBak/anagram-plugin/tree/v${EXTENSION_VERSION}`,
       });
     await opts.close();
     nativeHost.setState({ component: current });

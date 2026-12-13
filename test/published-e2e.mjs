@@ -100,7 +100,7 @@ try {
     const command = await setup.locator("#install-cmd").innerText();
     const { version } = JSON.parse(await readFile(new URL("../native-release.json", import.meta.url), "utf8"));
     const digest = createHash("sha256").update(await readFile(join(original, "installer-source", "install.sh"))).digest("hex");
-    assert.ok(command.includes(`https://github.com/CoderBak/anagram/releases/download/v${version}/install.sh`) && command.includes(digest));
+    assert.ok(command.includes(`https://github.com/CoderBak/anagram-plugin/releases/download/v${version}/install.sh`) && command.includes(digest));
     assert.ok(command.includes(`ANAGRAM_EXTENSION_ID='${new URL(setup.url()).hostname}'`));
     await writeFile(join(root, "setup-command"), command + "\n", { flag: "wx", mode: 0o600 });
   } else {

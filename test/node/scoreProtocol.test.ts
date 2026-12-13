@@ -6,6 +6,16 @@ const MODEL = { id: "editlens_roberta-large", ver: "sha-abc", calibration: "buck
 const HEALTH = { ok: true, contract: "3.0", model: MODEL, n_buckets: 4, buckets: ["a", "b", "c", "d"], max_tokens: 512, device: "mps" };
 const good = (id: string) => ({ id, bucket: 3, probs: [0.01, 0.02, 0.07, 0.9], score: 0.95, tokens: 80, truncated: false, lang: "en", lang_prob: 0.99 });
 
+it("uses the current document rule for earlier native hosts and preserves sentence labels", () => {
+  const model = { id: "2026-11-28-400m-ettin_research", ver: "revision-ort-cpu-crf3", calibration: "anagram-detector/1" };
+  const result = { id: "p", bucket: 1, probs: [0.85, 0.12, 0.03], score: 0.09, sentenceLabels: [0, 1, 2] };
+  const parse = (extra: object) => parseScoreResponse(
+    { v: "3.0", model, results: [{ ...result, ...extra }] }, [{ id: "p", text: "First. Second. Third." }],
+  ).results[0];
+  expect(parse({ documentFractionBasis: "all_labeled_characters" })).toMatchObject({ ...result, bucket: 0 });
+  expect(parse({})).toMatchObject(result);
+});
+
 describe("parseHealth", () => {
   it("accepts component health and strips unknown fields", () => {
     const parsed = parseHealth({...HEALTH, extra:1});

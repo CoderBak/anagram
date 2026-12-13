@@ -12,8 +12,8 @@ requires a compatible GPU and never falls back to CPU inference. Open local PDFs
 reader's file picker. This version is awaiting real-Mac verification; see
 [Development](DEVELOPMENT.md#safari) for packaging and verification steps.
 
-For Chrome 137 or later, download [the full Chrome ZIP](https://github.com/CoderBak/anagram/releases/download/v0.13.1/anagram-chrome-0.13.1.zip).
-The installation command in setup downloads the optional [signed local engine](https://github.com/CoderBak/anagram/releases/tag/v0.12.0) if you select it.
+For Chrome 137 or later, download [the full Chrome ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-chrome-0.14.0.zip).
+The installation command in setup downloads the optional [signed local engine](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.14.0) if you select it.
 Extract the ZIP to a folder you will keep. Open `chrome://extensions`, turn on **Developer mode** (top
 right), click **Load unpacked** and pick that folder. Do not move the folder
 later; its location is part of the extension's identity.
@@ -63,7 +63,7 @@ beside Retry.
 
 The installer command is available in release builds. Local development builds disable it.
 
-For Firefox 153 or later, including ESR, download the [Firefox ZIP](https://github.com/CoderBak/anagram/releases/download/v0.13.1/anagram-firefox-0.13.1.zip). Firefox keeps an
+For Firefox 153 or later, including ESR, download the [Firefox ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-firefox-0.14.0.zip). Firefox keeps an
 unsigned add-on only in ESR, Developer Edition and Nightly with
 `xpinstall.signatures.required` set to false in `about:config`; elsewhere, `about:debugging`
 loads it until Firefox restarts.
@@ -79,7 +79,7 @@ Google Play Books, Libby and VitalSource Bookshelf show the book
 in a frame from a second address, and the switch asks for both; a reader granted with an
 older version shows as off until you switch it on again.
 
-- A green dot means the detector rated the passage human-written. Other scored passages keep their numbered chip. Hover or tap either mark to see the verdict alongside the human, AI-assisted and AI-generated shares. The score adds the AI-generated share and half the AI-assisted share. On mixed passages, the colored underlines show which sentences received each rating. Tab to a mark, use the up and down arrows to move between marks, and press Enter or Space to open a verdict. Escape returns to the mark.
+- A green dot means the detector rated the passage human-written. Other scored passages keep their numbered chip. Hover or tap either mark to see the verdict alongside the human, AI-assisted and AI-generated shares. The score adds the AI-generated share and half the AI-assisted share. For the November 28 models, a score of 10% or less is Human. A score of 80% or more is AI-generated. Scores between those thresholds are AI-assisted. On mixed passages, the colored underlines show which sentences received each rating. Tab to a mark, use the up and down arrows to move between marks, and press Enter or Space to open a verdict. Escape returns to the mark.
 - The current release assesses English prose with at least 50 words. Anagram groups short neighboring paragraphs from the same voice when possible.
 - Under **Settings → Paragraph marks**, choose whether to flag AI-generated paragraphs alone or include AI-assisted paragraphs.
 

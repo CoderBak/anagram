@@ -26,7 +26,7 @@ FIREFOX_ID = "anagram@coderbak.dev"
 INVENTORY = "native-registration.json"
 OWNER = ".native-component.json"
 UNINSTALLING = ".native-uninstall.json"
-RELEASES = "https://github.com/CoderBak/anagram/releases"
+RELEASES = "https://github.com/CoderBak/anagram-plugin/releases"
 RELEASE_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 
