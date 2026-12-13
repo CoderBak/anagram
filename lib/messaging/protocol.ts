@@ -159,9 +159,8 @@ export interface ScoreBatchReply {
 export interface BackendStatus {
   /** Last explicit Retry in this worker. Passive status checks do not change it. */
   retryAt?: number;
-  /** Idle is reachable and wakes for scoring; health checks alone never load it. Loading
-   *  (the in-browser engine only; the local engine says "not ready") is reachable too: what
-   *  is sent waits for the model. */
+  /** Idle wakes for scoring. A loading engine accepts work and waits for its model.
+   *  A host that instead reports not_ready is down until its next health check. */
   active: "server" | "idle" | "loading" | "down";
   /** The local engine's model when up; null when down. */
   model: ModelInfo | null;

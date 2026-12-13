@@ -7,6 +7,12 @@ beside it; replies correlate by request id.
 """
 from __future__ import annotations
 
+import sys
+
+# Even a standard library import can add an untracked .pyc to the private
+# runtime after installation. Uninstall must preserve any untracked files.
+sys.dont_write_bytecode = True
+
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -15,11 +21,9 @@ import os
 from pathlib import Path
 import re
 import struct
-import sys
 import threading
 import time
 
-sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 #: Operations whose request carries a page's text: their failures are logged without it.

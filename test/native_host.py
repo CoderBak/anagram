@@ -366,6 +366,13 @@ class FramingTests(unittest.TestCase):
                 self.assertTrue(not framing or framing == [len(answered) - 1])
                 self.assertNotIn(secret, result.get("logs", ""))
 
+    def test_host_startup_does_not_leave_untracked_bytecode(self):
+        # Use an empty cache so an already compiled standard library cannot hide a write.
+        with tempfile.TemporaryDirectory() as cache:
+            subprocess.run([sys.executable, "-I", "-X", f"pycache_prefix={cache}",
+                            str(DAEMON / "native_host.py"), "--help"], capture_output=True, check=True)
+            self.assertFalse(list(Path(cache).glob("**/concurrent/futures/thread.*.pyc")))
+
     def test_host_import_does_not_import_model_libraries(self):
         code = "import sys;sys.path.insert(0,sys.argv[1]);import native_host;print([n for n in ('torch','transformers','onnxruntime') if n in sys.modules])"
         result = subprocess.run([sys.executable, "-I", "-c", code, str(DAEMON)], capture_output=True, text=True, check=True)
@@ -698,6 +705,8 @@ class LifecycleTests(unittest.TestCase):
         (self.home / "venv/bin/python").symlink_to(sys.executable)
         component = self.make()
         env = {**os.environ, "HOME": str(self.temp.name)}
+        # The maintenance script prefers this override to its own temporary installation.
+        env.pop("ANAGRAM_HOME", None)
         busy = subprocess.run([str(command), "update"], env=env, capture_output=True, text=True)
         self.assertNotEqual(busy.returncode, 0)
         self.assertIn("Another browser", busy.stderr)

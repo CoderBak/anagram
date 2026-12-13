@@ -832,8 +832,8 @@
     "description": "Engine panel on the setup page and in Settings: the engine died several times in a row while scoring and is no longer restarted automatically."
   },
   "componentInUse": {
-    "message": "In use by another browser",
-    "description": "Engine state: another browser profile owns the engine."
+    "message": "Waiting for setup or another browser to finish…",
+    "description": "The installer or another browser can hold the local engine lock. The extension checks again automatically."
   },
   "componentNeedsModels": {
     "message": "Model files needed",

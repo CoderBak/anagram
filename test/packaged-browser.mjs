@@ -36,7 +36,7 @@ try {
   const oldVersion = await oldWorker.evaluate(() => chrome.runtime.getManifest().version);
   const config = await presetConfig("daily");
   await oldWorker.evaluate(statsConfig => chrome.storage.local.set({statsConfig, engine: "inbrowser"}), config);
-  await seedStats(oldWorker, statsRecords(), 3);
+  await seedStats(oldWorker, statsRecords());
   await context.close();
 
   await rm(extension, {recursive: true});
@@ -57,7 +57,7 @@ try {
   console.log(`PASS packaged Chrome ${oldVersion} → ${version}, preserved settings, reading history and extension identity`);
 
   await page.goto(`chrome-extension://${id}/options.html#engine`);
-  await expect(page.locator(".detector-name")).toHaveAttribute("href", `https://huggingface.co/${pin.repository}/tree/${pin.revision}`);
+  await expect(page.locator("#detectorPicker .detector-name")).toHaveAttribute("href", `https://huggingface.co/${pin.repository}/tree/${pin.revision}`);
   const request = op => page.evaluate(op => chrome.runtime.sendMessage({action: "anagram.nativeRequest", op, payload: {}}), op);
   await request("models.download");
   const requests = () => server.requests.filter(r => r.path.startsWith(`/${pin.repository}/resolve/${pin.revision}/`)).length;

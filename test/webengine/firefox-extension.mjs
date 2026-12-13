@@ -14,9 +14,9 @@
 //     runtime.connectNative is there once granted, with no reload, and reaches no host (none is
 //     registered by that name). On macOS Firefox looks for hosts in the real Application
 //     Support folder, whatever HOME says: where a real registration is there, the pick is skipped;
-//   - a device with no choice: the background page hosts the engine's worker,
-//     which the setup page started downloading at install, and which answers the contract after
-//     Cancel; a device with a choice downloads nothing before a pick.
+//   - a device with one engine: the pinned model downloads automatically, while a live
+//     catalog with multiple models waits for a click. The background page's worker
+//     answers the contract after Cancel. A choice of engines waits for a pick.
 import { launch } from "puppeteer-core";
 import { DOWNLOAD_BYTES } from "./model-server.mjs";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -127,7 +127,7 @@ await withFirefox(deviceBuild("linux-cpu", DEVICES["linux-cpu"], { browser: "fir
 // ---- the in-browser engine -----------------------------------------------------------------------
 
 {
-  // A device with no choice: the setup page starts the download at install.
+  // The in-browser engine is the only one offered on this device.
   let auto = deviceBuild("linux-nvidia", DEVICES["linux-nvidia"], { browser: "firefox" });
   const home = mkdtempSync(join(tmpdir(), "anagram-ff-shipped-"));
   if (HF) {
@@ -143,8 +143,18 @@ await withFirefox(deviceBuild("linux-cpu", DEVICES["linux-cpu"], { browser: "fir
   await withFirefox(auto, async (open) => {
     const page = await open("options.html");
     const request = (op, payload = {}) => page.evaluate(([op, payload]) => browser.runtime.sendMessage({ action: "anagram.nativeRequest", op, payload }), [op, payload]);
+    if (HF) {
+      const start = await until(async () => (await engineOf(page)) === "inbrowser" ? "auto"
+        : (await shown(page, "#engine-pick-inbrowser:enabled")) ? "pick" : null);
+      if (start === "pick") {
+        const models = await page.evaluate(() => document.querySelector(".setup-model select")?.options.length ?? 0);
+        check("a choice of models waits for a click before starting the recommended download",
+          models > 1 && !(await shown(page, "#engine-pick-native")) && (await engineOf(page)) === null, models);
+        await page.click("#engine-pick-inbrowser");
+      }
+    }
     const reply = await until(async () => { const r = await request("status"); return r?.ok && ["running", "failed"].includes(r.data?.download?.status) ? r : null; }, 30000, 500);
-    check("a device with no choice: installing started the model's download in the background page's worker",
+    check(HF ? "the background page's worker starts the selected download" : "the single model starts downloading automatically at install",
       reply?.data?.home === "opfs:anagram-engine" && (await engineOf(page)) === "inbrowser", JSON.stringify(reply).slice(0, 400));
     if (HF) {
       const granted = await page.evaluate(() => browser.permissions.getAll());

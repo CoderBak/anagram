@@ -23,7 +23,7 @@ const error = (code: string, message: string, status = 400): NativeReply => ({v:
 export async function handleNativePageMessage(
   message: unknown,
   sender: {id?:string;url?:string;frameId?:number},
-  controls: {invalidate():void; clear():Promise<void>},
+  controls: {invalidate():void; componentReady():void; clear():Promise<void>},
 ): Promise<NativeReply | {ok:boolean;error?:string} | undefined> {
   if (!isRecord(message) || (message.action !== NATIVE_MESSAGE && message.action !== NATIVE_UNINSTALL)) return undefined;
   if (!trustedNativePage(sender, browser.runtime.id, browser.runtime.getURL("/"))) return error("forbidden", "Only Anagram setup and settings can manage the local component",403);
@@ -51,6 +51,7 @@ export async function handleNativePageMessage(
     }
     if (reply.ok) {
       const snapshot = parseComponent(reply.data);
+      if (snapshot?.state === "ready" || snapshot?.state === "idle") controls.componentReady();
       if (snapshot?.operation?.status === "completed") {
         if (snapshot.operation.name === "uninstall") uninstallReceipt = snapshot.operation.receipt;
         if (snapshot.operation.name === "update") {

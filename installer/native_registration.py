@@ -579,7 +579,8 @@ def removal_files(home):
     # Remove empty directories that the native runtime creates on first use.
     for name in ("cache/tmp", "cache/torch", "cache/torch/inductor", "cache/torch/extensions",
                  "cache/triton", "cache/cuda", "cache/matplotlib", "cache/numba",
-                 "hf/hub", "hf/datasets", "hf/assets", "native/chrome", "native/firefox"):
+                 "hf/hub", "hf/datasets", "hf/assets", "hf/transformers",
+                 "native/chrome", "native/firefox"):
         files[name] = "dir"
     # The original digests cover the private runtime. Downloads have their own
     # release-pinned digests and can be removed even after a model switch.
@@ -1176,6 +1177,12 @@ def main():
         elif args.operation == "stage-files":
             if args.output is None:
                 raise ValueError("A staged receipt needs an output path")
+            if any(name == "python" for name, _ in args.tree):
+                # Python reads the virtual environment's .pth files with this codec.
+                # Load it before taking the receipt, even on local installs that skip
+                # the verifier's virtual environment. Otherwise its .pyc is untracked.
+                import codecs
+                codecs.lookup("utf-8-sig")
             files = staged_payload(args.home, args.tree, args.file, args.include_files)
             safe_path(args.output, args.output.parent)
             with args.output.open("xb") as output:

@@ -17,10 +17,12 @@ const snapshot = (patch: Partial<ComponentSnapshot> = {}): ComponentSnapshot => 
 });
 
 describe("native component UI lifecycle", () => {
-  it("distinguishes an occupied native host from a missing installation", () => {
-    expect(componentConnectionLabel({ kind: "rejected", code: "busy" })).toBe("In use by another browser");
+  it("allows for both setup and another browser when the local engine is busy", () => {
+    const waiting = "Waiting for setup or another browser to finish…";
+    expect(componentConnectionLabel({ kind: "rejected", code: "busy" })).toBe(waiting);
+    expect(componentConnectionLabel({ kind: "rejected", code: "busy", message: "Anagram installation is in progress" })).toBe(waiting);
     expect(componentConnectionLabel({ kind: "unavailable" })).toBe("Not installed");
-    expect(componentStateLabel(snapshot({ state: "error", error: { code: "busy", message: "legacy daemon" } }))).toBe("In use by another browser");
+    expect(componentStateLabel(snapshot({ state: "error", error: { code: "busy", message: "legacy daemon" } }))).toBe(waiting);
   });
   it("is ready only with a loaded or idle-but-selected runtime, never on a completed download alone", () => {
     expect(componentReady(snapshot({ state: "ready" }))).toBe(false);

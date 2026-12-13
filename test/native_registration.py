@@ -344,6 +344,22 @@ class RegistrationTests(unittest.TestCase):
                     self.assertTrue((self.home / reg.OWNER).is_file())
                     self.assertTrue((self.home / 'app/native_host.py').is_file())
 
+    @unittest.skipIf(os.name == 'nt', 'Windows stages Python with bytecode disabled')
+    def test_python_receipt_covers_first_virtual_environment_start(self):
+        # A local archive skips the signature verifier and its virtual environment.
+        # Model the first .pth load after the private Python tree is inventoried.
+        tree, packages, receipt = (self.user / name for name in ('python', 'packages', 'files.json'))
+        tree.mkdir()
+        packages.mkdir()
+        (packages / '_virtualenv.pth').write_text('# fixture\n')
+        python = [sys.executable, '-I', '-S', '-X', f'pycache_prefix={tree}']
+        subprocess.run([*python, SOURCE, 'stage-files', '--home', self.home, '--tree', 'python', tree,
+                        '--output', receipt], check=True, capture_output=True)
+        files = reg.read_stage(self.home, receipt)
+        subprocess.run([*python, '-c', 'import site, sys; site.addsitedir(sys.argv[1])', packages], check=True)
+        self.assertEqual([p.name for p in tree.rglob('*.pyc')
+                          if p.relative_to(self.user).as_posix() not in files], [])
+
     def test_prepared_receipt_does_not_claim_files_added_after_staging(self):
         stage = self.user / 'staged'
         stage.mkdir()
@@ -427,6 +443,18 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual(args[args.index('-File') + 1], str(worker))
         self.assertEqual(args[args.index('-ComponentHome') + 1], str(self.home))
         self.assertTrue((self.home / reg.OWNER).is_file())
+
+    @unittest.skipIf(os.name == 'nt', 'Windows removal runs in the worker exercised by windows-uninstall.ps1')
+    def test_uninstall_removes_only_empty_runtime_caches(self):
+        self.register(platform=sys.platform, record=True)
+        empty = self.home / 'hf/transformers'
+        empty.mkdir(parents=True)
+        personal = self.home / 'hf/assets/notes.txt'
+        personal.parent.mkdir()
+        personal.write_text('keep')
+        with patch.object(reg.Path, 'home', return_value=self.user): reg.uninstall(self.home)
+        self.assertFalse(empty.exists())
+        self.assertEqual(personal.read_text(), 'keep')
 
     @unittest.skipIf(os.name == 'nt', 'Windows removal runs in the worker exercised by windows-uninstall.ps1')
     def test_posix_uninstall_removes_only_owned_home_and_manifest(self):

@@ -21,6 +21,13 @@ export class NativeScoreClient implements ScoreClient {
   constructor(private readonly request: Request = (op, payload, signal) => engineTransport().request(op, payload, signal)) {}
   /** The runtime changed: work in flight belongs to the old one, and health must be read again. */
   invalidate(): void { this.generation++; this.disconnected(); }
+  /** Setup can see Ready before the startup health check's backoff expires.
+   *  Let the next caller check health immediately, keeping in-flight scores and crash limits. */
+  componentReady(): void {
+    const { server } = this.current;
+    if (server.code === "not_ready" || server.code === "native_unavailable" || server.code === "engine_loading")
+      this.current = {...this.current, server:{...server, checkedAt:0}};
+  }
   /** The port closed. Every request on it was refused, so none can answer late and no
    *  identity changed: only health is unknown until it is read again. */
   disconnected(): void { this.current = {...this.current, active:"down", model:null,
@@ -67,9 +74,8 @@ export class NativeScoreClient implements ScoreClient {
               outdated:componentIsBehind(h.app_version,nativeRelease.version)}};
         } else {
           // Idle is unload-for-memory, not an explicit stop. Preserve known provenance;
-          // a subsequent score is allowed to wake the engine, health never wakes it. The
-          // in-browser engine loading its model is reachable the same way: what it is sent
-          // waits for the model. (The local engine says "not ready" while it loads: down.)
+          // a subsequent score is allowed to wake the engine, health never wakes it.
+          // Both engines can report engine_loading when they will wait for the model.
           const code = reply.error?.code;
           const active = code === "engine_idle" ? "idle" : code === "engine_loading" ? "loading" : "down";
           this.current = {active,model:active === "down" ? null : this.current.model,

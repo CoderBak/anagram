@@ -87,7 +87,14 @@ export const EMBEDDING_BYTES_FP16 = EMBEDDING_BYTES / 2;
 const MODEL_FILE = "model.onnx";
 export const WASM_ID = "wasm:fp32";
 
-export interface OrtTensor { data: ArrayLike<number> | BigInt64Array; dims: readonly number[]; dispose?(): void }
+type TensorData = ArrayLike<number> | BigInt64Array;
+export interface OrtTensor {
+  data: TensorData;
+  dims: readonly number[];
+  location?: string;
+  getData(): Promise<TensorData>;
+  dispose?(): void;
+}
 export interface OrtSession {
   run(feeds: Record<string, OrtTensor>): Promise<Record<string, OrtTensor>>;
   release(): Promise<void>;
@@ -234,29 +241,42 @@ export class Session implements Backend {
     const ort = await loadRuntime(assets);
     ort.env.wasm.numThreads = wasmThreads();
     const start = performance.now();
-    const providers = candidate.device === "gpu" ? [{name:"webgpu"}] : ["wasm"];
     if (cfg.model_type !== (meta.architecture ?? "modernbert")) throw new Error("Detector architecture does not match its backbone");
     const window = meta.window;
-    let session: OrtSession | null = null, qwen: QwenSession | undefined;
-    if (cfg.model_type === "qwen3_5_text") {
-      qwen = await QwenSession.create(ort, candidate.device === "gpu", cfg, window, weights[0]!.data, weights[1]!.data, signal);
-    } else {
-      const graph = await detectorGraph(cfg,window,weights);
-      signal.throwIfAborted();
-      session = await ort.InferenceSession.create(graph,{
-        executionProviders:providers, externalData:weights, graphOptimizationLevel:"all", logSeverityLevel:3,
-        extra:{session:{disable_prepacking:"1"}},
-      });
+    const gpu = candidate.device === "gpu";
+    async function warm(session: OrtSession | null, qwen?: QwenSession) {
+      const loaded = new Session(ort, session, { candidate, createMs: performance.now() - start, firstRunMs: 0 }, qwen);
+      const began = performance.now();
+      try {
+        signal.throwIfAborted();
+        const heads = await loaded.heads([0, 1, 2]);
+        if (!Object.values(heads).every(values => values.every(Number.isFinite))) throw new Error("Detector warmup produced invalid logits");
+        signal.throwIfAborted();
+      } catch (error) { await loaded.release(); throw error; }
+      loaded.info.firstRunMs = performance.now() - began;
+      return loaded;
     }
-    const loaded = new Session(ort,session,{candidate,createMs:performance.now()-start,firstRunMs:0},qwen);
-    const began = performance.now();
-    try {
-      const heads = await loaded.heads([0,1,2]);
-      if (!Object.values(heads).every(values => values.every(Number.isFinite))) throw new Error("Detector warmup produced invalid logits");
-      if (signal.aborted) throw new Error("cancelled");
-    } catch (error) {await loaded.release();throw error;}
-    loaded.info.firstRunMs = performance.now()-began;
-    return loaded;
+    if (cfg.model_type === "qwen3_5_text") {
+      return warm(null, await QwenSession.create(ort, gpu, cfg, window, weights[0]!.data, weights[1]!.data, signal));
+    }
+    const graph = await detectorGraph(cfg, window, weights);
+    const create = async (gpuOutputs: boolean) => {
+      signal.throwIfAborted();
+      return warm(await ort.InferenceSession.create(graph, {
+        executionProviders: gpu ? [{ name: "webgpu" }] : ["wasm"],
+        ...(gpuOutputs ? { preferredOutputLocation: "gpu-buffer" } : {}),
+        externalData: weights, graphOptimizationLevel: "all", logSeverityLevel: 3,
+        extra: { session: { disable_prepacking: "1" } },
+      }));
+    };
+    // Firefox polls a device roughly every 100 ms (Mozilla bug 1870699).
+    // Keeping outputs on the GPU lets heads() request all three reads together.
+    // This worker is built once for every browser, outside WXT.
+    if (gpu && globalThis.location?.protocol === "moz-extension:") {
+      try { return await create(true); }
+      catch { signal.throwIfAborted(); } // Retry ordinary WebGPU output before falling back to WASM.
+    }
+    return create(false);
   }
 
   async heads(ids:number[]):Promise<Heads> {
@@ -266,6 +286,16 @@ export class Session implements Backend {
     try {
       const outputs = await this.session.run({input_ids:tensor});
       try {
+        if (Object.values(outputs).some(output => output.location === "gpu-buffer")) {
+          // A failed read must not let the finally block dispose a sibling
+          // whose transfer is still in progress.
+          const read = async (name: keyof Heads) => Float32Array.from(await outputs[name]!.getData() as ArrayLike<number>);
+          const [token, segment, mixed] = await Promise.allSettled([read("token"), read("segment"), read("mixed")]);
+          if (token.status === "rejected") throw token.reason;
+          if (segment.status === "rejected") throw segment.reason;
+          if (mixed.status === "rejected") throw mixed.reason;
+          return { token: token.value, segment: segment.value, mixed: mixed.value };
+        }
         const floats = (name:string) => Float32Array.from(outputs[name]!.data as ArrayLike<number>);
         return {token:floats("token"),segment:floats("segment"),mixed:floats("mixed")};
       } finally {for(const output of Object.values(outputs)) output.dispose?.();}

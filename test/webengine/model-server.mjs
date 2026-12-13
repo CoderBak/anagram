@@ -126,6 +126,7 @@ export async function modelServer(options = {}) {
     const end = range && range[2] ? Number(range[2]) : total - 1;
     res.writeHead(range ? 206 : 200, {
       ...headers, "Content-Type": "application/octet-stream", "Accept-Ranges": "bytes", "Content-Length": end - start + 1,
+      ...(opts.etag && name === WEIGHTS ? { ETag: opts.etag } : {}),
       ...(range ? { "Content-Range": `bytes ${start}-${end}/${total}` } : {}),
     });
     const chunks = typeof source === "string" ? createReadStream(source, { start, end, highWaterMark: 1 << 20 }) : zeros(end - start + 1);

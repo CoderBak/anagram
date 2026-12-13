@@ -21,7 +21,7 @@ import {
 } from "../../lib/settings/settings";
 import { saveSiteSwitch } from "../../lib/settings/siteSwitch";
 import { inheritedRuleNote } from "./siteSwitch";
-import { ACTION_LABEL, popupLead, type PageFacts, type PopupLead } from "./state";
+import { ACTION_LABEL, popupEngineState, popupLead, type PageFacts, type PopupLead } from "./state";
 import { sitePattern } from "../../lib/access/patterns";
 import { hasAccess, requestAccess } from "../../lib/access/grant";
 import { readerFrames } from "../../lib/surfaces/frames";
@@ -302,8 +302,7 @@ async function refreshBackend(probe = false): Promise<void> {
       probe,
     })) as BackendStatus | undefined;
     if (!s) throw new Error("no status");
-    const there = s.server.reason === "contract";
-    facts.daemon = (s.active === "server" && s.model) || s.active === "idle" ? "up" : there ? "mismatch" : "down";
+    facts.daemon = popupEngineState(s);
     facts.setup = s.setup ?? null;
     inBrowser = s.engine === "inbrowser";
     facts.crashed = s.engine === "native" && s.server.code === "engine_crashed";

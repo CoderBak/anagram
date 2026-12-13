@@ -196,7 +196,7 @@ if (!REAL_ONLY) {
 // host without CORS. The shipped one holds no host: this copy of the test build asks for what
 // the shipped manifest asks for, so the download has only Hugging Face's CORS answer to go on.
 {
-  const server = await modelServer({ rate: 15e6 });
+  const server = await modelServer({ rate: 15e6, etag: '"model-v1"' });
   const copy = mkdtempSync(join(tmpdir(), "anagram-inbrowser-shipped-"));
   cpSync(EXT, copy, { recursive: true });
   const manifest = JSON.parse(readFileSync(join(copy, "manifest.json"), "utf8"));
@@ -219,6 +219,12 @@ if (!REAL_ONLY) {
       return reply?.data?.download?.status === "running" && reply.data.download.bytes_received > 20e6 ? reply.data.download.bytes_received : null;
     }, 20000);
     check("shipped: the bytes arrive, under the pages' cross-origin isolation", bytes > 20e6 && (await setup.evaluate(() => crossOriginIsolated)), bytes);
+    // The CDN exposes a strong ETag. Chrome should keep both bounded Range
+    // headers across the CORS redirect, with no grant for either host.
+    const ranges = server.requests.filter(r => r.host === cdn?.host && r.file === WEIGHTS && /^bytes=\d+-\d+$/.test(r.range))
+      .map(r => r.range.slice(6).split("-").map(Number)).sort((a, b) => a[0] - b[0]);
+    check("shipped: parallel parts reach the CDN in consecutive ranges",
+      cdn?.range === "bytes=0-" && ranges.length >= 2 && ranges[0][0] > 0 && ranges[0][1] + 1 === ranges[1][0], JSON.stringify(ranges));
     await setup?.evaluate(() => chrome.runtime.sendMessage({ action: "anagram.nativeRequest", op: "models.delete", payload: { confirm: true } }));
   } finally {
     await run.close();
@@ -702,7 +708,9 @@ for (const lang of ["en", "zh-CN"]) {
     check(`${lang}: a server that refuses the download is a failed setup, with what to do and Retry`, failed &&
       (await textOf(again, "#componentSettings .component-error")) === w("engineServerDown") && (await textOf(again, "#component-primary")) === w("panelRetry") &&
       !!(await textOf(again, "#componentSettings .component-details")), await textOf(again, "#componentSettings .component-error"));
-    server.set({ status: 0 });
+    // Resume a multi-request transfer after its worker disappears. Other
+    // scenarios on this server use a single stream without a validator.
+    server.set({ status: 0, etag: '"model-v1"' });
     await again.click("#component-primary");
     const downloading = await until(async () => (await statusOf(again)) === w("engineDownloading") && (await textOf(again, ".engine-percent"))?.match(/^[1-9]\d*%$/), 20000);
     check(`${lang}: Retry downloads`, downloading, await statusOf(again));

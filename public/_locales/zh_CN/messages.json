@@ -658,7 +658,7 @@
     "message": "引擎在分析时多次意外停止。请点击“重试”重新启动。"
   },
   "componentInUse": {
-    "message": "正被另一个浏览器使用"
+    "message": "正在等待安装完成或其他浏览器释放本地引擎…"
   },
   "componentNeedsModels": {
     "message": "需要模型文件"

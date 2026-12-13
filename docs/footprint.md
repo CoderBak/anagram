@@ -107,6 +107,7 @@ reader hands it; the document's bytes are copied into it and nowhere else.
 | `lib/webengine/pin.ts` | `https://huggingface.co/` | builds the pinned modelkit files' download addresses (the selected detector repository and revision), the native installer's |
 | `lib/webengine/emoji.ts` | `https://github.com/carpedm20/emoji` | the attribution of the emoji tokenizer port, in a comment |
 | `lib/webengine/fasttext.ts` | `https://github.com/facebookresearch/fastText` | the attribution of the fastText prediction port, in a comment |
+| `lib/webengine/wllamaDownload.ts` | `https://github.com/ngxson/wllama/blob/4.0.0/src/cache-manager.ts` | attribution for wllama's parallel downloader in a comment |
 | `lib/pdf/reading.ts` | `https://github.com/funstory-ai/BabelDOC` | the attribution of the formula-character rules adapted from BabelDOC, in a comment |
 | `entrypoints/shadow.content.ts` | `https://github.com/FluentRead/FluentRead` | the attribution of adapted FluentRead code in a comment |
 | `entrypoints/shadow.content.ts` | `https://github.com/gorhill/uBlock` | the attribution of the masked Function.prototype.toString adapted from uBlock Origin, in a comment |

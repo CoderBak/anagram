@@ -377,7 +377,11 @@ export default defineBackground(() => {
       } catch {return {ok:false};}
     }
     if (raw?.action === NATIVE_MESSAGE || raw?.action === NATIVE_UNINSTALL) {
-      return handleNativePageMessage(message,sender,{invalidate:()=>getScoreClient().invalidate(),clear:()=>invalidateAndNotify(()=>router.clear())});
+      return handleNativePageMessage(message, sender, {
+        invalidate: () => getScoreClient().invalidate(),
+        componentReady: () => getScoreClient().componentReady(),
+        clear: () => invalidateAndNotify(() => router.clear()),
+      });
     }
     const msg=parseWorkerMessage(message);
     if (!msg) return {ok:false,error:"invalid_request"};

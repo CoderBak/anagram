@@ -6,7 +6,7 @@
 // tab. The choice is a pure function so every combination is provable without a browser
 // (test/node/popupState.test.ts) — the popup itself only paints what comes back.
 import type { MessageKey } from "../../lib/i18n";
-import type { EngineSetup } from "../../lib/messaging/protocol";
+import type { BackendStatus, EngineSetup } from "../../lib/messaging/protocol";
 
 /** What the one button does. */
 export type PopupAction =
@@ -77,6 +77,14 @@ export interface PopupLead {
    *  available (an outline one)? Exactly one filled button, ever. */
   primary: boolean;
   status: PopupStatus;
+}
+
+/** Native engines that report loading accept requests while the model starts.
+ *  Browser setup has its own progress action during the initial load. */
+export function popupEngineState(s: BackendStatus): PageFacts["daemon"] {
+  if (s.active === "idle" || (s.active === "server" && s.model)) return "up";
+  if (s.active === "loading" && s.engine === "native") return "up";
+  return s.server.reason === "contract" ? "mismatch" : "down";
 }
 
 /** The button's label, per action. */

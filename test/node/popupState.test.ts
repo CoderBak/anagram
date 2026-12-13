@@ -7,7 +7,8 @@
 // five states need a page no test browser can produce (a PDF tab, a browser page, a dead
 // daemon, no tab at all).
 import { describe, expect, it } from "vitest";
-import { ACTION_LABEL, popupLead, type PageFacts } from "../../entrypoints/popup/state";
+import { ACTION_LABEL, popupEngineState, popupLead, type PageFacts } from "../../entrypoints/popup/state";
+import type { BackendStatus } from "../../lib/messaging/protocol";
 
 /** An ordinary granted http(s) page with Anagram running on it, as the base to vary. */
 const RUNNING: PageFacts = {
@@ -22,6 +23,15 @@ const RUNNING: PageFacts = {
 const lead = (over: Partial<PageFacts>) => popupLead({ ...RUNNING, ...over });
 
 describe("what the popup leads with", () => {
+  it("allows analysis during native model loading and keeps browser setup visible", () => {
+    const loading: BackendStatus = {active:"loading", model:null, engine:"native",
+      server:{ok:false, checkedAt:1, code:"engine_loading"}};
+    expect(lead({tab:null, daemon:popupEngineState(loading)}).action).toBe("analyze");
+    const setup = {state:"loading" as const, percent:100};
+    expect(lead({tab:null, setup, daemon:popupEngineState({...loading, engine:"inbrowser", setup})}).action).toBe("setup");
+    expect(popupEngineState({...loading, active:"down", server:{ok:false, checkedAt:2, code:"not_ready"}})).toBe("down");
+  });
+
   it("offers another look at a page it is already reading", () => {
     // Not the main event: the page is already doing what it is there to do.
     expect(lead({})).toEqual({ action: "rescan", primary: false, status: "counts" });

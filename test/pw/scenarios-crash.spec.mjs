@@ -109,7 +109,11 @@ test("a PDF retries only the failed passage and keeps its chip pending", async (
   expect(await counts()).toMatchObject({pending:0, unavailable:0});
   expect(await seen(page)).toEqual({unavailable:0});
   expect(tries()).toBe(3);
-  expect(nativeHost.textsSince().filter(t => t.includes("Sentences that run"))).toHaveLength(1);
+  // Page one can be read before page two arrives. Its last paragraph and the
+  // joined paragraph share a prefix, but each distinct text should be sent once.
+  const successful = nativeHost.textsSince().filter(t => !t.includes(passage));
+  expect(successful).toContainEqual(expect.stringContaining("Sentences that run"));
+  expect(successful).toEqual([...new Set(successful)]);
 });
 
 test("closing an article tab with a wedged native score lets another tab finish", async ({ page, pages, context, nativeHost }) => {

@@ -442,14 +442,14 @@ describe("privileged native operation boundary", () => {
       expect(validPageRequest("models.download",payload)).toBe(false);
   });
   it("the actual bridge rejects a content-script mutation without touching the component", async () => {
-    const controls = {invalidate:vi.fn(),clear:vi.fn()};
+    const controls = {invalidate:vi.fn(),componentReady:vi.fn(),clear:vi.fn()};
     const reply = await handleNativePageMessage({action:NATIVE_MESSAGE,op:"models.delete",payload:{confirm:true}},
       {id:fakeBrowser.runtime.id,url:"https://example.com"},controls);
     expect(reply).toMatchObject({ok:false,status:403,error:{code:"forbidden"}});
     expect(controls.invalidate).not.toHaveBeenCalled();
   });
   it("keeps active scores when setup reused the model, and still invalidates a replacement", async () => {
-    const controls = { invalidate: vi.fn(), clear: vi.fn() };
+    const controls = { invalidate: vi.fn(), componentReady: vi.fn(), clear: vi.fn() };
     const sender = { id: fakeBrowser.runtime.id, url: fakeBrowser.runtime.getURL("/options.html") };
     const reply = { v: 1 as const, id: "bridge", ok: true as const, status: 200, data: { model_reused: true } };
     const request = vi.spyOn(nativeTransport(), "request").mockResolvedValue(reply);
@@ -469,7 +469,7 @@ describe("privileged native operation boundary", () => {
     payloads["models.select"]={release:defaultRelease};
     const invalidated: string[] = [];
     for (const op of PAGE_OPERATIONS) {
-      const controls = {invalidate:vi.fn(),clear:vi.fn()};
+      const controls = {invalidate:vi.fn(),componentReady:vi.fn(),clear:vi.fn()};
       await handleNativePageMessage({action:NATIVE_MESSAGE,op,payload:payloads[op] ?? {}},sender,controls);
       if (controls.invalidate.mock.calls.length) invalidated.push(op);
     }
@@ -477,7 +477,7 @@ describe("privileged native operation boundary", () => {
     expect(invalidated).toEqual(PAGE_OPERATIONS.filter((op) => !["status","runtime","models.pause","engine.settings"].includes(op)));
   });
   it("cannot remove the extension using an invented cleanup receipt", async () => {
-    const controls = {invalidate:vi.fn(),clear:vi.fn()};
+    const controls = {invalidate:vi.fn(),componentReady:vi.fn(),clear:vi.fn()};
     const reply = await handleNativePageMessage({action:NATIVE_UNINSTALL,receipt:"invented"},
       {id:fakeBrowser.runtime.id,url:fakeBrowser.runtime.getURL("/options.html")},controls);
     expect(reply).toMatchObject({ok:false}); expect(controls.clear).not.toHaveBeenCalled();
@@ -520,6 +520,16 @@ describe("native scoring preserves the scoring contract", () => {
     const started = client.ready(); client.invalidate(); resolve(reply(HEALTH)); await started;
     expect(client.isUp()).toBe(false);
   });
+  it("rechecks an unavailable host after installation without assuming it is healthy", async () => {
+    const request = vi.fn().mockRejectedValueOnce(new NativeTransportError("native_unavailable", "Not installed"))
+      .mockResolvedValueOnce(reply(HEALTH));
+    const client = new NativeScoreClient(request);
+    expect((await client.status(false)).active).toBe("down");
+    client.componentReady();
+    expect(client.isUp()).toBe(false);
+    expect((await client.status(false)).model).toEqual(MODEL);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("token counts come from the engine that scores", () => {
@@ -548,6 +558,35 @@ describe("component status validation", () => {
   const status = {schema_version:1,version:"0.4.0",home:"/owned/anagram",state:"needs_models",
     download:{status:"idle",bytes_received:0,total_bytes:100,file:null,error:null},runtime:null,
     storage:{models_bytes:0},error:null,operation:null};
+  it.each(["not_ready", "engine_loading"])("refreshes %s as soon as Settings sees Ready after a restart", async (code) => {
+    vi.useFakeTimers();
+    const request = vi.fn().mockResolvedValueOnce({v:1,id:"health",ok:false,status:503,error:{code,message:"Starting"}})
+      .mockResolvedValueOnce(reply(HEALTH)).mockResolvedValueOnce(reply({v:"3.0",model:MODEL,results:[result]}));
+    const client = new NativeScoreClient(request);
+    const sender = {id:fakeBrowser.runtime.id,url:fakeBrowser.runtime.getURL("/options.html")};
+    const controls = {invalidate:()=>client.invalidate(),componentReady:()=>client.componentReady(),clear:vi.fn()};
+    const poll = () => handleNativePageMessage({action:NATIVE_MESSAGE,op:"status",payload:{}},sender,controls);
+    const component = vi.spyOn(nativeTransport(),"request").mockResolvedValue(reply({...status,state:"loading"}));
+    await client.ready();
+    const generation = client.revision();
+    await poll();
+    component.mockResolvedValue(reply({state:"ready"})); // malformed
+    await poll();
+    expect((await client.status(false)).active).toBe(code === "engine_loading" ? "loading" : "down");
+    expect(request).toHaveBeenCalledTimes(1);
+
+    // The next Settings poll is earlier than the 1.5 s health backoff.
+    vi.advanceTimersByTime(1_000);
+    component.mockResolvedValue(reply({...status,state:"ready"}));
+    await poll();
+    const [batch, health] = await Promise.all([client.scoreBatch([{id:"block",text:"sample"}]),client.status(false)]);
+    expect(batch.model).toEqual(MODEL);
+    expect(health.active).toBe("server");
+    await poll();
+    await client.ready();
+    expect(client.revision()).toBe(generation);
+    expect(request.mock.calls.map(([op]) => op)).toEqual(["health", "health", "score"]);
+  });
   it("accepts bounded progress and truthful scheduled maintenance", () => {
     expect(parseComponent(status)?.state).toBe("needs_models");
     expect(parseComponent({...status,operation:{name:"uninstall",status:"scheduled",receipt:null}})?.operation?.status).toBe("scheduled");
@@ -606,7 +645,9 @@ describe("native scoring lifecycle generation", () => {
     await client.ready(); const generation = client.revision();
     await expect(client.scoreBatch([{id:"block",text:"sample"}])).rejects.toBe(crashed);
     expect(client.isUp()).toBe(false); expect(client.revision()).toBe(generation);
+    client.componentReady(); // A late status from Settings must not reset the crash backoff.
     expect(await client.status(false)).toMatchObject({active:"down",server:{ok:false,code:"engine_crashed",error:crashed.message}});
+    expect(request).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1501);
     // Its transport refuses the health read of an engine it gave up on: still down, still why.
     expect(await client.status(false)).toMatchObject({active:"down",server:{code:"engine_crashed"}});
@@ -655,7 +696,7 @@ describe("native scoring lifecycle generation", () => {
     expect((await client.scoreBatch([{id:"block",text:"sample"}])).model).toEqual(MODEL);
     expect(await client.status(false)).toMatchObject({active:"server",model:MODEL,server:{ok:true}});
     expect(request.mock.calls.map(([operation]) => operation)).toEqual(["health", "score"]);
-    // The local engine says "not ready" while it loads: down, and the batch is refused, as before.
+    // A host that reports not_ready cannot accept a batch.
     const native = vi.fn().mockResolvedValue({v:1,id:"health",ok:false,status:503,error:{code:"not_ready",message:"Loading"}});
     const nativeClient = new NativeScoreClient(native);
     expect(await nativeClient.status(false)).toMatchObject({active:"down",model:null,server:{code:"not_ready"}});
