@@ -2,11 +2,15 @@
 
 Anagram reads English prose in your browser and runs the detector on your computer. Each paragraph gets a chip showing its main label. Open the chip to see which sentences the detector marked as human, AI-assisted or AI-generated.
 
-## Chrome Web Store review build
+## Chrome Web Store candidate 0.13.0
 
-Version 0.12.3 runs the detector in Chrome after a one-time model download. You can allow automatic reading on specific websites, open PDFs in the reader, and opt in to daily word counts. [Download the review ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.12.3/anagram-marketplace-chrome.zip) · [Screenshot gallery](https://github.com/CoderBak/anagram/tree/main/marketplace/0.12.3#readme) · [Marketplace source](https://github.com/CoderBak/anagram/tree/marketplace)
+[Download for Chrome](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-marketplace-chrome.zip) · [Screenshots and checksums](https://github.com/CoderBak/anagram/tree/main/marketplace/0.13.0#readme) · [Matching source ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-source-0.13.0.zip) · [Submission notes](https://github.com/CoderBak/anagram/blob/marketplace/CHROMEWEBSTORE.md) · [Privacy](https://github.com/CoderBak/anagram/blob/marketplace/PRIVACY.md)
 
-## Install
+Extract the ZIP. In Chrome 137 or later, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and select the extracted folder. Click **Download model** (about 1.6 GB), then **Try a sample**. Scoring runs in Chrome. You can grant access to individual sites and opt into daily reading totals. Both are off by default.
+
+[Review source](https://github.com/CoderBak/anagram/tree/marketplace) · [Full development version](https://github.com/CoderBak/anagram/tree/dev) · [Previous 0.12.3 download and gallery](https://github.com/CoderBak/anagram/tree/main/marketplace/0.12.3#readme)
+
+## Published releases
 
 Download `anagram-chrome-0.12.2.zip` from the browser release and extract it into a folder you will keep. In Chrome 137 or later, open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked** and choose that folder. [Download for Chrome](https://github.com/CoderBak/anagram/releases/download/v0.12.2/anagram-chrome-0.12.2.zip) · [All release files](https://github.com/CoderBak/anagram/releases/tag/v0.12.2)
 
