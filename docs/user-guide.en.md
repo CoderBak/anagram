@@ -12,10 +12,9 @@ requires a compatible GPU and never falls back to CPU inference. Open local PDFs
 reader's file picker. This version is awaiting real-Mac verification; see
 [Development](DEVELOPMENT.md#safari) for packaging and verification steps.
 
-Download **anagram-chrome-&lt;version&gt;.zip** from the
-[latest release](https://github.com/CoderBak/anagram/releases) (Chrome 137 or later); the
-other files there are the optional local engine, which its installer fetches itself. Extract
-it to a folder you will keep. Open `chrome://extensions`, turn on **Developer mode** (top
+For Chrome 137 or later, download [the full Chrome ZIP](https://github.com/CoderBak/anagram/releases/download/v0.13.1/anagram-chrome-0.13.1.zip).
+The installation command in setup downloads the optional [signed local engine](https://github.com/CoderBak/anagram/releases/tag/v0.12.0) if you select it.
+Extract the ZIP to a folder you will keep. Open `chrome://extensions`, turn on **Developer mode** (top
 right), click **Load unpacked** and pick that folder. Do not move the folder
 later; its location is part of the extension's identity.
 
@@ -62,10 +61,9 @@ in-browser engine's model files until you delete them there. If the local engine
 stopping unexpectedly, the setup page and the toolbar menu offer the in-browser engine
 beside Retry.
 
-The command shown in a development build is disabled because no matching release exists
-for it yet.
+The installer command is available in release builds. Local development builds disable it.
 
-Anagram also runs in Firefox 153 or later, ESR included, from its Firefox ZIP. Firefox keeps an
+For Firefox 153 or later, including ESR, download the [Firefox ZIP](https://github.com/CoderBak/anagram/releases/download/v0.13.1/anagram-firefox-0.13.1.zip). Firefox keeps an
 unsigned add-on only in ESR, Developer Edition and Nightly with
 `xpinstall.signatures.required` set to false in `about:config`; elsewhere, `about:debugging`
 loads it until Firefox restarts.

@@ -4,6 +4,8 @@ Anagram estimates AI writing and editing in English passages on websites, in PDF
 
 [English guide](docs/user-guide.en.md) · [中文指南](docs/user-guide.zh-CN.md) · [Privacy](PRIVACY.md) · [Chrome review edition](https://github.com/CoderBak/anagram/tree/marketplace)
 
+[Download for Chrome](https://github.com/CoderBak/anagram/releases/download/v0.13.1/anagram-chrome-0.13.1.zip) · [Download for Firefox](https://github.com/CoderBak/anagram/releases/download/v0.13.1/anagram-firefox-0.13.1.zip) · [Installation and checksums](https://github.com/CoderBak/anagram/releases/tag/v0.13.1)
+
 ## Build the full extension
 
 Use Node 22 and npm on this branch. The browser engine runs locally after a one-time model download. Supported devices can also use the separate native engine.
