@@ -1,6 +1,6 @@
 # Anagram for Chrome · 0.13.0
 
-[Download the Chrome ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-marketplace-chrome.zip) · [Matching source ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-source-0.13.0.zip) · [SHA-256 checksums](SHA256SUMS) · [Submission notes](https://github.com/CoderBak/anagram/blob/a3795e4f2b30aeb901c2cce166274593e10d897c/CHROMEWEBSTORE.md) · [Privacy policy](https://github.com/CoderBak/anagram/blob/marketplace/PRIVACY.md)
+[Download the Chrome ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-marketplace-chrome.zip) · [Matching source ZIP](https://raw.githubusercontent.com/CoderBak/anagram/main/marketplace/0.13.0/anagram-source-0.13.0.zip) · [SHA-256 checksums](SHA256SUMS) · [Submission notes](https://github.com/CoderBak/anagram/blob/160adbdae3cc5a45a553394dc8a7701ecd0a1b94/CHROMEWEBSTORE.md) · [Privacy policy](https://github.com/CoderBak/anagram/blob/marketplace/PRIVACY.md)
 
 This Chrome Web Store candidate runs in the browser. It needs Chrome 137 or later and a one-time model download of about 1.6 GB. To try it, extract the Chrome ZIP, enable **Developer mode** in `chrome://extensions` and choose **Load unpacked**. Choose **Download model** and then **Try a sample**. Scores are estimates and can be wrong.
 
@@ -8,7 +8,7 @@ This Chrome Web Store candidate runs in the browser. It needs Chrome 137 or late
 
 Upload only **`anagram-marketplace-chrome.zip`** in the package field. Use the [128 × 128 icon](listing/icon-128.png), [440 × 280 promo](listing/small-promo.png) and [1400 × 560 marquee](listing/marquee.png) in their respective image fields.
 
-Five suggested 1280 × 800 screenshots, in order
+The following five 1280 × 800 screenshots cover the main features.
 
 1. [Reading an article](screenshots/article.png)
 2. [Analyzing pasted text](screenshots/analyze-text.png)
@@ -18,7 +18,9 @@ Five suggested 1280 × 800 screenshots, in order
 
 ## Verification
 
-The [source commit](https://github.com/CoderBak/anagram/tree/a3795e4f2b30aeb901c2cce166274593e10d897c) includes [build instructions](https://github.com/CoderBak/anagram/blob/a3795e4f2b30aeb901c2cce166274593e10d897c/README.md). Rebuilding the source ZIP with Node 22 on macOS produced a byte-for-byte match for the tested Chrome ZIP. Its SHA-256 is `64568abf30ae626fc18bcb7a5c536dd4c296e800c733d0bbc475ea6c94a6eb2a`.
+The [source commit](https://github.com/CoderBak/anagram/tree/160adbdae3cc5a45a553394dc8a7701ecd0a1b94) includes [build instructions](https://github.com/CoderBak/anagram/blob/160adbdae3cc5a45a553394dc8a7701ecd0a1b94/README.md). Rebuilding the source ZIP with Node 22 on macOS produced a byte-for-byte match for the tested Chrome ZIP. Its SHA-256 is `565080f5021f94f2b2b98c3d530acd1cedc2a375b8c8a7ccbb615a01d143287c`.
+
+The [unpacked upgrade test](https://github.com/CoderBak/anagram/blob/160adbdae3cc5a45a553394dc8a7701ecd0a1b94/test/marketplace-upgrade.mjs) preserved the extension ID, saved preferences and daily totals when moving from 0.12.3 to 0.13.0 in a temporary Chrome 159 profile.
 
 ## Screenshots
 
