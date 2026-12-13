@@ -15,7 +15,7 @@
 const READING_SCREENS_PER_SECOND = 2;
 /** The page has settled once it has moved slower than that for this long. */
 const SETTLE_MS = 150;
-/** Two scroll events further apart than this are two scrolls, not one speed. */
+/** Ordinary scroll samples expire after this interval. It also bounds the final frame check. */
 const SAMPLE_MS = 200;
 
 export interface Fling {
@@ -27,6 +27,38 @@ export interface Fling {
 
 export function createFling(doc: Document = document, now: () => number = () => performance.now()): Fling {
   let until = 0;
+  const view = doc.defaultView;
+  let frame: number | undefined;
+
+  function clearProbe(): void {
+    if (frame !== undefined) view?.cancelAnimationFrame(frame);
+    frame = undefined;
+  }
+
+  function delay(): number {
+    if (!until) return 0;
+    const at = now();
+    if (at < until) return until - at;
+    // A long task can make the timer expire before the next scroll event.
+    // Give the page one frame to move again and the browser one to report it.
+    // Bound the wait even when animation frames are suspended.
+    if (!view?.requestAnimationFrame || doc.hidden || at - until >= SAMPLE_MS) {
+      clearProbe();
+      until = 0;
+      return 0;
+    }
+    if (frame === undefined) {
+      const deadline = until;
+      frame = view.requestAnimationFrame(() => {
+        frame = view.requestAnimationFrame(() => {
+          frame = undefined;
+          if (until === deadline) until = 0;
+        });
+      });
+    }
+    return 32;
+  }
+
   /** The last position seen of each scroller, and when. */
   const last = new WeakMap<object, { at: number; top: number }>();
   const onScroll = (event: Event): void => {
@@ -35,18 +67,22 @@ export function createFling(doc: Document = document, now: () => number = () => 
     const at = now(), top = scroller.scrollTop;
     const seen = last.get(scroller);
     last.set(scroller, { at, top });
-    if (!seen || at - seen.at > SAMPLE_MS || at === seen.at) return;
-    const screen = scroller === doc.scrollingElement ? doc.defaultView?.innerHeight ?? scroller.clientHeight ?? 0 : scroller.clientHeight ?? 0;
+    if (!seen || at === seen.at) return;
+    // The first event after a busy frame carries the whole distance traveled.
+    // Keep that sample while confirming a fling, but ignore separate page turns.
+    if (at - seen.at > SAMPLE_MS && (!until || at - until >= SAMPLE_MS)) return;
+    const screen = scroller === doc.scrollingElement ? view?.innerHeight ?? scroller.clientHeight ?? 0 : scroller.clientHeight ?? 0;
     if (!(screen > 0)) return;
     const speed = (Math.abs(top - seen.top) / (at - seen.at)) * 1000;
     if (speed > READING_SCREENS_PER_SECOND * screen) until = at + SETTLE_MS;
   };
   return {
-    delay: () => Math.max(0, until - now()),
+    delay,
     watch(on) {
       if (on) doc.addEventListener("scroll", onScroll, { capture: true, passive: true });
       else {
         doc.removeEventListener("scroll", onScroll, { capture: true });
+        clearProbe();
         until = 0;
       }
     },

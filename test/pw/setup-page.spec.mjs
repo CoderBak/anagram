@@ -573,8 +573,11 @@ test.describe("Settings", () => {
 test.describe("first download with several detector releases", () => {
   test.use({ build: device("linux-cpu"), launch: { args: [NO_MODEL_HOSTS] } });
 
-  test("a delayed release list cannot undo a setup choice in another tab", async ({ extension, storage }) => {
-    await storage.set({engine: null});
+  test("a delayed release list cannot undo a setup choice in another tab", async ({ extension }) => {
+    // The other tab can still write the choice if Chrome stops the worker
+    // while this tab is waiting on the catalog.
+    const settings = await openScripted(extension, "options.html", "ready_cpu", {engine: null});
+    await settings.evaluate(() => chrome.storage.local.set({engine: null}));
     const page = await extension.context.newPage();
     await scriptEngine(page, "ready_cpu", {engine: null});
     await page.addInitScript(() => {
@@ -589,7 +592,7 @@ test.describe("first download with several detector releases", () => {
     await page.goto(extension.url("onboarding.html"));
     await page.waitForFunction(() => !!window.finishCatalog);
     await expect(page.locator(".setup-checking")).toBeVisible();
-    await storage.set({engine: "inbrowser"});
+    await settings.evaluate(() => chrome.storage.local.set({engine: "inbrowser"}));
     await expect(page.locator("#tryParagraph")).toBeVisible();
     await page.evaluate(() => window.finishCatalog());
     await expect(page.locator("#setup-model-status")).toHaveText("Couldn’t check the recommended model.");

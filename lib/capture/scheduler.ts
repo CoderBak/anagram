@@ -54,6 +54,14 @@ const HOLD_LOOK_MS = 30_000;
 
 type PassageKey = Node | string;
 
+/** A renderer can replace the text between capture and the first intersection
+ *  report, or while a queued passage waits for a slot. Its old node no longer
+ *  identifies the live paragraph. A later scan will enqueue the replacement. */
+function attached(unit: Unit): boolean {
+  return unit.parts.every(({ nodes }) =>
+    nodes.length === 0 || (nodes[0]!.isConnected && nodes[nodes.length - 1]!.isConnected));
+}
+
 interface Pending {
   unit: Unit;
   epoch: number;
@@ -132,6 +140,7 @@ export function createScheduler<V>(opts: {
   let wakeAt = Infinity;
 
   function place(unit: Unit, lane: Lane, down: boolean): void {
+    if (!attached(unit)) return;
     const key = keyFor(unit);
     const running = active.get(key);
     if (running) {
@@ -200,6 +209,11 @@ export function createScheduler<V>(opts: {
       const batch: Pending[] = [];
       let chars = 0;
       for (const [key, next] of q) {
+        if (!attached(next.unit)) {
+          q.delete(key);
+          queuedLane.delete(key);
+          continue;
+        }
         // A unit costs what is sent for it: all of a long one's windows, up to the cap.
         // One that outweighs the budget alone still goes — in a batch of its own when it
         // leads the queue, and closing the batch in front of it when it does not.
@@ -211,7 +225,7 @@ export function createScheduler<V>(opts: {
         chars += len;
         if (chars >= budget) break;
       }
-      return { lane, batch };
+      if (batch.length) return { lane, batch };
     }
     return null;
   }
@@ -266,12 +280,7 @@ export function createScheduler<V>(opts: {
             const waiting = latest.get(key);
             if (!waiting) continue;
             latest.delete(key);
-            // The message wrapper can survive its paragraph. Its old score can finish
-            // before the mutation observer has withdrawn that paragraph's waiting text.
-            const nodes = waiting.unit.parts[0]?.nodes;
-            if (nodes?.[0]?.isConnected && nodes[nodes.length - 1]?.isConnected) {
-              place(waiting.unit, waiting.lane, true);
-            }
+            place(waiting.unit, waiting.lane, true);
           }
         }
         schedulePump();

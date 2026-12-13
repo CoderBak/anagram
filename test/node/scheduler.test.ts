@@ -72,6 +72,34 @@ describe("scheduler", () => {
     expect(sent).toEqual(["u4", "u2"]);
   });
 
+  it("ignores detached text in a late visibility report and while waiting to dispatch", async () => {
+    const { document } = parseHTML("<html><body><article data-message-id='reply'><p>draft</p></article></body></html>");
+    const p = document.querySelector("p")!;
+    const revision = (i: number): Unit => ({
+      ...unit(i), parts: [{ container: p, nodes: [p.firstChild as Text] }], container: p,
+    });
+    const sent: string[][] = [];
+    const s = createScheduler({
+      batchCharBudget: 1, maxInFlight: 4, render() {},
+      async send(units) { sent.push(units.map(u => u.id)); return units.map(score); },
+    });
+    const first = revision(1);
+    p.textContent = "second";
+    s.requeue(first, "viewport"); // the observer arrived after the text changed
+    expect(s.pendingCount()).toBe(0);
+    s.pause();
+    s.enqueue(revision(2), "viewport");
+    p.textContent = "final";
+    s.enqueue(unit(3), "near"); // the stale viewport item must not block other lanes
+    s.resume();
+    await tick();
+    expect(sent).toEqual([["u3"]]);
+    s.requeue(revision(4), "viewport");
+    await tick();
+    expect(sent).toEqual([["u3"], ["u4"]]);
+    expect(s.pendingCount()).toBe(0);
+  });
+
   it("drops a waiting paragraph removed just before the active score finishes", async () => {
     const { document } = parseHTML("<html><body><article data-message-id='reply'><p>draft</p></article></body></html>");
     const p = document.querySelector("p")!;

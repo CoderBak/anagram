@@ -4,6 +4,7 @@
 
 - The November 28 Ettin and Qwen models now [use the same weighted score](https://huggingface.co/CoderBak/anagram-detectors/commit/14777ab1a021e07bed73d2883729e3d0b7d4d446) for both verdict boundaries. AI-generated characters count in full and AI-assisted characters count at half weight. Scores up to 10% are Human, scores from 80% are AI-generated, and the extension shows AI-assisted in between.
 - The browser and native engines follow this rule for individual passages and combined readings. Anagram ignores earlier cached verdicts and reuses models already on the device.
+- When a page is busy, Anagram waits for fast scrolling to settle and skips text that a streaming reply has already replaced.
 - Setup, updates, help and source links now use the new `CoderBak/anagram-plugin` repository. The native installers verify the release signature under the new repository name.
 
 ## [0.13.1] — 2026-12-14

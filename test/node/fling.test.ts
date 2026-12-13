@@ -65,6 +65,51 @@ describe("a page flung past", () => {
     expect(fling.delay()).toBe(0);
   });
 
+  it("waits for pending scroll events after a long task without holding a stopped page", () => {
+    const { doc, fling, scrollTo, advance } = page();
+    const frames: FrameRequestCallback[] = [];
+    doc.defaultView!.requestAnimationFrame = cb => frames.push(cb);
+    doc.defaultView!.cancelAnimationFrame = () => { frames.length = 0; };
+    const paint = () => frames.shift()!(0);
+    scrollTo(0, 0);
+    scrollTo(100, 16);
+    advance(210); // the wake timer runs before the delayed scroll event
+    expect(fling.delay()).toBeGreaterThan(0);
+    expect(fling.delay()).toBeGreaterThan(0);
+    expect(frames).toHaveLength(1);
+    paint();
+    scrollTo(700, 0);
+    paint();
+    expect(fling.delay()).toBe(150);
+    advance(150);
+    expect(fling.delay()).toBeGreaterThan(0);
+    paint();
+    paint();
+    expect(fling.delay()).toBe(0);
+    expect(frames).toHaveLength(0);
+  });
+
+  it("bounds the delay when rendering is suspended and cancels a check on teardown", () => {
+    const { doc, fling, scrollTo, advance } = page();
+    const frames = new Set<number>();
+    doc.defaultView!.requestAnimationFrame = () => { frames.add(1); return 1; };
+    doc.defaultView!.cancelAnimationFrame = id => { frames.delete(id); };
+    scrollTo(0, 0);
+    scrollTo(100, 16);
+    advance(150);
+    expect(fling.delay()).toBeGreaterThan(0);
+    advance(200);
+    expect(fling.delay()).toBe(0);
+    expect(frames.size).toBe(0);
+    scrollTo(600, 16);
+    scrollTo(700, 16);
+    advance(150);
+    expect(fling.delay()).toBeGreaterThan(0);
+    fling.watch(false);
+    expect(frames.size).toBe(0);
+    expect(fling.delay()).toBe(0);
+  });
+
   it("follows nothing once stopped", () => {
     const { fling, scrollTo } = page();
     fling.watch(false);
