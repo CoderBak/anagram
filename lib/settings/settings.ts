@@ -32,7 +32,7 @@ export const settings = {
   debug: defineItem<boolean>("local:debug", { fallback: false }),
   // Filters rendering, not analysis: all units or only the flagged ones.
   displayMode: defineItem<"all" | "flagged">("local:displayMode", {
-    fallback: "all",
+    fallback: "flagged",
   }),
   // The word a paragraph is flagged from (lib/render/band.ts): counted, listed in the toolbar
   // menu and underlined; below it a paragraph has its chip only. Read through flagFromOf.

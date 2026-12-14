@@ -230,12 +230,16 @@ export async function launchFirefox({ nativeFixture, extraPrefs = {}, args = [],
   }
   const extUrl = (path) => `moz-extension://${EXT_UUID}/${path.replace(/^\//, "")}`;
   let detach;
+  const carrier = await openExtensionPage(browser, extUrl("options.html"));
+  // Scoring fixtures inspect chips for every verdict, including unflagged passages.
+  await carrier.evaluate(() => browser.storage.local.set({ displayMode: "all" }));
   if (testPort) {
     // This carrier stays open: its closures implement the test port on the isolated
     // background page. The actual scoring process still speaks framed stdio.
-    const carrier = await openExtensionPage(browser, extUrl("options.html"));
     const manifest = JSON.parse(readFileSync(join(extDir ?? EXT, "manifest.json"), "utf8"));
     detach = await attachTestPort(carrier, fixture, manifest.permissions?.includes("nativeMessaging") ?? false);
+  } else {
+    await carrier.close();
   }
   cleanupAfterBrowserClose(browser, "disconnected", async () => {
     detach?.();
