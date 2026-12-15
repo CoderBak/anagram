@@ -174,7 +174,7 @@ class Detector:
     def last_wait_ms(self):
         return getattr(self.timings, "wait", 0.0)
 
-    def __init__(self, root, pin, lid):
+    def __init__(self, root, pin, lid, candidate=None):
         import numpy as np
         from runtime_controller import import_onnxruntime
         ort = import_onnxruntime()
@@ -189,18 +189,27 @@ class Detector:
         self.crf = json.loads((root / "crf.json").read_text())
         check_metadata(self.meta, self.crf, pin)
         self.max_length = self.meta["window"] + 2
-        self.version = pin["revision"] + ("-ort-cpu-fit040-weighted" if self.fitted else "-ort-cpu-crf3")
+        mlx = candidate is not None and candidate.runtime == "mlx"
+        self.device = "gpu" if mlx else "cpu"
+        backend = "-mlx-gpu" if mlx else "-ort-cpu"
+        self.version = pin["revision"] + backend + ("-fit040-weighted" if self.fitted else "-crf3")
         self.tokenizer = Tokenizer.from_file(str(root / "tokenizer/tokenizer.json"))
         cfg = json.loads((root / "backbone/config.json").read_text())
         architecture = self.meta.get("architecture", "modernbert")
         if cfg["model_type"] != architecture:
             raise ValueError("Detector architecture does not match its backbone")
         self.qwen = architecture == "qwen3_5_text"
+        if self.qwen and mlx:
+            raise ValueError("MLX runs ModernBERT detectors only")
         if self.qwen:
             from qwen_detector import QwenDetectorSession
             self.session = QwenDetectorSession(root, cfg, self.meta["window"], ort)
         else:
             self.cls, self.sep = cfg["cls_token_id"], cfg["sep_token_id"]
+        if mlx:
+            from mlx_detector import MLXSession
+            self.session = MLXSession(root, cfg)
+        elif not self.qwen:
             graph = compile_graph(root, cfg, self.meta)
             opts = ort.SessionOptions()
             opts.intra_op_num_threads = min(8, os.cpu_count() or 1)
@@ -362,7 +371,7 @@ class Detector:
             lid=self.lid.name,
             min_words=self.meta["min_words"],
             max_tokens=self.max_length,
-            device="cpu",
+            device=self.device,
             dtype="fp32",
         )
 
@@ -373,6 +382,9 @@ class Detector:
         return None
 
     def close(self):
+        close = getattr(self.session, "close", None)
+        if close:
+            close()
         self.session = None
 
 
@@ -381,9 +393,24 @@ def controller(root, home, pin, lid_path):
     from runtime_controller import Candidate, RuntimeController
 
     gate = LanguageId(lid_path)
-    candidate = Candidate("onnx:cpu:fp32", "CPU · ONNX Runtime", "cpu", "onnx", "fp32")
+    candidates = [Candidate("onnx:cpu:fp32", "CPU · ONNX Runtime", "cpu", "onnx", "fp32")]
+    meta = json.loads((root / "model.json").read_text())
+    if meta.get("architecture", "modernbert") == "modernbert" and mlx_gpu():
+        candidates.insert(0, Candidate("mlx:gpu:fp32", "Apple GPU · MLX", "gpu", "mlx", "fp32"))
     return RuntimeController(
         home / "runtime.json",
-        lambda: ([candidate], pin["revision"] + "-crf3"),
-        lambda _: Detector(root, pin, gate),
+        lambda: (candidates, pin["revision"] + "-crf3"),
+        lambda candidate: Detector(root, pin, gate, candidate),
     )
+
+
+def mlx_gpu():
+    import importlib
+    from model_plan import _mlx_probe, mlx_thread
+
+    try:
+        mx = importlib.import_module("mlx.core")
+        mlx_thread().submit(_mlx_probe, mx).result()
+        return True
+    except Exception:
+        return False
