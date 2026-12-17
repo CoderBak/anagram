@@ -28,6 +28,7 @@
   "anagram_filter/THIRD_PARTY_NOTICES",
   "detector_graph.py",
   "qwen_detector.py",
+  "mps_detector.py",
   "qwen-graphs.json",
   "inference_passes.py",
   "detector-graph.json",
