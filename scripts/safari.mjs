@@ -1,6 +1,6 @@
 // Generate a macOS app wrapper. Never opens Xcode/Safari, signs, installs or publishes.
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import JSON5 from "json5";
@@ -70,8 +70,11 @@ export function createSafariProject(destination, identifier = "dev.coderbak.Anag
   const project = join(destination, "Anagram", "Anagram.xcodeproj");
   if (!existsSync(project)) throw new Error(`The packager did not create ${project}`);
   setBundleIdentifiers(project, identifier);
-  copyFileSync(join(root, "native/safari/SafariWebExtensionHandler.swift"),
-    join(destination, "Anagram/Anagram Extension/SafariWebExtensionHandler.swift"));
+  // The handler reaches the scoring XPC service by its bundle identifier, which follows the app's.
+  const handler = readFileSync(join(root, "native/safari/SafariWebExtensionHandler.swift"), "utf8");
+  if (!handler.includes('serviceName: "dev.coderbak.Anagram.Scoring"')) throw new Error("Safari handler has no scoring service name");
+  writeFileSync(join(destination, "Anagram/Anagram Extension/SafariWebExtensionHandler.swift"),
+    handler.replace('serviceName: "dev.coderbak.Anagram.Scoring"', `serviceName: "${identifier}.Scoring"`));
   return project;
 }
 
