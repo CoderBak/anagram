@@ -747,6 +747,20 @@ test.describe("model memory in Setup", () => {
 });
 
 test.describe("the popup", () => {
+  // Both buttons open a tab and immediately close their own popup. Chromium can
+  // report the close before Playwright acknowledges the mouse release.
+  async function checkPopupDestination(popup, button, url) {
+    const [destination] = await Promise.all([
+      popup.context().waitForEvent("page"),
+      popup.waitForEvent("close"),
+      popup.locator(button).click().catch(error => {
+        if (!popup.isClosed()) throw error;
+      }),
+    ]);
+    await expect(destination).toHaveURL(url);
+    await destination.waitForLoadState("domcontentloaded");
+  }
+
   test.use({ build: device("linux-cpu"), launch: { args: [NO_MODEL_HOSTS] } });
 
   test("says to keep the browser open only while the model downloads", async ({ extension }) => {
@@ -812,9 +826,7 @@ test.describe("the popup", () => {
     expect(textButton.x).toBeGreaterThanOrEqual(pdfButton.x + pdfButton.width);
     expect(await popup.locator(".btn:visible:not([data-variant])").count(), "the new entries are secondary: at most one filled button").toBeLessThanOrEqual(1);
 
-    const paste = context.waitForEvent("page");
-    await popup.locator("#analyzeText").click();
-    await expect(await paste).toHaveURL(extension.url("paste.html"));
+    await checkPopupDestination(popup, "#analyzeText", extension.url("paste.html"));
 
     // The popup closes itself after a click (here: its tab), so the reader is asked from a fresh one.
     const again = await context.newPage();
@@ -823,9 +835,7 @@ test.describe("the popup", () => {
     await page.bringToFront();
     await again.reload({ waitUntil: "load" });
     await again.waitForFunction(() => !document.getElementById("action").disabled, null, { timeout: 10000 });
-    const reader = context.waitForEvent("page");
-    await again.locator("#openReader").click();
-    await expect(await reader).toHaveURL(extension.url("reader.html"));
+    await checkPopupDestination(again, "#openReader", extension.url("reader.html"));
   });
 
   test("on a page nothing can run on, the one action is the reader and it is not offered twice", async ({ extension }) => {
