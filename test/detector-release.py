@@ -275,6 +275,63 @@ class ReleaseTests(unittest.TestCase):
                 component.close()
 
 
+class MLXParity(unittest.TestCase):
+    def test_mlx_matches_onnx_on_random_weights(self):
+        try:
+            self.assertTrue(detector.mlx_gpu())
+        except AssertionError:
+            self.skipTest("requires MLX on a Metal GPU")
+        from detector_graph import compile_graph
+        from mlx_detector import MLXSession
+        from runtime_controller import import_onnxruntime
+
+        ort = import_onnxruntime()
+        rng = np.random.default_rng(0)
+        hidden, kinds = 16, ["full_attention", "sliding_attention", "sliding_attention"]
+        shapes = {"embeddings.tok_embeddings.weight": [40, hidden], "embeddings.norm.weight": [hidden],
+                  "final_norm.weight": [hidden]}
+        for i in range(len(kinds)):
+            shapes |= {f"layers.{i}.attn.Wqkv.weight": [3 * hidden, hidden], f"layers.{i}.attn.Wo.weight": [hidden, hidden],
+                       f"layers.{i}.mlp_norm.weight": [hidden], f"layers.{i}.mlp.Wi.weight": [64, hidden],
+                       f"layers.{i}.mlp.Wo.weight": [hidden, 32]}
+            if i:
+                shapes[f"layers.{i}.attn_norm.weight"] = [hidden]
+        heads = {"token_head.weight": [3, hidden], "segment_head.weight": [15, hidden], "segment_head.bias": [15],
+                 "mixed_head.weight": [2, hidden], "mixed_head.bias": [2]}
+
+        def tensors(spec):
+            table, chunks, at = {}, [], 0
+            for name, shape in spec.items():
+                value = rng.standard_normal(shape).astype("<f4").tobytes()
+                table[name] = {"shape": shape, "dtype": "F32", "data_offsets": [at, at + len(value)]}
+                chunks.append(value)
+                at += len(value)
+            header = json.dumps(table).encode()
+            return struct.pack("<Q", len(header)) + header + b"".join(chunks)
+
+        cfg = dict(model_type="modernbert", hidden_activation="gelu", norm_eps=1e-5, attention_bias=False,
+                   mlp_bias=False, norm_bias=False, is_causal=False, hidden_size=hidden, num_attention_heads=2,
+                   local_attention=8, layer_types=kinds, cls_token_id=1, sep_token_id=2,
+                   rope_parameters={k: dict(rope_type="default", rope_theta=10000.0) for k in kinds})
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "backbone").mkdir()
+            (root / "backbone/model.safetensors").write_bytes(tensors(shapes))
+            (root / "head.safetensors").write_bytes(tensors(heads))
+            opts = ort.SessionOptions()
+            opts.add_session_config_entry("session.model_external_initializers_file_folder_path", str(root))
+            onnx = ort.InferenceSession(compile_graph(root, cfg, dict(window=64)), opts,
+                                        providers=["CPUExecutionProvider"])
+            mlx = MLXSession(root, cfg)
+            try:
+                for n in (5, 30):
+                    ids = rng.integers(3, 40, n).astype(np.int64)
+                    for a, b in zip(onnx.run(None, {"input_ids": ids}), mlx.run(None, {"input_ids": ids})):
+                        np.testing.assert_allclose(b, a, rtol=1e-3, atol=1e-3)
+            finally:
+                mlx.close()
+
+
 class PublishedCheckpointParity(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("ANAGRAM_TEST_DETECTOR_DIR"), "requires a local detector snapshot")
     def test_published_sentence_and_document_outputs(self):
