@@ -1,21 +1,42 @@
 # Anagram
 
-Anagram checks English passages on web pages, in PDFs and in pasted text for signs of AI writing or editing. Analysis runs on your device. Scores are estimates and cannot establish authorship.
+Check English passages on websites, in PDFs, or in pasted text for signs of AI writing and editing. Anagram runs on your device. Scores are estimates and cannot establish who wrote a passage.
 
-## Download v0.14.0
+[**Project and demo**](https://anagram.cal-data-audit.org/#running-anagram-in-your-browser) · [**Models and datasets**](https://huggingface.co/collections/cal-data-audit/anagram) · [**Research code**](https://github.com/cal-data-audit/anagram) · [**English guide**](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/docs/user-guide.en.md) · [**中文指南**](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/docs/user-guide.zh-CN.md)
 
-[**Chrome 137+**](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-chrome-0.14.0.zip) · [**Firefox 153+**](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-firefox-0.14.0.zip) · [Release notes, signatures and checksums](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.14.0)
+## Install Anagram 0.14.0
 
-- **Chrome** — Extract the ZIP into a folder you will keep. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select that folder.
-- **Firefox** — Extract the Firefox ZIP. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `manifest.json`. Standard Firefox keeps this temporary installation until restart.
-- **Safari on macOS** — [Build from source](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/docs/DEVELOPMENT.md#safari).
+### [Download for Chrome](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-chrome-0.14.0.zip) · Chrome 137+
 
-## Try a passage
+1. Extract the ZIP into a folder you’ll keep. The folder should contain `manifest.json`.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and select the extracted folder. Leave it in place after installation.
 
-Choose the in-browser engine if prompted. Download the recommended model (about 1.6 GB), then choose **Try a sample** and **Analyze**. You can also analyze the current page from the toolbar, allow automatic reading on selected sites or open a PDF.
+### [Download for Firefox](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-firefox-0.14.0.zip) · Firefox 153+
 
-For the optional native engine, use the installation command in setup. It selects the matching signed package for your platform and registers it for your extension.
+1. Extract the ZIP and open `about:debugging#/runtime/this-firefox`.
+2. Click **Load Temporary Add-on** and select `manifest.json` inside the extracted folder.
 
-[English guide](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/docs/user-guide.en.md) · [中文指南](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/docs/user-guide.zh-CN.md) · [Privacy](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/PRIVACY.md) · [Report an issue](https://github.com/CoderBak/anagram-plugin/issues)
+This is a temporary installation. Repeat step 2 after restarting Firefox.
 
-[Release source](https://github.com/CoderBak/anagram-plugin/tree/v0.14.0) · [Development](https://github.com/CoderBak/anagram-plugin/tree/dev) · [AGPL v3 or later](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/LICENSE) · [Third-party notices](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/THIRD_PARTY_NOTICES.md)
+**Safari 27+ on Mac** is experimental. See the [developer instructions](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/docs/DEVELOPMENT.md#safari) for a temporary build. There’s no signed Safari app in this release.
+
+## Try it on a passage
+
+1. In setup, choose **In-browser engine** if prompted, keep the recommended model, and select **Download model**. Allow about 1.6 GB for the first download. No installation script is needed.
+2. When setup says **Ready**, click **Try a sample**, then **Analyze**. This works without granting access to any website.
+3. Open an English article, click Anagram in the browser toolbar, and choose **Analyze this page**. You can also allow automatic reading on sites you select.
+
+You can choose which passages show scores in **Settings → Paragraph marks**.
+
+<a href="assets/anagram-plugin-paper-demo.png"><img src="assets/anagram-plugin-paper-demo.png" width="620" alt="Anagram marks the prompt and paper quotation with green dots, underlines generated background text in red, and highlights part of the summary in yellow."></a>
+
+[See the example in the article](https://anagram.cal-data-audit.org/#anagram-plugin-demo) · [Open the full screenshot](assets/anagram-plugin-paper-demo.png)
+
+## Optional local engine
+
+On supported computers, select **Local engine** in setup, grant the requested permission, and review **View command**. Run the command shown for your installation. It downloads the matching signed package and connects it to your extension.
+
+[Release notes, checksums and signatures](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.14.0) · [Privacy](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/PRIVACY.md) · [Report an issue](https://github.com/CoderBak/anagram-plugin/issues)
+
+[Release source](https://github.com/CoderBak/anagram-plugin/tree/v0.14.0) · [Development branch](https://github.com/CoderBak/anagram-plugin/tree/dev) · [AGPL v3 or later](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/LICENSE) · [Third-party notices](https://github.com/CoderBak/anagram-plugin/blob/v0.14.0/THIRD_PARTY_NOTICES.md)
