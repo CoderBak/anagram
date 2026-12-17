@@ -25,6 +25,7 @@ jobs:
     with:
       ref: ${{ github.ref_name }}
       systems: '["macos-latest"]'
+      parallel_browser_tests: true
 
   release:
     needs: gate

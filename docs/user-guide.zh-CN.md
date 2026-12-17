@@ -8,8 +8,9 @@
 运行；分析时请保持固定的 Anagram 引擎标签页打开。完整 Safari 应用在 Apple Silicon Mac 上
 也提供可选的“本地引擎”，与 Chrome、Firefox 一样可以在设置中切换。临时扩展只提供
 浏览器内引擎，需要兼容的 GPU，不会回退到 CPU。请使用阅读器的文件选择器打开本地 PDF。
-此版本尚待 Mac 真机验证；打包与验证
-步骤见[开发文档](DEVELOPMENT.md#safari)。
+完整 Safari 应用仍在测试中。如需临时安装，先[构建 Safari 扩展](DEVELOPMENT.md#safari)，
+再到 **Safari 浏览器 → 设置 → 开发者 → 添加临时扩展**，选择 `output/safari-mv3` 文件夹。
+如果找不到“开发者”，请在“高级”中打开“显示网页开发者功能”。退出 Safari 或 24 小时后，临时扩展会被移除。
 
 使用 Chrome 137 或更高版本时，请下载 [Chrome 完整版 ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-chrome-0.15.0.zip)。
 如果选择[已签名的本地引擎](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.15.0)，安装命令会自动下载所需文件。
@@ -51,9 +52,7 @@
 
 发行版提供本地引擎的安装命令。本地开发版禁用该命令。
 
-使用 Firefox 153 或更高版本（含 ESR）时，请下载 [Firefox 版 ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-firefox-0.15.0.zip)。Firefox 只有在 ESR、Developer Edition 和
-Nightly 中、并在 `about:config` 里把 `xpinstall.signatures.required` 设为 false 时，才会长期
-保留未签名的附加组件；其他版本可在 `about:debugging` 中临时加载，重启 Firefox 后失效。
+使用 Firefox 153 或更高版本（含 ESR）时，请下载 [Firefox 版 ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-firefox-0.15.0.zip)。解压后打开 `about:debugging#/runtime/this-firefox`，选择**临时载入附加组件**，再选择解压文件夹中的 `manifest.json`。重启 Firefox 后需要重新载入。
 
 ## 阅读
 
@@ -64,6 +63,7 @@ Google Play 图书、Libby 和 VitalSource Bookshelf 在来自
 另一个地址的框架中显示书籍，开关会同时申请这两个地址；用旧版本授权过的阅读器会显示为
 关闭，重新打开一次开关即可。
 
+- **评分标签**默认选择**仅存疑**。插件仍会读取符合条件的段落，并在工具栏菜单中统计数量。要查看所有结果，请选择**设置 → 段落标记 → 评分标签 → 每一段**。更新会保留已经保存的选择。
 - 绿点表示检测器将段落判为人工撰写，其他已评分的段落保留数字标签。悬停或轻触任一标记即可同时查看检测结果和人工撰写、AI 辅助、AI 生成的文字占比。分数为 AI 生成占比加上 AI 辅助占比的一半。使用 11 月 28 日的模型时，分数不超过 10% 判为人工撰写，达到 80% 判为 AI 生成，两者之间判为 AI 辅助。在包含不同类别的段落中，彩色下划线会标出对应句子的类别。
 - 按 Tab 键可聚焦段落标记，用上下方向键切换标记，按 Enter 或空格查看判定，按 Esc 返回标记。
 - 当前版本分析至少 50 个词的英文正文。同一作者的相邻短段落可合并分析。

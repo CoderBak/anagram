@@ -2,6 +2,7 @@
 
 ## [0.15.0] — 2026-12-17
 
+- Score labels now appear only on flagged passages by default. To see all results, choose **Settings → Paragraph marks → Score labels → Every paragraph**. Anagram keeps your saved choice. Thanks to [@mattf1n](https://github.com/CoderBak/anagram-plugin/pull/2).
 - Passage marks follow changing text, page navigation and website themes. Returning to a sleeping tab restores completed readings and retries interrupted work.
 - Setup shows which model you selected. Downloads use [cal-data-audit/anagram-detector](https://huggingface.co/cal-data-audit/anagram-detector) and reuse verified files from previous installations.
 - After switching to the local engine, you can remove incomplete browser downloads in Settings even if the saved download record is damaged.

@@ -19,6 +19,10 @@ on:
         description: "The runners to test on, as a JSON list; empty for the usual ones and the Firefox job"
         type: string
         default: ""
+      parallel_browser_tests:
+        description: "Run the complete macOS browser suite on separate runners for a release"
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ inputs.ref || github.ref }}
@@ -77,6 +81,7 @@ jobs:
       # Every browser suite under test/pw, not a list of them: a list left the PDF reader's
       # read-ahead, placement and viewer, the paste page, the setup page and capture out.
       - name: browser suites (all of test/pw, local fixtures)
+        if: ${{ !inputs.parallel_browser_tests }}
         run: npm run test:pw
       - name: device matrix
         run: npm run test:matrix
@@ -102,6 +107,39 @@ jobs:
         with:
           name: playwright-failures-${{ matrix.os }}
           path: test-results/pw/*/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release-browser:
+    if: inputs.parallel_browser_tests
+    name: macOS browser tests (${{ matrix.shard }}/4)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      ANAGRAM_ARTIFACTS: ${{ github.workspace }}/test-results/ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: npm run build
+      - run: npm run test:pw -- --shard=${{ matrix.shard }}/4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: browser-failures-macos-${{ matrix.shard }}
+          path: |
+            test-results/ci
+            test-results/pw/*/
           if-no-files-found: ignore
           retention-days: 7
 

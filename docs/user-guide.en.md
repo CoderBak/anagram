@@ -9,8 +9,10 @@ Keep its pinned Anagram engine tab open during analysis. A full Safari app
 build also offers the optional **Local engine** on Apple Silicon, with the same Settings
 switch as Chrome and Firefox. Temporary extensions offer only the browser engine, which
 requires a compatible GPU and never falls back to CPU inference. Open local PDFs with the
-reader's file picker. This version is awaiting real-Mac verification; see
-[Development](DEVELOPMENT.md#safari) for packaging and verification steps.
+reader's file picker. The complete Safari app is experimental. For a temporary installation,
+[build the Safari extension](DEVELOPMENT.md#safari), then select the `output/safari-mv3` folder
+under **Safari → Settings → Developer → Add Temporary Extension**. Enable **Show features for web developers**
+in **Advanced** if needed. Safari removes temporary extensions when it quits or after 24 hours.
 
 For Chrome 137 or later, download [the full Chrome ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-chrome-0.15.0.zip).
 The installation command in setup downloads the optional [signed local engine](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.15.0) if you select it.
@@ -63,10 +65,9 @@ beside Retry.
 
 The installer command is available in release builds. Local development builds disable it.
 
-For Firefox 153 or later, including ESR, download the [Firefox ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-firefox-0.15.0.zip). Firefox keeps an
-unsigned add-on only in ESR, Developer Edition and Nightly with
-`xpinstall.signatures.required` set to false in `about:config`; elsewhere, `about:debugging`
-loads it until Firefox restarts.
+For Firefox 153 or later, including ESR, download the [Firefox ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-firefox-0.15.0.zip). Extract it, open
+`about:debugging#/runtime/this-firefox`, select **Load Temporary Add-on** and choose
+`manifest.json` in the extracted folder. Repeat after restarting Firefox.
 
 ## Read
 
@@ -79,6 +80,7 @@ Google Play Books, Libby and VitalSource Bookshelf show the book
 in a frame from a second address, and the switch asks for both; a reader granted with an
 older version shows as off until you switch it on again.
 
+- **Score labels** defaults to **Flagged only**. Anagram still reads eligible passages and counts them in the toolbar menu. To see every result, select **Settings → Paragraph marks → Score labels → Every paragraph**. If you already chose a setting, the update keeps it.
 - A green dot means the detector rated the passage human-written. Other scored passages keep their numbered chip. Hover or tap either mark to see the verdict alongside the human, AI-assisted and AI-generated shares. The score adds the AI-generated share and half the AI-assisted share. For the November 28 models, a score of 10% or less is Human. A score of 80% or more is AI-generated. Scores between those thresholds are AI-assisted. On mixed passages, the colored underlines show which sentences received each rating. Tab to a mark, use the up and down arrows to move between marks, and press Enter or Space to open a verdict. Escape returns to the mark.
 - The current release assesses English prose with at least 50 words. Anagram groups short neighboring paragraphs from the same voice when possible.
 - Under **Settings → Paragraph marks**, choose whether to flag AI-generated paragraphs alone or include AI-assisted paragraphs.
