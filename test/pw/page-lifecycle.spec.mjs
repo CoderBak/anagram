@@ -677,3 +677,26 @@ test.describe("Sentence detector while a tab is away", () => {
     expect(nativeHost.textsSince(mark).filter(t => t.includes("SAVED"))).toEqual([]);
   });
 });
+
+test.describe("Score labels on a fresh profile", () => {
+  test.use({ launch: { initialDisplayMode: null } });
+
+  test("only flagged passages get labels until the reader opts into every paragraph", async ({ page, pages, nativeHost, storage, tell }) => {
+    nativeHost.setState({ rules: [
+      { contains: "original paragraph", result: { bucket: 0, score: 0, probs: [1, 0, 0, 0], tokens: 110 } },
+      { contains: "generated paragraph", result: { bucket: 3, score: 1, probs: [0, 0, 0, 1], tokens: 110 } },
+    ] });
+    pages.serve({ "/labels": PAGE("Labels", paragraph("original") + paragraph("generated")) });
+    await page.goto(pages.url("/labels"));
+    await expect.poll(async () => (await tell(page, { action: "getTabState", reportOffset: 0 })).report.counts.read).toBe(2);
+    await expect(page.locator("#generated .pill.scored")).toHaveCount(1);
+    await expect(page.locator("#original " + BADGE_SEL)).toHaveCount(0);
+    expect(await storage.get(["displayMode"])).toEqual({});
+    const mark = nativeHost.textMark();
+    await storage.set({ displayMode: "all" });
+    await expect(page.locator(".pill.scored")).toHaveCount(2);
+    expect(nativeHost.textsSince(mark)).toEqual([]);
+    await page.reload();
+    await expect(page.locator(".pill.scored")).toHaveCount(2);
+  });
+});

@@ -178,7 +178,7 @@ export async function setViewportSafe(page, viewport = VIEWPORT) {
 }
 
 /** `extDir` selects a shipping build; the default test build pregrants fixture pages. */
-export async function launchFirefox({ nativeFixture, extraPrefs = {}, args = [], viewport = VIEWPORT, extDir = null } = {}) {
+export async function launchFirefox({ nativeFixture, extraPrefs = {}, args = [], viewport = VIEWPORT, extDir = null, initialDisplayMode = "all" } = {}) {
   if (!extDir) requireFirefoxBuild();
   const firefox = await resolveFirefox();
   const fixture = nativeFixture ?? await createNativeFixture();
@@ -229,11 +229,15 @@ export async function launchFirefox({ nativeFixture, extraPrefs = {}, args = [],
     throw e;
   }
   const extUrl = (path) => `moz-extension://${EXT_UUID}/${path.replace(/^\//, "")}`;
-  let detach, carrier;
+  let detach;
+  const carrier = await openExtensionPage(browser, extUrl("options.html"));
+  // Scoring fixtures inspect chips for every verdict, including unflagged passages.
+  if (initialDisplayMode !== null) {
+    await carrier.evaluate(displayMode => browser.storage.local.set({ displayMode }), initialDisplayMode);
+  }
   if (testPort) {
     // This carrier stays open: its closures implement the test port on the isolated
     // background page. The actual scoring process still speaks framed stdio.
-    carrier = await openExtensionPage(browser, extUrl("options.html"));
     const manifest = JSON.parse(readFileSync(join(extDir ?? EXT, "manifest.json"), "utf8"));
     detach = await attachTestPort(carrier, fixture, manifest.permissions?.includes("nativeMessaging") ?? false);
   }
@@ -245,6 +249,7 @@ export async function launchFirefox({ nativeFixture, extraPrefs = {}, args = [],
   // Only the test build registers anything: the shipping one has been granted no site, so
   // there is no content script to wait for and waiting would only print a false alarm.
   if (!extDir) await waitForRegistration(browser, extUrl, carrier);
+  if (!testPort) await carrier.close();
   return { browser, firefox, extId, extUrl, fixture };
 }
 

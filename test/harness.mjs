@@ -211,6 +211,7 @@ export async function launchExtension({
   testPort = process.platform === "win32",
   viewport = { width: 1280, height: 850 },
   classicScrollbars = false,
+  initialDisplayMode = "all",
   ...contextOptions
 } = {}) {
   if (!extDir) requireBuild();
@@ -233,6 +234,11 @@ export async function launchExtension({
     .catch(async error => { await cleanup(); throw error; });
   cleanupAfterBrowserClose(context, "close", cleanup);
   try {
+    // Scoring fixtures inspect chips for every verdict, including unflagged passages.
+    // Pass null to exercise unset storage and the shipped default instead.
+    if (initialDisplayMode !== null) {
+      await sw.evaluate((displayMode) => chrome.storage.local.set({ displayMode }), initialDisplayMode);
+    }
     if (testPort) detach = await attachTestPort(sw, fixture, nativeGranted);
     else registerTestHost(join(profile, "NativeMessagingHosts", HOST_NAME + ".json"), fixture, "chrome", extId);
     if (!extDir) await waitForRegistration(sw);

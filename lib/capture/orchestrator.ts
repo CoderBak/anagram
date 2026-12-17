@@ -199,7 +199,7 @@ interface SettingsSnapshot {
 const DEFAULT_SNAPSHOT: SettingsSnapshot = {
   showHighlights: true,
   underlineScope: "flagged",
-  displayMode: "all",
+  displayMode: settings.displayMode.fallback,
   flagFrom: DEFAULT_FLAG_FROM,
   detectorFlagFrom: null,
 };
@@ -325,7 +325,7 @@ export function createOrchestrator(
   }
   let visible = true;
   let highlightsEnabled = true;
-  let displayMode: "all" | "flagged" = "all";
+  let displayMode = DEFAULT_SNAPSHOT.displayMode;
   /** The word a paragraph is flagged from (Settings): counted, listed, underlined. */
   let flagFrom: FlagFrom = DEFAULT_FLAG_FROM;
   /** Underlines on the flagged paragraphs, or on every paragraph read (Settings). */

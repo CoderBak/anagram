@@ -409,6 +409,9 @@ async function nativeOptional(label, executablePath) {
     label = `${label} (Chrome ${version})`;
     registerTestHost(join(run.profile, "NativeMessagingHosts", `${HOST_NAME}.json`), fixture, "chrome", extId);
     const before = await run.sw.evaluate(async () => await chrome.permissions.contains({ permissions: ["nativeMessaging"] }));
+    // This reader opted to see every label. The update must keep that preference
+    // and continue to draw one label per article, including unflagged text.
+    await run.sw.evaluate(() => chrome.storage.local.set({ displayMode: "all" }));
     // Keep one real document open through replacement of its extension world.
     // A visible chip alone can be an orphan from the old world. Check that
     // the worker can still talk to its owner and that each article has one.
@@ -436,10 +439,12 @@ async function nativeOptional(label, executablePath) {
     const page = await extPage(run.context, extId, "options.html", []);
     const after = await page.evaluate(async () => ({
       granted: await chrome.permissions.contains({ permissions: ["nativeMessaging"] }),
+      displayMode: (await chrome.storage.local.get("displayMode")).displayMode,
       optional: chrome.runtime.getManifest().optional_permissions,
       version: chrome.runtime.getManifest().version,
     }));
     check(`${label}: the same extension was upgraded`, updatedId === extId && after.version === JSON.parse(update).version, JSON.stringify(after));
+    check(`${label}: the update preserves Every paragraph`, after.displayMode === "all", after.displayMode);
     // What chrome://extensions lists under the extension's errors: an optional permission the
     // browser does not take as one is dropped with a warning there.
     const manager = await run.context.newPage();

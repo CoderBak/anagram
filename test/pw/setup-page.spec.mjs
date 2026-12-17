@@ -88,10 +88,10 @@ test.describe("the setup page", () => {
     await expect(settings.locator("#extensionUpdate")).toBeHidden();
     await expect(notice).toBeHidden();
   });
-  test.use({ build: device("linux-cpu"), launch: { args: [NO_MODEL_HOSTS] } });
+  test.use({ build: device("linux-cpu"), launch: { args: [NO_MODEL_HOSTS], initialDisplayMode: null } });
 
   test("reading preferences open during setup and follow edits in either tab", async ({ extension, storage }) => {
-    await storage.set({ flagFrom: "heavy", displayMode: "flagged", showHighlights: false, underlineScope: "all" });
+    await storage.set({ flagFrom: "heavy", showHighlights: false, underlineScope: "all" });
     const setup = await openScripted(extension, "onboarding.html", "needed");
     const settings = await openScripted(extension, "options.html", "needed");
     await setup.locator("#verdictCard summary").click();
@@ -99,6 +99,7 @@ test.describe("the setup page", () => {
     await expect(flag).toBeVisible();
     await expect(flag).toHaveValue("ai");
     await expect(setup.getByLabel("Score labels")).toHaveValue("flagged");
+    await expect(settings.getByLabel("Score labels")).toHaveValue("flagged");
     await expect(setup.getByLabel("Underlines")).toHaveValue("off");
     await flag.selectOption("light");
     await expect.poll(() => storage.get(["flagFrom", "detectorFlagFrom"])).toEqual({flagFrom: "heavy", detectorFlagFrom: "light"});
@@ -109,6 +110,7 @@ test.describe("the setup page", () => {
     await expect(settings.getByLabel("Underlines")).toHaveValue("flagged");
     await settings.getByLabel("Underlines").selectOption("off");
     await setup.reload();
+    await expect(setup.getByLabel("Score labels")).toHaveValue("all");
     await expect(setup.getByLabel("Underlines")).toHaveValue("off");
     await expect(flag).toHaveValue("light");
     await expect(setup.getByRole("link", { name: "Open Settings" })).toHaveAttribute("href", "/options.html");

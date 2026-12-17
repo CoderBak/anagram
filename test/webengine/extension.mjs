@@ -61,15 +61,17 @@ try {
   const tab = await setup.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)?.id, page.url());
   expect(tab).toBeDefined();
   const settled = async count => {
-    let failures = 0;
+    let failures = 0, flagged;
     await expect.poll(async () => {
       const s = await setup.evaluate(id => chrome.tabs.sendMessage(id, { action: "getTabState" }, { frameId: 0 })
         .catch(() => null), tab);
       if (s?.unavailable) failures++;
+      flagged = s?.flagged;
       return s?.scored;
     }, { timeout: 300_000, intervals: [200], message: "A verdict for each visible article" }).toBe(count);
     expect(failures).toBe(0);
-    await expect(page.locator('article [data-anagram="host"]')).toHaveCount(count);
+    // The default hides unflagged labels while keeping all verdicts in the report.
+    await expect(page.locator('article [data-anagram="host"]')).toHaveCount(flagged);
   };
   await settled(1);
   console.log("PASS  First article scored");
