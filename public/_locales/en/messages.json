@@ -1,4 +1,8 @@
 {
+  "engineMacGpuChoice": {
+    "message": "Fastest on this Mac: run on its graphics card with a one-time $1 install.",
+    "description": "Engine card on an Intel Mac: the local engine runs on the Metal GPU. $1 is Terminal."
+  },
   "engineCpuChoice": {
     "message": "Run on your CPU with a one-time $1 install.",
     "description": "CPU-only setup. $1 is the name of the terminal application (Terminal or PowerShell)."

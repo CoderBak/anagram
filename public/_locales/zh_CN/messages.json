@@ -1,4 +1,8 @@
 {
+  "engineMacGpuChoice": {
+    "message": "在这台 Mac 上最快：一次性在$1中安装后，使用显卡运行。",
+    "description": "Engine card on an Intel Mac: the local engine runs on the Metal GPU. $1 is Terminal."
+  },
   "engineCpuChoice": {
     "message": "在 $1 中安装一次，即可用电脑的 CPU 运行。",
     "description": "CPU-only setup. $1 is the name of the terminal application (Terminal or PowerShell)."

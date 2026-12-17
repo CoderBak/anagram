@@ -11,7 +11,9 @@ const version = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).
 const team = process.env.ANAGRAM_APPLE_TEAM;
 const signingIdentity = process.env.ANAGRAM_SIGNING_IDENTITY ?? (team ? "Apple Development" : "-");
 if (team && !/^[A-Z0-9]{10}$/.test(team)) throw new Error("Invalid Apple team ID");
-const bundleId = `dev.coderbak.${appName}`;
+// A personal or other Apple team cannot sign under dev.coderbak: ANAGRAM_BUNDLE_ID picks the app's identifier.
+const bundleId = process.env.ANAGRAM_BUNDLE_ID ?? `dev.coderbak.${appName}`;
+if (!/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(bundleId)) throw new Error("Invalid ANAGRAM_BUNDLE_ID");
 const run = (command, args) => execFileSync(command, args, { cwd: root, stdio: "inherit" });
 mkdirSync(resolve(root, "output"), { recursive: true });
 // Preserve existing projects, signing settings and installed copies.
@@ -24,7 +26,8 @@ const archive = resolve(projectRoot, "Anagram.xcarchive");
 run("xcodebuild", ["-project", project, "-scheme", appName, "-configuration", "Debug",
   "-derivedDataPath", derived, "-destination", "platform=macOS",
   "-archivePath", archive, "archive", `CODE_SIGN_IDENTITY=${signingIdentity}`,
-  ...(team ? ["CODE_SIGN_STYLE=Automatic", `DEVELOPMENT_TEAM=${team}`] : ["CODE_SIGN_STYLE=Manual"]),
+  // With a team, let Xcode create the development certificate and profiles from its signed-in account.
+  ...(team ? ["-allowProvisioningUpdates", "CODE_SIGN_STYLE=Automatic", `DEVELOPMENT_TEAM=${team}`] : ["CODE_SIGN_STYLE=Manual"]),
   `MARKETING_VERSION=${version}`, "MACOSX_DEPLOYMENT_TARGET=14.0"]);
 const app = resolve(archive, `Products/Applications/${appName}.app`);
 const appex = resolve(app, `Contents/PlugIns/${appName} Extension.appex`);
@@ -33,7 +36,7 @@ mkdirSync(resolve(service, "Contents/MacOS"), { recursive: true });
 writeFileSync(resolve(service, "Contents/Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>dev.coderbak.Anagram.Scoring</string>
+<key>CFBundleIdentifier</key><string>${bundleId}.Scoring</string>
 <key>CFBundleExecutable</key><string>Scoring</string>
 <key>CFBundlePackageType</key><string>XPC!</string>
 <key>CFBundleVersion</key><string>1</string>

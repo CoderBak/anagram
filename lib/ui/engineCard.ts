@@ -228,8 +228,9 @@ export function mountEngineCard(options: EngineCardOptions): { refresh(): void }
       oneClickTight.hidden = !d.tight && !d.suggestedMemoryGiB;
       source.href = nativePanel.installerSourceUrl(d.os === "windows");
       terminalInstructions.textContent = d.reason === "cpu" ? t("engineCpuChoice", d.os === "windows" ? "PowerShell" : "Terminal")
+        : d.reason === "intel-mac" && d.native ? t("engineMacGpuChoice", "Terminal")
         : t(d.os === "windows" ? "engineTerminalWhatWindows" : "engineTerminalWhat");
-      if (d.offer === "terminal-only") { delete terminalButton.dataset.variant; } else terminalButton.dataset.variant = "outline";
+      if (d.offer === "terminal-only" || (d.reason === "intel-mac" && d.native)) { delete terminalButton.dataset.variant; } else terminalButton.dataset.variant = "outline";
     }
     options.onUpdate?.(null, null);
   }

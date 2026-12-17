@@ -108,12 +108,11 @@ function machineOf(i: DeviceInputs, os: Os): Machine {
   return "other";
 }
 
-/** Where the local engine installs: Apple Silicon macOS, x64 Windows, glibc Linux (x86_64 or
- *  arm64). A Mac whose kind nobody could tell is given the benefit of the doubt: the
- *  installer itself says so on an Intel one. */
+/** Where the local engine installs: macOS (Apple Silicon, and Intel through PyTorch on the
+ *  Metal GPU), x64 Windows, glibc Linux (x86_64 or arm64). */
 function nativeInstalls(os: Os, machine: Machine, i: DeviceInputs): boolean {
   if (i.browser === "safari" && (os !== "mac" || i.nativeBridge !== true)) return false;
-  if (os === "mac") return machine !== "intel-mac";
+  if (os === "mac") return true;
   if (os === "windows") return i.architecture !== "arm";
   return os === "linux";
 }
@@ -154,6 +153,9 @@ export function decide(i: DeviceInputs, modelBytes = TIERS[0].bytes, minBrowserM
   const path: "webgpu" | "cpu" = (i.gpu && i.gpu.fits !== false) ? "webgpu" : "cpu";
   const inBrowser = { ...base, ...(minBrowserMemoryGiB && i.deviceMemory === undefined ? {suggestedMemoryGiB: minBrowserMemoryGiB} : {}), path, tight: fits.tight, tier: fits.tier.id, fallback: i.browser === "safari" ? null : fits.fallback };
   if (native && path === "cpu") return { ...inBrowser, offer: "choice", reason: "cpu" };
+  // On an Intel Mac the local engine scores on the Metal GPU several times faster than the
+  // browser can (anagramd/mps_detector.py): always offer it beside the in-browser engine.
+  if (native && machine === "intel-mac") return { ...inBrowser, offer: "choice", reason: "intel-mac" };
   const reason = !native ? (machine === "intel-mac" ? "intel-mac" : "no-installer") : "webgpu";
   return { ...inBrowser, offer: "auto-inbrowser", reason };
 }
