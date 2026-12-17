@@ -1,0 +1,76 @@
+{
+  "config.json": {
+    "format": "anagram-detector/1",
+    "classes": [
+      "human",
+      "ai_assisted",
+      "ai_generated"
+    ],
+    "heads": [
+      "token",
+      "segment",
+      "mixed"
+    ],
+    "release_id": "2026-12-01-200m-ettin_research",
+    "document_fraction_basis": "all_labeled_characters",
+    "architecture": "modernbert",
+    "language": "en",
+    "release_date": "2026-12-01",
+    "size": "200m",
+    "window": 512,
+    "stride": 256,
+    "min_words": 50
+  },
+  "backbone/config.json": {
+    "model_type": "modernbert",
+    "hidden_activation": "gelu",
+    "norm_eps": 1e-05,
+    "hidden_size": 512,
+    "num_attention_heads": 8,
+    "num_hidden_layers": 12,
+    "global_attn_every_n_layers": 3,
+    "global_rope_theta": 160000,
+    "local_rope_theta": 160000
+  },
+  "crf.json": {
+    "W": [
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "alpha": [
+      0,
+      0,
+      0
+    ],
+    "delta": [
+      0,
+      0,
+      0
+    ],
+    "lambda": 1,
+    "gamma": 1,
+    "l_min": 1
+  }
+}

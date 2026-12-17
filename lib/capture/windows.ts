@@ -363,6 +363,8 @@ export interface WindowVerdict extends TextSpan {
 export interface UnitVerdict {
   /** The unit's id. */
   id: string;
+  /** The page has scheduled another attempt. This is never part of a cached score. */
+  willRetry?: boolean;
   /**
    * The ONE verdict the chip, the flagged state, the panel, the toolbar count and the
    * report follow, in wire shape so band()/formatScore()/the distribution readout take it

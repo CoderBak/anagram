@@ -13,9 +13,11 @@
 // trafilatura discards on a bare token ("social", "related"), we require the
 // COMPOUND form ("social-share", "related-articles") — a paper's
 // `<section class="related-work">` is content, not chrome.
+import { domProperty, query, queryAll, attr, matches, closest } from "./element";
 import { CONSENT_BANNER_SELECTORS } from "./consentBanners";
 import { keptUntilChanged } from "./kept";
-import { INLINE_FALLBACK_TAGS } from "./tags";
+import { INLINE_FALLBACK_TAGS, tagOf } from "./tags";
+import { registrableDomain } from "../publicSuffixes";
 
 /** Landmark roles that are page chrome by definition. NOT "tablist": Bootstrap-style
  *  accordions put role="tablist" on the container that holds every panel's CONTENT
@@ -75,8 +77,8 @@ const SHELL_ELEMENT_SHARE = 0.5;
  * one `<form runat="server">`, and a page is not a sign-up box.
  */
 function isShell(el: Element): boolean {
-  if (el.querySelector(SECTIONING_SELECTOR) !== null) return true;
-  const body = el.ownerDocument?.body ?? null;
+  if (query(el, SECTIONING_SELECTOR) !== null) return true;
+  const body = domProperty(el, "ownerDocument")?.body ?? null;
   if (!body || el === body || !body.contains(el)) return false;
   const total = body.getElementsByTagName("*").length;
   return total > 0 && el.getElementsByTagName("*").length >= total * SHELL_ELEMENT_SHARE;
@@ -95,10 +97,10 @@ function isShell(el: Element): boolean {
  * carry the attribute at all.
  */
 export function isNoTranslate(el: Element): boolean {
-  if (el.getAttribute("translate") !== "no" && !el.classList.contains("notranslate")) return false;
-  const tag = el.nodeName.toUpperCase();
-  if (PAGE_LEVEL_TAGS.has(tag) || el.getAttribute("role") === "main") return false;
-  const display = el.ownerDocument.defaultView?.getComputedStyle(el).display ?? "";
+  if (attr(el, "translate") !== "no" && !matches(el, ".notranslate")) return false;
+  const tag = tagOf(el);
+  if (PAGE_LEVEL_TAGS.has(tag) || attr(el, "role") === "main") return false;
+  const display = domProperty(el, "ownerDocument").defaultView?.getComputedStyle(el).display ?? "";
   if (display === "" ? INLINE_FALLBACK_TAGS.has(tag) : display.startsWith("inline")) return false;
   return !isShell(el);
 }
@@ -187,7 +189,7 @@ const MAX_ID_PARTS = 4;
 
 function namesAPlace(el: Element, id: string): boolean {
   if (id.split(/[-_]+/).filter(Boolean).length > MAX_ID_PARTS) return true;
-  return el.ownerDocument.querySelector(`a[href$="#${CSS.escape(id)}"]`) !== null;
+  return domProperty(el, "ownerDocument").querySelector(`a[href$="#${CSS.escape(id)}"]`) !== null;
 }
 
 /**
@@ -195,8 +197,8 @@ function namesAPlace(el: Element, id: string): boolean {
  * name at all. Exported so the page diagnostics blame the name the filter really read.
  */
 export function chromeNames(el: Element): string {
-  const cls = el.getAttribute("class") ?? "";
-  let id = el.getAttribute("id") ?? "";
+  const cls = attr(el, "class") ?? "";
+  let id = attr(el, "id") ?? "";
   // The page-wide question is asked only of an id that would count against the element.
   if (id && (CHROME_TOKEN_RE.test(id) || REPLY_FORM_TOKEN_RE.test(id)) && namesAPlace(el, id)) id = "";
   return `${id} ${cls}`.slice(0, 256);
@@ -235,8 +237,8 @@ export function pageTextSize(doc: Document = document): PageTextSize {
 
 /** Characters that are not spaces, script, style or markup kept as text. */
 function textChars(el: Element): number {
-  let n = nonSpaceChars(el.textContent ?? "");
-  for (const machine of el.querySelectorAll("script,style,noscript")) n -= nonSpaceChars(machine.textContent ?? "");
+  let n = nonSpaceChars(domProperty(el, "textContent") ?? "");
+  for (const machine of queryAll(el, "script,style,noscript")) n -= nonSpaceChars(machine.textContent ?? "");
   return n;
 }
 
@@ -250,7 +252,7 @@ function nonSpaceChars(s: string): number {
 }
 
 function holdsMostOfPage(el: Element, page: PageTextSize): boolean {
-  const body = el.ownerDocument.body;
+  const body = domProperty(el, "ownerDocument").body;
   if (!body || !body.contains(el)) return false;
   const mine = textChars(el);
   // Under this it is under the share of every page long enough to be asked.
@@ -271,9 +273,9 @@ const PAGE_FOOTER_NAME_RE =
   /^(?:(?:page|site|global|main|region|pg|bottom)[-_]?)?footer(?:[-_]?(?:wrapper|container|content|inner|area|section|region|block|bottom|main))?$/i;
 
 function namesPageFooter(el: Element): boolean {
-  const id = el.getAttribute("id");
+  const id = attr(el, "id");
   if (id && PAGE_FOOTER_NAME_RE.test(id)) return true;
-  const cls = el.getAttribute("class");
+  const cls = attr(el, "class");
   if (!cls || !/footer/i.test(cls)) return false;
   return cls.split(/\s+/).some((name) => PAGE_FOOTER_NAME_RE.test(name));
 }
@@ -290,7 +292,7 @@ const MAIN_TEXT_SELECTOR = 'main,article,[role="main"],[role="article"]';
  */
 function holdsThePage(el: Element, page: PageTextSize): boolean {
   if (!holdsMostOfPage(el, page)) return false;
-  for (const main of el.ownerDocument.querySelectorAll(MAIN_TEXT_SELECTOR)) if (!el.contains(main) && !main.contains(el)) return false;
+  for (const main of domProperty(el, "ownerDocument").querySelectorAll(MAIN_TEXT_SELECTOR)) if (!Node.prototype.contains.call(el, main) && !Node.prototype.contains.call(main, el)) return false;
   return true;
 }
 
@@ -328,9 +330,9 @@ const LIST_ITEM_MIN_CHARS = 20;
  */
 function holdsAList(el: Element, depth = 2): boolean {
   const kinds = new Map<string, number>();
-  for (const child of el.children) {
+  for (const child of domProperty(el, "children")) {
     if ((child.textContent ?? "").trim().length >= LIST_ITEM_MIN_CHARS) {
-      const kind = `${child.nodeName}.${child.getAttribute("class") ?? ""}`;
+      const kind = `${child.nodeName}.${attr(child, "class") ?? ""}`;
       const seen = (kinds.get(kind) ?? 0) + 1;
       if (seen >= LIST_ITEM_MIN) return true;
       kinds.set(kind, seen);
@@ -353,12 +355,12 @@ const NOTICES_NAME_RE = /(?:^|\s)notices(?:\s|$)/i;
 /** Is this a forum's list of site notices (see above)? Exported for the page diagnostics. */
 export function siteNotices(el: Element): boolean {
   if (!NOTICES_NAME_RE.test(chromeNames(el))) return false;
-  const tag = el.nodeName.toUpperCase();
+  const tag = tagOf(el);
   if (tag === "UL" || tag === "OL") return true;
   // A box around the list (vBulletin's form, with its hidden fields beside the <ol>).
   let list = false;
-  for (const child of el.children) {
-    const t = child.nodeName.toUpperCase();
+  for (const child of domProperty(el, "children")) {
+    const t = tagOf(child);
     if (t === "UL" || t === "OL") list = true;
     else if (t === "P") return false;
   }
@@ -368,7 +370,7 @@ export function siteNotices(el: Element): boolean {
 /** A box carrying a reply-form token is the form itself only when there is something in it
  *  to type in, and when it is not the list of comments (or the box around both). */
 function isReplyForm(el: Element): boolean {
-  if (el.querySelector(`${FORM_CONTROL_SELECTOR},form`) === null) return false;
+  if (query(el, `${FORM_CONTROL_SELECTOR},form`) === null) return false;
   return !holdsAList(el);
 }
 
@@ -389,14 +391,14 @@ const CONSENT_OTHERS = CONSENT_BANNER_SELECTORS.filter((s) => !/^#[\w-]+$/.test(
  *  walk has just descended into, the ones inside it, added to `found`: a platform that draws
  *  its banner in a shadow root of its own is out of reach of any lookup over the page. */
 export function findConsentBanners(root: Element | ShadowRoot, found = new Set<Element>()): Set<Element> {
-  for (const el of root.querySelectorAll(CONSENT_OTHERS)) found.add(el);
-  const byId = root instanceof ShadowRoot ? root : root.ownerDocument;
+  for (const el of queryAll(root, CONSENT_OTHERS)) found.add(el);
+  const byId = root instanceof ShadowRoot ? root : domProperty(root, "ownerDocument");
   for (const id of CONSENT_IDS) {
     const el = byId.getElementById(id);
     if (el) found.add(el);
   }
   // Over the whole page, as the ids are: a re-scan of the box's second tab holds no list.
-  const lists = root instanceof ShadowRoot ? vendorLists(root) : root.ownerDocument === globalThis.document ? keptVendorLists() : vendorLists(root.ownerDocument);
+  const lists = byId === globalThis.document ? keptVendorLists() : vendorLists(byId);
   for (const list of lists) {
     const box = consentBoxAround(list);
     if (box) found.add(box);
@@ -427,14 +429,14 @@ const PAGE_ITSELF_SELECTOR = 'main,article,[role="main"],h1';
  */
 function vendorLists(root: Document | ShadowRoot): Element[] {
   const doc = root instanceof ShadowRoot ? root.ownerDocument : root;
-  const own = (doc.defaultView?.location.hostname ?? "").replace(/^www\./, "");
+  const own = registrableDomain(doc.defaultView?.location.hostname ?? "");
   const byList = new Map<Element, Set<string>>();
   for (const a of root.querySelectorAll<HTMLAnchorElement>(VENDOR_LINK_SELECTOR)) {
     const list = a.closest("li")?.parentElement;
     if (!list) continue;
     let host: string;
     try {
-      host = new URL(a.href).hostname.replace(/^www\./, "");
+      host = registrableDomain(new URL(a.href).hostname);
     } catch {
       continue;
     }
@@ -456,7 +458,7 @@ const keptVendorLists = keptUntilChanged(() => vendorLists(document));
 function consentBoxAround(list: Element): Element | null {
   let at = list.parentElement;
   for (let up = 0; at && up < CONSENT_BOX_LEVELS; up++, at = at.parentElement) {
-    if (PAGE_LEVEL_TAGS.has(at.nodeName.toUpperCase()) || at.matches(PAGE_ITSELF_SELECTOR) || at.querySelector(PAGE_ITSELF_SELECTOR)) return null;
+    if (PAGE_LEVEL_TAGS.has(tagOf(at)) || matches(at, PAGE_ITSELF_SELECTOR) || query(at, PAGE_ITSELF_SELECTOR)) return null;
     // (Not "most of the page's text": a list of 900 vendors is.)
     if (holdsConsentControl(at)) return at;
   }
@@ -464,8 +466,8 @@ function consentBoxAround(list: Element): Element | null {
 }
 
 function holdsConsentControl(box: Element): boolean {
-  if (box.querySelector('input[name*="consent" i]')) return true;
-  for (const control of box.querySelectorAll(CONSENT_CONTROL_SELECTOR)) {
+  if (query(box, 'input[name*="consent" i]')) return true;
+  for (const control of queryAll(box, CONSENT_CONTROL_SELECTOR)) {
     const label = (control instanceof HTMLInputElement ? control.value : (control.textContent ?? "")).replace(/\s+/g, " ").trim();
     if (label.length <= 40 && CONSENT_CONTROL_RE.test(label)) return true;
   }
@@ -475,7 +477,7 @@ function holdsConsentControl(box: Element): boolean {
 /** Is this one element a consent banner? For single questions — a re-scan root's ancestors,
  *  the page diagnostics — where a lookup over the whole page would be the wrong price. */
 export function isConsentBanner(el: Element): boolean {
-  return el.matches(CONSENT_SELECTOR);
+  return matches(el, CONSENT_SELECTOR);
 }
 
 /** A line of text this long beside a box is the text the box stands in. */
@@ -492,7 +494,7 @@ function wordsOf(text: string): string {
 function runningText(node: Node): boolean {
   if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? "").trim().length >= BESIDE_TEXT_CHARS;
   if (node.nodeType !== Node.ELEMENT_NODE) return false;
-  const tag = node.nodeName.toUpperCase();
+  const tag = tagOf(node);
   if (tag === "BR") return true;
   if (tag !== "P" && !INLINE_FALLBACK_TAGS.has(tag) && !tag.includes("-")) return false;
   return (node.textContent ?? "").trim().length >= BESIDE_TEXT_CHARS;
@@ -507,7 +509,7 @@ const PAGE_BODY_SELECTOR = 'h1,main,[role="main"]';
 
 function holdsProse(el: Element): boolean {
   let seen = 0;
-  for (const block of el.querySelectorAll(ASIDE_PROSE_BLOCKS)) {
+  for (const block of queryAll(el, ASIDE_PROSE_BLOCKS)) {
     if (++seen > 40) break;
     let chars = (block.textContent ?? "").trim().length;
     for (const a of block.querySelectorAll("a")) chars -= (a.textContent ?? "").trim().length;
@@ -518,18 +520,18 @@ function holdsProse(el: Element): boolean {
 
 /** The aside stands IN the text rather than beside it (see asideApart). */
 function inTheText(el: Element): boolean {
-  const cs = el.ownerDocument.defaultView?.getComputedStyle(el) ?? null;
+  const cs = domProperty(el, "ownerDocument").defaultView?.getComputedStyle(el) ?? null;
   if (cs && ((cs.cssFloat !== "none" && cs.cssFloat !== "") || cs.position === "absolute" || cs.position === "fixed" || cs.position === "sticky")) return false;
   // Teaser cards of other articles, however they stand, are no note on this one.
-  if (el.querySelector("article") !== null || !holdsProse(el)) return false;
+  if (query(el, "article") !== null || !holdsProse(el)) return false;
   let box = el;
-  while (box.parentElement && box.parentElement.nodeName.toUpperCase() === "DIV" && holdsOnly(box.parentElement, box)) box = box.parentElement;
+  while (box.parentElement && tagOf(box.parentElement) === "DIV" && holdsOnly(box.parentElement, box)) box = box.parentElement;
   const around = box.parentElement;
   let beside = false;
-  for (let n = around?.firstChild ?? null; n && !beside; n = n.nextSibling) if (n !== box) beside = runningText(n);
+  for (let n = around?.firstChild ?? null; n && !beside; n = domProperty(n, "nextSibling")) if (n !== box) beside = runningText(n);
   if (!beside || !around) return false;
   // A pull quote says again what the text around it says.
-  const own = wordsOf(el.textContent ?? "");
+  const own = wordsOf(domProperty(el, "textContent") ?? "");
   const text = wordsOf(around.textContent ?? "");
   return text.indexOf(own) === text.lastIndexOf(own);
 }
@@ -547,15 +549,15 @@ function inTheText(el: Element): boolean {
  * title or main region with it, is the page: fermyon.com never closes the <aside> of its
  * announcement banner, and the article after it went unread with it.
  */
-export function asideApart(el: Element, page: PageTextSize = pageTextSize(el.ownerDocument)): boolean {
+export function asideApart(el: Element, page: PageTextSize = pageTextSize(domProperty(el, "ownerDocument"))): boolean {
   if (inTheText(el)) return false;
-  return !(el.querySelector(PAGE_BODY_SELECTOR) !== null && holdsMostOfPage(el, page));
+  return !(query(el, PAGE_BODY_SELECTOR) !== null && holdsMostOfPage(el, page));
 }
 
 /** `parent` holds `child` and nothing else: no other element, no text. */
 function holdsOnly(parent: Element, child: Element): boolean {
-  if (parent.childElementCount !== 1) return false;
-  for (let n = parent.firstChild; n; n = n.nextSibling) if (n !== child && n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "") return false;
+  if (domProperty(parent, "childElementCount") !== 1) return false;
+  for (let n = domProperty(parent, "firstChild"); n; n = domProperty(n, "nextSibling")) if (n !== child && n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "") return false;
   return true;
 }
 
@@ -564,27 +566,27 @@ function holdsOnly(parent: Element, child: Element): boolean {
  * Called once per element during a walk — must stay cheap. A walk passes one `page` for all
  * its questions, so the page is measured at most once.
  */
-export function isBoilerplate(el: Element, page: PageTextSize = pageTextSize(el.ownerDocument)): boolean {
-  const tag = el.nodeName.toUpperCase(); // XHTML documents report lowercase
+export function isBoilerplate(el: Element, page: PageTextSize = pageTextSize(domProperty(el, "ownerDocument"))): boolean {
+  const tag = tagOf(el); // XHTML documents report lowercase
 
   // Page-level containers are NEVER chrome, whatever utility classes a skin
   // piles onto them (Wikipedia's body carries "…-toc-pinned-…" etc). Matching
   // one of these on a token would exclude the entire page.
   if (tag === "BODY" || tag === "HTML" || tag === "MAIN" || tag === "ARTICLE") return false;
-  if (el.getAttribute("role") === "main") return false;
+  if (attr(el, "role") === "main") return false;
 
   // <nav> and chrome landmark roles: always skip.
   if (tag === "NAV") return true;
-  const role = el.getAttribute("role");
-  if (role && CHROME_ROLES.has(role) && !(role === "tab" && el.querySelector(NOT_A_TAB_LABEL) !== null)) return true;
+  const role = attr(el, "role");
+  if (role && CHROME_ROLES.has(role) && !(role === "tab" && query(el, NOT_A_TAB_LABEL) !== null)) return true;
 
   // <header>/<footer>/<aside>: skip at page level. Inside an <article>/<main>
   // scope they often hold real ledes and standfirsts, so those stay.
   if (tag === "HEADER" || tag === "FOOTER") {
-    if (!el.closest("article, main, [role=main], [role=article]")) return true;
+    if (!closest(el, "article, main, [role=main], [role=article]")) return true;
   }
   // …and so is a box that NAMES itself the page's footer (see PAGE_FOOTER_NAME_RE).
-  if (namesPageFooter(el) && !el.closest("article, main, [role=main], [role=article]") && !holdsMostOfPage(el, page)) return true;
+  if (namesPageFooter(el) && !closest(el, "article, main, [role=main], [role=article]") && !holdsMostOfPage(el, page)) return true;
   if (tag === "ASIDE" && asideApart(el, page)) return true;
   if (AMP_CHROME_TAGS.has(tag)) return true;
 
@@ -594,11 +596,11 @@ export function isBoilerplate(el: Element, page: PageTextSize = pageTextSize(el.
   // shell (ASP.NET wraps whole sites in one <form>), nor the form a shop wraps the whole
   // product page in (holdsThePage), and the walk keeps handling contenteditable and
   // <textarea> wherever they stand.
-  if (tag === "FORM" && el.querySelector(FORM_CONTROL_SELECTOR) !== null && !isShell(el) && !holdsThePage(el, page)) return true;
+  if (tag === "FORM" && query(el, FORM_CONTROL_SELECTOR) && !isShell(el) && !holdsThePage(el, page)) return true;
 
   // Strong class/id tokens (cookie banners, paywalls, ads, share bars, …).
-  const cls = el.getAttribute("class");
-  const id = el.getAttribute("id");
+  const cls = attr(el, "class");
+  const id = attr(el, "id");
   if (cls || id) {
     const names = `${id ?? ""} ${cls ?? ""}`.slice(0, 256);
     if (names.split(/\s+/).some((name) => MAIN_CONTENT_NAME_RE.test(name))) return false;
@@ -624,12 +626,12 @@ export function isBoilerplate(el: Element, page: PageTextSize = pageTextSize(el.
  * Central's and Wiley's lists merged into units of their own. Whole class tokens only.
  */
 export const REFERENCE_LIST_RE =
-  /(?:^|\s)(ltx_bibliography|ref-list|c-article-references|article-section__references|bibliography|csl-bib-body)(?:\s|$)/;
+  /(?:^|\s)(ref-list|c-article-references|article-section__references|(?:[\w-]+[_-])?bibliography|csl-bib-body)(?:\s|$)/;
 
 /** The name that makes this element a reference list, or null (see above). */
 export function referenceList(el: Element): string | null {
-  if (el.getAttribute("role") === "doc-bibliography") return 'role="doc-bibliography"';
-  const cls = el.getAttribute("class");
+  if (attr(el, "role") === "doc-bibliography") return 'role="doc-bibliography"';
+  const cls = attr(el, "class");
   return cls ? (REFERENCE_LIST_RE.exec(cls)?.[1] ?? null) : null;
 }
 
@@ -652,12 +654,12 @@ const CITATION_RE = /(?:^|\s)citation(?:\s|$)/;
 const CS_CITATION_RE = /(?:^|\s)cs[12](?:\s|$)/;
 
 /** The MediaWiki class or id that makes this element furniture, or null (see above). */
-export function mediaWikiFurniture(el: Element, cls = el.getAttribute("class"), id = el.getAttribute("id")): string | null {
+export function mediaWikiFurniture(el: Element, cls = attr(el, "class"), id = attr(el, "id")): string | null {
   // Fundraising and other notices arrive asynchronously, outside the article.
-  if (id === "siteNotice" && el.closest(".mediawiki")) return id;
+  if (id === "siteNotice" && closest(el, ".mediawiki")) return id;
   if (!cls) return null;
   const hit =
     MEDIAWIKI_FURNITURE_RE.exec(cls)?.[1] ??
-    (el.nodeName.toUpperCase() === "CITE" && CITATION_RE.test(cls) && CS_CITATION_RE.test(cls) ? "citation" : null);
-  return hit !== null && el.closest(".mw-parser-output") !== null ? hit : null;
+    (tagOf(el) === "CITE" && CITATION_RE.test(cls) && CS_CITATION_RE.test(cls) ? "citation" : null);
+  return hit !== null && closest(el, ".mw-parser-output") !== null ? hit : null;
 }

@@ -374,12 +374,11 @@ const PAGE_SPECS = [
       await storage.set({ siteOverrides: { "example.com": "off", "news.example.org": "on" } });
     },
     async prepare(page) {
-      await page.waitForSelector("#sites table", { timeout: 8000 }).catch(() => {});
-      await page.click("#siteRulesToggle");
+      await page.locator("#siteRulesToggle").click();
+      await expect(page.locator("#sites tbody tr")).toHaveCount(2);
       await page.fill("#addHost", "  ");
       await page.click("#addRule button[type=submit]");
-      await page.waitForSelector("#addError:not([hidden])", { timeout: 4000 }).catch(() => {});
-      await page.waitForTimeout(200);
+      await expect(page.locator("#addError")).toBeVisible();
     },
   },
   {
@@ -389,10 +388,7 @@ const PAGE_SPECS = [
     async prepare(page) {
       // The status card is live: scanning it mid-probe would judge "Starting…", not the
       // state the reader ends up looking at.
-      await page
-        .waitForFunction(() => /Ready$/.test(document.querySelector("#componentSettings .component-status")?.textContent ?? ""), null, { timeout: 15000 })
-        .catch(() => {});
-      await page.waitForTimeout(300);
+      await expect(page.locator("#componentSettings .component-status")).toHaveText(/Ready$/, { timeout: 15000 });
     },
   },
   {
@@ -400,7 +396,7 @@ const PAGE_SPECS = [
     path: "reader.html",
     viewport: { width: 1100, height: 900 },
     async prepare(page) {
-      await page.waitForSelector("#drop:not([hidden])", { timeout: 8000 }).catch(() => {});
+      await expect(page.locator("#drop")).toBeVisible();
     },
   },
   {
@@ -414,7 +410,7 @@ const PAGE_SPECS = [
       // The pages themselves, drawn by pdf.js: the canvas is presentational and the text
       // layer over it is the accessible text, so the scan has something to read.
       await page.waitForSelector("#viewer .textLayer span", { timeout: 25000 });
-      await chipsSettled(page, 1);
+      await chipsSettled(page, 2);
       await still(page);
     },
   },
@@ -506,7 +502,7 @@ const PAGE_SPECS = [
     async prepare(page) {
       await page.waitForSelector("#drop:not([hidden])");
       await page.setInputFiles("#file", { name: "locked.pdf", mimeType: "application/pdf", buffer: LOCKED_PDF });
-      await page.waitForSelector("#passwordDialog[open]", { timeout: 25000 }).catch(() => {});
+      await expect(page.locator("#passwordDialog[open]")).toBeVisible({ timeout: 25000 });
       await still(page);
     },
   },
@@ -647,7 +643,7 @@ test("the selection card", async ({ open, site, axe, extension }) => {
 /** The keyboard fixture with every chip settled. */
 async function keyboardPage(open, site) {
   const page = await open(site("/keyboard.html"));
-  expect(await chipsSettled(page, KEY_TAGS.length), "every paragraph of the keyboard fixture is read").toBe(true);
+  await chipsSettled(page, KEY_TAGS.length);
   await settleAll(page);
   return page;
 }
@@ -660,7 +656,7 @@ async function menuOver(page, axe, scheme = "light") {
       await p.emulateMedia({ colorScheme: scheme });
     },
   });
-  await menu.waitForFunction(() => !document.getElementById("action").disabled, null, { timeout: 10000 }).catch(() => {});
+  await expect(menu.locator("#action")).toBeEnabled({ timeout: 10000 });
   await menu.evaluate(installProbe);
   await axe.inject(menu);
   return menu;

@@ -552,6 +552,7 @@ class NativeComponent:
             self.storage_bytes = total
 
     def status(self):
+        from detector import hub_revision
         with self.lock:
             runtime = self.controller.snapshot() if self.controller is not None else None
             state, error = self.state, copy.deepcopy(self.error)
@@ -562,7 +563,7 @@ class NativeComponent:
             return {"schema_version": 1, "version": self.version, "home": str(self.home),
                     "state": state, "download": copy.deepcopy(self.download), "runtime": runtime,
                     "storage": {"models_bytes": self.storage_bytes}, "error": error,
-                    "settings": {"idle_unload_s": self.settings["idle_unload_s"], **({"release": self.pin["release"], "revision": self.pin["revision"]} if "release" in self.pin else {})},
+                    "settings": {"idle_unload_s": self.settings["idle_unload_s"], **({"release": self.pin["release"], "revision": hub_revision(self.pin["revision"])} if "release" in self.pin else {})},
                     "operation": copy.deepcopy(self.operation)}
 
     def _runtime(self, wait=0.0):

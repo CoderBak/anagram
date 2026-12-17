@@ -1,7 +1,7 @@
 // test/node/webengineDownload.test.ts — resumable, verified downloads into the engine's store.
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { downloadFile, DownloadFailed, DownloadPaused, failureKind, mirrorOf, outOfSpace, secure, verifyFile } from "../../lib/webengine/download";
+import { downloadFile, DownloadFailed, DownloadPaused, failureKind, mirrorOf, outOfSpace, verifyFile } from "../../lib/webengine/download";
 import { sha256Hex } from "../../lib/webengine/sha256";
 import { MemoryStore, OpfsStore } from "../../lib/webengine/storage";
 import { fakeServer, FullDisk } from "./webengineFake";
@@ -13,7 +13,7 @@ function bytes(n: number, seed = 1): Uint8Array {
   return out;
 }
 const FILE = bytes(1000);
-const entry = (sha = sha256Hex(FILE)) => ({ name: "model.bin", size_bytes: FILE.length, sha256: sha, url: "https://example.test/model.bin" });
+const entry = (sha = sha256Hex(FILE)) => ({ name: "model.bin", size_bytes: FILE.length, sha256: sha, url: "https://huggingface.co/model.bin" });
 const NO_WAIT = { retryWaits: [0, 0, 0] };
 
 /** The message a failed download leaves, as the engine reports it in `download.error`. */
@@ -33,7 +33,7 @@ describe("model download", () => {
     expect(await store.list()).toEqual(["model.bin"]);
     expect(progress[0]).toBe(0);
     expect(progress[progress.length - 1]).toBe(FILE.length);
-    expect(server.requests).toEqual([{ url: "https://example.test/model.bin", range: null }]);
+    expect(server.requests).toEqual([{ url: "https://huggingface.co/model.bin", range: null }]);
   });
 
   it.each([false, true])("verifies the complete large file after resuming, corrupt prefix=%s", async corrupt => {
@@ -334,12 +334,13 @@ describe("model download", () => {
     expect(failureKind(null)).toBe("other");
   });
 
-  it("insists on HTTPS, except to this machine", async () => {
-    await expect(downloadFile(new MemoryStore(), { ...entry(), url: "http://example.test/model.bin" })).rejects.toThrow(/HTTPS/);
-    expect(secure("http://127.0.0.1:8080/model.bin")).toBe(true);
-    expect(secure("http://localhost/model.bin")).toBe(true);
-    expect(secure("http://127.0.0.1.example.test/model.bin")).toBe(false);
-    expect(secure("ftp://127.0.0.1/model.bin")).toBe(false);
+  it("rejects non-hub and non-HTTPS sources before any request, including loopback", async () => {
+    const transport = vi.fn(async () => new Response(FILE.slice()));
+    for (const url of ["http://huggingface.co/m", "http://localhost/m", "https://127.0.0.1/m", "http://[::1]/m",
+      "https://huggingface.co.example.org/m", "https://huggingface.co@other.test/m", "ftp://hf.co/m", "bad input"]) {
+      await expect(downloadFile(new MemoryStore(), { ...entry(), url }, { transport })).rejects.toBeInstanceOf(DownloadFailed);
+    }
+    expect(transport).not.toHaveBeenCalled();
   });
 });
 

@@ -14,6 +14,7 @@
 //
 //   files      each pinned file's bytes: a path (the real files, verified by the engine) or a
 //              size of zeros (a download that is paused or failed long before it could verify)
+//   pin        offer this real detector via the catalogue (needs matching files)
 //   rate       bytes per second, so a test can pause mid-download
 //   status     answer every request with this status instead
 //   cutAfter   drop the connection after this many bytes of a response
@@ -22,14 +23,16 @@
 //   chromium.launchPersistentContext(dir, { args: [...server.args] });
 //   server.set({ status: 404 }); server.requests; await server.close();
 import https from "node:https";
+import { createHash } from "node:crypto";
+import metadata from "../fixtures/webengine/catalog.json" with { type: "json" };
 import { execFileSync } from "node:child_process";
 import { createReadStream, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ROOT } from "./harness.mjs";
+import release from "../../anagramd/detector-release.json" with { type: "json" };
 
-const release = JSON.parse(readFileSync(join(ROOT, "anagramd", "detector-release.json"), "utf8"));
 const HF = "huggingface.co";
+export const MODEL_ORIGIN = `https://${HF}`;
 const CDN = "us.aws.cdn.hf.co";
 export const WEIGHTS = release.files.toSorted((a, b) => b.size_bytes - a.size_bytes)[0].path;
 export const PINNED = Object.fromEntries(release.files.map(({ path, size_bytes }) => [path, {
@@ -70,13 +73,26 @@ export async function cancelAutoSetup(context, extId) {
 }
 
 /** The real files where the other suites find them, when they are all there. */
-export function realFiles(kit = process.env.ANAGRAM_MODELKIT) {
-  if (!kit) return null;
+export function realFiles(kit = process.env.ANAGRAM_MODELKIT, pin = release) {
+  if (!kit || pin.repository !== release.repository || pin.files?.length !== release.files.length) return null;
+  // Resolve only paths from the bundled manifest, including for a different release.
   const files = Object.fromEntries(Object.keys(PINNED).map((name) => [name, join(kit, name)]));
   for (const [name, path] of Object.entries(files)) {
-    try { if (!path || statSync(path).size !== PINNED[name].size) return null; } catch { return null; }
+    const expected = pin.files.find(file => file.path === name);
+    try { if (statSync(path).size !== expected?.size_bytes) return null; } catch { return null; }
   }
   return files;
+}
+
+/** Explicit real-engine runs need a complete, local release. The extension
+ * verifies every hash as it installs the files through the regular downloader. */
+export function localDetector() {
+  const pin = process.env.ANAGRAM_TEST_DETECTOR_PIN
+    ? JSON.parse(readFileSync(process.env.ANAGRAM_TEST_DETECTOR_PIN, "utf8")) : release;
+  const files = realFiles(process.env.ANAGRAM_TEST_DETECTOR_DIR, pin);
+  if (process.env.CI || !files)
+    throw new Error(`Run locally with ANAGRAM_TEST_DETECTOR_DIR pointing to a complete snapshot of ${pin.release} (${pin.revision})`);
+  return { pin, files };
 }
 
 /** A self-signed certificate for Hugging Face's names, made with openssl for this run. */
@@ -90,6 +106,26 @@ function certificate() {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
+/** The standalone worker tests mount their own model files. Let the browser
+ * request them at a normal HTTPS model URL. Terminate TLS here and serve the
+ * mounted files locally. No request is ever forwarded to a remote address. */
+export function serveModelFiles(server, origin) {
+  const hub = https.createServer(certificate(), (req, res) => {
+    if (req.headers.host !== HF || req.headers.origin !== origin) return res.writeHead(403).end();
+    for (const [name, value] of Object.entries(cors(HF, origin))) res.setHeader(name, value);
+    if (req.method === "OPTIONS") return res.writeHead(204, {
+      "Access-Control-Allow-Headers": "Range, If-Range", "Access-Control-Allow-Methods": "GET",
+    }).end();
+    server.emit("request", req, res);
+  });
+  server.on("connect", (req, socket, head) => {
+    if (req.url !== HF + ":443") return socket.destroy();
+    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    if (head.length) socket.unshift(head);
+    hub.emit("connection", socket);
+  });
+}
+
 /** Hugging Face's CORS answer: the hub echoes the origin and lists what it exposes; its CDN answers anyone. */
 function cors(host, origin) {
   return host === HF
@@ -97,10 +133,39 @@ function cors(host, origin) {
     : { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "*" };
 }
 
+// Serve a real snapshot's manifest or a synthetic release for partial transfers.
+// Only the latter pads JSON to the bundled sizes. Every completed file must
+// pass verification, and a partial weights stream can never be a usable model.
+function releaseCatalog(pin) {
+  const sha = pin?.revision ?? createHash("sha256").update(JSON.stringify(metadata)).digest("hex").slice(0, 40);
+  const entries = {};
+  const siblings = (pin ?? release).files.map(({ path, size_bytes: size, sha256 }) => {
+    let data;
+    if (!pin && path !== WEIGHTS) {
+      data = Object.hasOwn(metadata, path)
+        ? Buffer.from(JSON.stringify(metadata[path]).padEnd(size)) : Buffer.alloc(size);
+      sha256 = createHash("sha256").update(data).digest("hex");
+    }
+    const file = PINNED[path];
+    entries[path] = { ...file, path: file.path.replace(release.revision, sha), size, data };
+    return { rfilename: path, size, lfs: { sha256 } };
+  });
+  const api = `/api/models/${release.repository}`;
+  const refs = { branches: [{ name: pin?.release ?? metadata["config.json"].release_id, targetCommit: sha }] };
+  const revision = { kind: "revision", body: { sha, siblings } };
+  return { entries, api: new Map([
+    [api + "/refs", { kind: "refs", body: refs }],
+    [api + "/revision/default", revision],
+    [api + "/revision/" + sha, revision],
+  ]) };
+}
+
 export async function modelServer(options = {}) {
   let opts = { files: {}, rate: 0, status: 0, cutAfter: 0, ...options };
   const requests = [];
   const sockets = new Set();
+  const catalogue = options.files && !options.pin ? null : releaseCatalog(options.pin);
+  const entries = Object.entries(catalogue?.entries ?? PINNED);
   const server = https.createServer(certificate(), (req, res) => {
     const host = (req.headers.host ?? "").split(":")[0];
     const url = new URL(req.url, `https://${host}`);
@@ -111,9 +176,13 @@ export async function modelServer(options = {}) {
       res.writeHead(200, { ...cors(host, origin), "Access-Control-Allow-Methods": "GET", "Access-Control-Allow-Headers": "range", "Access-Control-Max-Age": "86400" }).end();
       return;
     }
-    const entry = Object.entries(PINNED).find(([, f]) => (host === f.host && f.path === url.pathname) || (host === CDN && f.cdn === url.pathname));
-    requests.push({ host, path: url.pathname, file: entry?.[0] ?? null, range: req.headers.range ?? null, origin });
+    const entry = entries.find(([, f]) => (host === f.host && f.path === url.pathname) || (host === CDN && f.cdn === url.pathname));
+    const api = host === HF && catalogue?.api.get(url.pathname);
+    const file = entry?.[0] ?? null;
+    const catalog = api?.kind ?? (Object.hasOwn(metadata, file) ? "metadata" : null);
+    requests.push({ host, path: url.pathname, file, range: req.headers.range ?? null, origin, catalog });
     const headers = { "Cache-Control": "no-store", ...cors(host, origin) };
+    if (api) { res.writeHead(200, { ...headers, "Content-Type": "application/json" }).end(JSON.stringify(api.body)); return; }
     if (!entry) { res.writeHead(404, headers).end(); return; }
     if (opts.status) { res.writeHead(opts.status, headers).end(); return; }
     const [name, pinned] = entry;
@@ -129,6 +198,7 @@ export async function modelServer(options = {}) {
       ...(opts.etag && name === WEIGHTS ? { ETag: opts.etag } : {}),
       ...(range ? { "Content-Range": `bytes ${start}-${end}/${total}` } : {}),
     });
+    if (pinned.data) { res.end(pinned.data.subarray(start, end + 1)); return; }
     const chunks = typeof source === "string" ? createReadStream(source, { start, end, highWaterMark: 1 << 20 }) : zeros(end - start + 1);
     void pump(chunks, res);
   });

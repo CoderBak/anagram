@@ -300,9 +300,10 @@ test.describe("the local engine dies on every batch, where the in-browser engine
     await expect(popup.locator("#status"), says).toHaveText("The local engine kept stopping unexpectedly");
     await expect(popup.locator("#action"), says).toHaveText("Retry");
     await expect(popup.locator("#switchEngine"), says).toBeVisible();
-    const opened = context.waitForEvent("page", { predicate: (p) => p.url().endsWith("/onboarding.html"), timeout: 15_000 });
+    const opened = context.waitForEvent("page", { timeout: 15_000 });
     await popup.locator("#switchEngine").click();
     const next = await opened;
+    await expect(next).toHaveURL(extension.url("onboarding.html"));
     const switched = "the popup's switch makes the in-browser engine the one in use and opens its setup";
     await expect.poll(() => next.evaluate(() => chrome.runtime.sendMessage({ action: "getEngine" }).then((r) => r?.engine)), { message: switched }).toBe("inbrowser");
     await expect(next.locator("#engineTitle"), switched).toHaveText("In-browser engine");

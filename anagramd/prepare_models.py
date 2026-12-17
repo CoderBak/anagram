@@ -31,7 +31,7 @@ def prepare(home, *, installer=False, language="en", profile=None, detector_mani
     with lock:
         configure_environment(home)
         os.chdir(home)
-        from detector import selected, model_dir as release_dir, plan as detector_plan
+        from detector import hub_release, selected, model_dir as release_dir, plan as detector_plan
         if detector_manifest:
             import base64
             import json
@@ -43,7 +43,8 @@ def prepare(home, *, installer=False, language="en", profile=None, detector_mani
             if not any((home / name).exists() for name in ("active-detector.json", "pending-detector.json")):
                 atomic_state_json(home / "pending-detector.json", requested)
         pin = selected(home)
-        source = f"https://huggingface.co/{pin['repository']}/tree/{pin['revision']}"
+        remote = hub_release(pin)
+        source = f"https://huggingface.co/{remote['repository']}/tree/{remote['revision']}"
         print(("模型文件与条款：" if language == "zh_CN" else "Model files and terms: ") + source, flush=True)
         model_dir = release_dir(home, pin)
         state_path = home / "component-state.json"

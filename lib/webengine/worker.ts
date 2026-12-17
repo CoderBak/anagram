@@ -17,13 +17,14 @@ import { OpfsStore } from "./storage";
 
 export interface WorkerInit {
   type: "init"; pin: EngineInit["pin"]; fallback?: EngineInit["fallback"]; assets: EngineInit["assets"]; version: string | null; idle?: boolean;
+  idleSnapshot?: EngineInit["idleSnapshot"];
   /** The engine's own suites only (test/webengine/harness.mjs): a software WebGPU adapter counts as a GPU. */
   softwareGpu?: boolean;
   /** Safari supports WebGPU inference only, including after a failed GPU session. */
   gpuOnly?: boolean;
 }
 export type WorkerMessage = WorkerInit | ScoreCancellation | { type: "request"; request: unknown };
-export type WorkerReply = { type: "passStarted" | "scoreProgress"; id: string } | { type: "modelLoad"; running: boolean } | { type: "ready" } | { type: "reply"; reply: EngineReply; idle: boolean } | { type: "idle" } | { type: "failed"; message: string };
+export type WorkerReply = { type: "passStarted" | "scoreProgress"; id: string } | { type: "modelLoad"; running: boolean } | { type: "ready" } | { type: "reply"; reply: EngineReply; idle: boolean } | { type: "idle"; snapshot?: EngineInit["idleSnapshot"] } | { type: "failed"; message: string };
 
 let engine: Engine | null = null;
 const pending = new Map<string, AbortController | null>();
@@ -45,7 +46,11 @@ async function answer(request: unknown): Promise<EngineReply> {
     return reply;
   } catch (error) {
     if (controller?.signal.aborted) return fail(parsed.id, "cancelled", "Score cancelled", 409);
-    if (error instanceof EngineError) return fail(parsed.id, error.code, error.message, error.status);
+    if (error instanceof EngineError) {
+      const reply = fail(parsed.id, error.code, error.message, error.status);
+      if (parsed.op === "health" && error.code === "engine_idle") reply.data = engine!.idleHealth;
+      return reply;
+    }
     return fail(parsed.id, "internal_error", "The local component operation failed", 500);
   } finally {
     pending.delete(parsed.id);
@@ -62,7 +67,8 @@ self.onmessage = (event: MessageEvent<WorkerMessage>) => {
       const store = await OpfsStore.open();
       engine = new Engine({
         pin: message.pin, fallback: message.fallback, assets: message.assets, version: message.version, store, idle: message.idle === true, gpuOnly: message.gpuOnly === true,
-        onIdle: () => post({ type: "idle" }),
+        idleSnapshot: message.idleSnapshot,
+        onIdle: snapshot => post({ type: "idle", snapshot }),
         onModelLoad: running => post({ type: "modelLoad", running }),
         ...(message.softwareGpu === true ? { probe: (tier) => probeRuntimes({ softwareGpu: true, tier }) } : {}),
       });

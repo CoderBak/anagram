@@ -8,6 +8,7 @@
 // getComputedStyle is the expensive primitive here, so every walk carries one
 // StyleCache and each element is resolved at most once per scan. The cached
 // CSSStyleDeclaration is live, but a scan is synchronous, so reads are coherent.
+import { attr } from "./element";
 import { INLINE_FALLBACK_TAGS, tagOf } from "./tags";
 
 export interface StyleCache {
@@ -111,7 +112,7 @@ export const CLIP_MAX_VIEWPORT_SHARE = 0.9;
 export function clipsOwnText(el: Element, cs: CSSStyleDeclaration): boolean {
   const overflowY = cs.overflowY;
   if (overflowY !== "hidden" && overflowY !== "clip") return false;
-  if (NEVER_CLIPPED_TAGS.has(tagOf(el)) || el.getAttribute("role") === "main") return false;
+  if (NEVER_CLIPPED_TAGS.has(tagOf(el)) || attr(el, "role") === "main") return false;
   const box = el.clientHeight;
   const content = el.scrollHeight;
   if (content - box < CLIP_MIN_HIDDEN_PX) return false;
@@ -131,7 +132,7 @@ export function clipsOwnText(el: Element, cs: CSSStyleDeclaration): boolean {
 export function capsOwnText(el: Element, cs: CSSStyleDeclaration): boolean {
   const overflowY = cs.overflowY;
   if (overflowY !== "hidden" && overflowY !== "clip") return false;
-  if (NEVER_CLIPPED_TAGS.has(tagOf(el)) || el.getAttribute("role") === "main") return false;
+  if (NEVER_CLIPPED_TAGS.has(tagOf(el)) || attr(el, "role") === "main") return false;
   const clamp = cs.getPropertyValue("-webkit-line-clamp");
   if (cs.maxHeight !== "none" || (clamp !== "" && clamp !== "none")) return true;
   return el.scrollHeight - el.clientHeight > CAP_MIN_HIDDEN_PX;

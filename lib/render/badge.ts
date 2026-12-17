@@ -38,6 +38,7 @@ import { resultLevel, band, bandLabel, isNoVerdict, detectedLanguage, type Band 
 import { formatScore } from "./score";
 import { clearActiveUnit, setActiveUnit } from "./highlight";
 import { countWords, hasLetters, unitParagraphs } from "../dom/text";
+import { closedShadowRootOf } from "../dom/shadow";
 import { CLIP_MAX_VIEWPORT_SHARE, CLIP_MIN_HIDDEN_PX, NEVER_CLIPPED_TAGS } from "../dom/style";
 import { coverageNote, shortTextNote, windowReadout } from "./coverage";
 import { appendMarkedText, cardHeading, cardRow, distributionHtml, placeMarkers, unsureNote } from "./dist";
@@ -95,6 +96,19 @@ export interface BadgeLayerOptions {
 export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
   installOutsideCloser();
   const hosts = new Map<string, HTMLElement>();
+  // Older installations left their closed chips in the document on update.
+  // Reclaim only our own empty hosts with a closed verdict control, never a
+  // site's text or an element that merely shares the marker attribute.
+  const claimed = new WeakSet<Node>();
+  function claimRoot(root: Node): void {
+    if (claimed.has(root) || !(root instanceof Document || root instanceof ShadowRoot)) return;
+    claimed.add(root);
+    for (const span of root.querySelectorAll<HTMLSpanElement>(`span[${MARK_ATTR}="host"]:empty`)) {
+      if (span.shadowRoot || _roots.has(span)) continue;
+      const shadow = closedShadowRootOf(span);
+      if (shadow?.mode === "closed" && shadow.querySelector('button[aria-controls="verdict"] + #verdict.card')) span.remove();
+    }
+  }
   let tabStop: HTMLButtonElement | null = null;
   function selectMark(button: HTMLButtonElement | null): void {
     if (tabStop === button) return;
@@ -375,6 +389,7 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
   function ensureHost(unit: Unit): HTMLElement | null {
     let host = hosts.get(unit.id);
     if (!host || !host.isConnected) {
+      claimRoot(unit.container.getRootNode());
       host?.remove();
       const own = options.place ? buildHost(unit.id) : null;
       const placed = own && options.place ? options.place(unit, own) : null;
@@ -434,10 +449,11 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     // text it covers shows when the chip is hovered (every paragraph it read is tinted) and
     // in the card ("Paragraphs read together").
     // Unsupported language → the detected code ("zh"), never a number.
-    num.textContent = b === "short" || b === "inapplicable" ? "—" : b === "unknown" ? bandLabel(b) : b === "unsupported" ? (result.lang ?? "n/a") : score;
+    const label = verdict.willRetry ? t("passageWillRetry") : bandLabel(b);
+    num.textContent = b === "short" || b === "inapplicable" ? "—" : b === "unknown" ? label : b === "unsupported" ? (result.lang ?? "n/a") : score;
 
     const button = markButton(host)!;
-    button.setAttribute("aria-label", t("inspectPassage", isNoVerdict(b) ? bandLabel(b) : bandLabel(b) + " " + score));
+    button.setAttribute("aria-label", t("inspectPassage", isNoVerdict(b) ? label : label + " " + score));
     repairTabStop(host);
     renderCard(root.querySelector(".card") as HTMLElement, unit, verdict, b);
     if (_floating.has(host)) updateExcerpt(host, unit.id);
@@ -610,7 +626,7 @@ export function createBadgeLayer(options: BadgeLayerOptions = {}): BadgeLayer {
     const unsure = isNoVerdict(b) ? "" : unsureNote(verdict);
     const copyButton = `<button type="button" class="act copy"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g class="sheets"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v13h5"/></g><path class="check" d="m4 12 5 5L20 6"/></svg><span hidden></span></button>`;
     const heading = b === "unknown"
-      ? `<div class="head retry"><span class="verdict band-unknown">${bandLabel(b)}</span><span class="foot">${t("cardFootUnavailable")}</span>${copyButton}</div>`
+      ? `<div class="head retry"><span class="verdict band-unknown">${verdict.willRetry ? t("passageWillRetry") : bandLabel(b)}</span><span class="foot">${t(verdict.willRetry ? "cardFootWillRetry" : "cardFootUnavailable")}</span>${copyButton}</div>`
       : cardHeading(b, unit.wordCount, copyButton, result);
     card.innerHTML =
       heading +

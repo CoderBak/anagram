@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
-import { cancelDocumentSession, connectDocument, documentSessionId, sendDocumentMessage } from "../../lib/access/session";
-import { requestScores } from "../../lib/messaging/client";
+import { advanceScoringView, cancelDocumentSession, connectDocument, documentSessionId, postDocumentMessage, sendDocumentMessage } from "../../lib/access/session";
+import { SESSION_HANDSHAKE_MS, SESSION_REQUIRED } from "../../lib/access/messages";
+import { requestScores, requestTokenCounts } from "../../lib/messaging/client";
 import { CONTRACT_VERSION, type ScoreBatchRequest } from "../../lib/contract";
 import { deferred } from "./scoreStore";
 
@@ -38,6 +39,7 @@ function connections() {
   return ports;
 }
 const req = (): ScoreBatchRequest => ({ v: CONTRACT_VERSION, session: "scan", priority: "viewport", blocks: [{ id: "1", text: "paragraph" }] });
+const missing = {ok: false, error: SESSION_REQUIRED};
 
 describe("document connection lifetime", () => {
   it("keeps simultaneous replies paired with their own model snapshots", async () => {
@@ -145,23 +147,109 @@ describe("document connection lifetime", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
-  it("asks once more when the page was not authorized, and a second refusal stands", async () => {
+  it("does not resend text or reconnect after an actual access denial", async () => {
     const ports = connections();
     const send = vi.spyOn(fakeBrowser.runtime, "sendMessage").mockResolvedValue({ok: false, error: "forbidden"} as never);
     const pending = requestScores(req()); ports[0]!.acknowledge();
     await vi.advanceTimersByTimeAsync(1000);
     await expect(pending).resolves.toEqual({results: [], backend: "refused"});
+    expect(send).toHaveBeenCalledOnce();
+    await expect(requestTokenCounts(["paragraph"])).resolves.toEqual({counts: null, backend: "refused"});
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(ports).toHaveLength(1);
+  });
+
+  it("shares a single replacement port across scores, counts and a late badge reply", async () => {
+    const ports = connections();
+    const late = deferred<unknown>();
+    const counts = {alone: [3], following: [4]};
+    const send = vi.spyOn(fakeBrowser.runtime, "sendMessage")
+      .mockResolvedValueOnce(missing as never)
+      .mockResolvedValueOnce(missing as never)
+      .mockReturnValueOnce(late.promise as never)
+      .mockResolvedValueOnce({results: [], backend: "up"} as never)
+      .mockResolvedValueOnce({counts, backend: "up"} as never)
+      .mockResolvedValueOnce({ok: true} as never);
+    const nonce = documentSessionId(), view = new AbortController();
+    advanceScoringView();
+    const score = requestScores(req(), view.signal);
+    const tokens = requestTokenCounts(["paragraph"], undefined, view.signal);
+    const badge = sendDocumentMessage({action: "updateBadge", flagged: 1});
+    ports[0]!.acknowledge();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(ports).toHaveLength(2);
+    expect(ports[0]!.disconnect).toHaveBeenCalledOnce();
+    expect(postDocumentMessage({action: "waiting"})).toBe(false);
+    ports[0]!.disconnected(); ports[0]!.acknowledge();
+    ports[1]!.acknowledge();
+    await expect(score).resolves.toEqual({results: [], backend: "up"});
+    await expect(tokens).resolves.toEqual({counts, backend: "up"});
+    late.resolve(missing);
+    await expect(badge).resolves.toEqual({ok: true});
+    expect(send.mock.calls.slice(3)).toEqual(send.mock.calls.slice(0, 3));
+    expect(send.mock.calls[3]![0]).toMatchObject({session: nonce, scoringView: expect.any(Number)});
+    expect(ports).toHaveLength(2);
+    expect(postDocumentMessage({action: "last"})).toBe(true);
+    expect(ports[1]!.postMessage).toHaveBeenLastCalledWith({action: "last", session: nonce});
+  });
+
+  it("never resends a retired view's text while the next view waits for the same handshake", async () => {
+    const ports = connections(), view = new AbortController();
+    const send = vi.spyOn(fakeBrowser.runtime, "sendMessage")
+      .mockResolvedValueOnce(missing as never)
+      .mockResolvedValueOnce({results: [], backend: "up"} as never);
+    const old = requestScores(req(), view.signal);
+    ports[0]!.acknowledge();
+    await vi.advanceTimersByTimeAsync(0);
+    view.abort();
+    advanceScoringView();
+    const fresh = requestScores({...req(), session: "next"}, new AbortController().signal);
+    ports[1]!.acknowledge();
+    await expect(old).resolves.toMatchObject({backend: "unreachable"});
+    await expect(fresh).resolves.toMatchObject({backend: "up"});
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]![0]).toMatchObject({req: {session: "next"}});
+  });
+
+  it("limits even repeated missing-session replies to one replay", async () => {
+    const ports = connections();
+    const send = vi.spyOn(fakeBrowser.runtime, "sendMessage").mockResolvedValue(missing as never);
+    const pending = requestScores(req());
+    ports[0]!.acknowledge();
+    await vi.advanceTimersByTimeAsync(0);
+    ports[1]!.acknowledge();
+    await expect(pending).resolves.toEqual({results: [], backend: "unreachable"});
+    expect(ports).toHaveLength(2);
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("takes the second answer when the first refusal came from a worker that had just restarted", async () => {
+  it("drops the pending replay on pagehide and can reconnect on restore", async () => {
     const ports = connections();
-    vi.spyOn(fakeBrowser.runtime, "sendMessage")
-      .mockResolvedValueOnce({ok: false, error: "forbidden"} as never)
+    const send = vi.spyOn(fakeBrowser.runtime, "sendMessage").mockResolvedValue(missing as never);
+    const old = documentSessionId(), pending = requestScores(req());
+    ports[0]!.acknowledge();
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new Event("pagehide"));
+    ports[1]!.acknowledge();
+    await expect(pending).resolves.toMatchObject({backend: "unreachable"});
+    expect(send).toHaveBeenCalledOnce();
+    const next = connectDocument();
+    ports[2]!.acknowledge();
+    expect(await next).not.toBe(old);
+  });
+
+  it("lets a later manual retry open a new port after a replacement timed out", async () => {
+    const ports = connections();
+    vi.spyOn(fakeBrowser.runtime, "sendMessage").mockResolvedValueOnce(missing as never)
       .mockResolvedValueOnce({results: [], backend: "up"} as never);
-    const pending = requestScores(req()); ports[0]!.acknowledge();
-    await vi.advanceTimersByTimeAsync(300);
-    await expect(pending).resolves.toEqual({results: [], backend: "up"});
+    const failed = expect(sendDocumentMessage({action: "first"})).rejects.toThrow("unavailable");
+    ports[0]!.acknowledge();
+    await vi.advanceTimersByTimeAsync(SESSION_HANDSHAKE_MS);
+    await failed;
+    const retry = requestScores(req());
+    ports[1]!.acknowledge(); ports[1]!.disconnected(); ports[2]!.acknowledge();
+    await expect(retry).resolves.toMatchObject({backend: "up"});
   });
 
   it("reconnects with a fresh nonce after pagehide/BFCache restore", async () => {

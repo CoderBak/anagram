@@ -7,6 +7,7 @@
 // one article or one comment) are merged into multi-part units so text below the
 // per-paragraph evidence floor still gets covered instead of being silently skipped,
 // and a post that fits one model window is one unit whole (lib/dom/walker.ts).
+import { closest } from "./element";
 import { foldLookalikes } from "./lookalikes";
 
 /** One visual paragraph inside a unit: an inline run of text nodes + its block. */
@@ -840,7 +841,7 @@ export function linkTextRatio(nodes: Text[]): number {
     const len = (n.textContent ?? "").trim().length;
     if (len === 0) continue;
     total += len;
-    if (n.parentElement && n.parentElement.closest("a[href]")) link += len;
+    if (n.parentElement && closest(n.parentElement, "a[href]")) link += len;
   }
   return total > 0 ? link / total : 0;
 }

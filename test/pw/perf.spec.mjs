@@ -55,11 +55,21 @@
 //    page read to the end and left open: nothing to do, nothing done.
 //
 // Every budget is a soft expectation, printed with what was measured, pass or fail.
-import { test as base, expect } from "./fixtures.mjs";
+import { test as base, expect, PARA } from "./kit.mjs";
 import { launchPlain, BADGE_SEL } from "../harness.mjs";
 import { buildTwoColumnPdf, handOverPdf, pdfTabChip } from "../pdf-fixture.mjs";
 import { X_FEED, REDDIT_FEED, scrollSession } from "../perf-feeds.mjs";
 import { presetConfig } from "../stats-fixture.mjs";
+
+// Take this reading after the time and heap measurements. A silent or failed
+// extension would otherwise look faster than a working one. The toolbar state
+// works with both open test badges and the closed production badges.
+async function requireScores(page, tell) {
+  const state = await tell(page, { action: "getTabState" });
+  expect(state?.scored, "the reader returned a verdict").toBeGreaterThan(0);
+  expect(state.unavailable, "the reader did not leave failed passages").toBe(0);
+  return state.scored;
+}
 
 const test = base.extend({
   /** A budget: printed with what was measured, and failed softly when it is exceeded. */
@@ -93,7 +103,7 @@ const VOCAB_A = "the quick brown fox jumps over a lazy dog while rain falls gent
 const FIXED_LATENCY = { latency: [110, 110] };
 const VOCAB_B = "the quick brown fox jumps over a lazy dog while rain falls gently on rooftops and children read books near warm windows during long quiet evenings a timetable moved off paper and nobody noticed until the trains ran on time".split(" ");
 
-test("A) a still page of 3000 paragraphs: first badge, startup long tasks, scoring while scrolling", async ({ page, pages, budget, nativeHost }) => {
+test("A) a still page of 3000 paragraphs: first badge, startup long tasks, scoring while scrolling", async ({ page, pages, tell, budget, nativeHost }) => {
   nativeHost.setState(FIXED_LATENCY);
   const N = 3000;
   const words = (seed) => {
@@ -129,6 +139,7 @@ test("A) a still page of 3000 paragraphs: first badge, startup long tasks, scori
     }
     return { visible, tagged, badges: document.querySelectorAll(sel).length, longTasks: window.__longTasks, worst: Math.max(0, ...window.__longTasks) };
   }, BADGE_SEL);
+  await requireScores(page, tell);
 
   budget("first badge < 4000ms", firstBadgeMs < 4000, `${firstBadgeMs}ms`);
   budget("worst main-thread long task < 1000ms", stats.worst < 1000, `${stats.worst}ms of ${stats.longTasks.length} long tasks`);
@@ -167,7 +178,7 @@ window.__cycle=(n)=>{for(let k=0;k<n;k++)post();while(feed.children.length>n)fee
 
 // Every burst appends an EMPTY span to all 450 paragraphs: 450 dirty nodes, no text
 // changed, so nothing is re-scored and what is measured is the SCAN alone.
-test("B) a page that re-renders itself under the reader: the long tasks of eight bursts", async ({ page, pages, budget }) => {
+test("B) a page that re-renders itself under the reader: the long tasks of eight bursts", async ({ page, pages, tell, budget }) => {
   const POSTS = 150;
   const BURSTS = 8;
   pages.serve({ "/feed.html": feedHtml(POSTS) });
@@ -181,6 +192,7 @@ test("B) a page that re-renders itself under the reader: the long tasks of eight
     await page.waitForTimeout(1500); // past the observer's debounce and its max wait
   }
   const burst = await page.evaluate(() => ({ count: window.__longTasks.length, worst: Math.max(0, ...window.__longTasks), total: window.__longTasks.reduce((a, b) => a + b, 0) }));
+  await requireScores(page, tell);
   // Measured on this fixture: bounded, the eight bursts cost ~0.2 s of long tasks with the
   // worst under 150 ms; one walk per dirty node cost 8 s with single bursts over 1 s.
   budget("re-render burst: worst long task < 500ms", burst.worst < 500, `${burst.worst}ms`);
@@ -191,7 +203,7 @@ test("B) a page that re-renders itself under the reader: the long tasks of eight
 // holds more than 50. Everything we keep is keyed by a live unit (text nodes, badge hosts,
 // highlight ranges, viewport observation), so after a forced GC the heap must be where it
 // started and the live counts must match the DOM, not the history.
-test("C) a virtualized feed: what we still hold once it has scrolled past", async ({ page, pages, budget }) => {
+test("C) a virtualized feed: what we still hold once it has scrolled past", async ({ page, pages, tell, budget }) => {
   const CYCLES = 40;
   const WINDOW_POSTS = 50;
   pages.serve({ "/virt.html": feedHtml(WINDOW_POSTS) });
@@ -224,6 +236,7 @@ test("C) a virtualized feed: what we still hold once it has scrolled past", asyn
     }
     return { posts: document.querySelectorAll("#feed .post").length, hosts: document.querySelectorAll(sel).length, ranges, detached };
   }, BADGE_SEL);
+  await requireScores(page, tell);
   const heldMB = (heapAfter - heapBefore) / 1048576;
   // Measured on this fixture: 0.8 MB of growth after 2000 posts have passed through, hosts
   // exactly the posts in the DOM, no range over a node that has left it.
@@ -236,7 +249,7 @@ test("C) a virtualized feed: what we still hold once it has scrolled past", asyn
 // box and the last line of each of its paragraphs to know which single chip belongs under
 // it. The budget is the browser's own LayoutCount against the same page with no extension:
 // a count, not a duration, so it says the same thing on a slow machine as on a fast one.
-test("D) clamped review cards: the layouts one chip under each box costs, against no extension", async ({ context, pages, budget, nativeHost }) => {
+test("D) clamped review cards: the layouts one chip under each box costs, against no extension", async ({ context, pages, tell, budget, nativeHost }) => {
   nativeHost.setState(FIXED_LATENCY);
   const CARDS = 60;
   const CARD_PARAS = 3;
@@ -280,7 +293,7 @@ for (const img of document.querySelectorAll("img.shot")) io.observe(img);
     const read = async () => Object.fromEntries((await session.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
     const m0 = await read();
     await p.goto(pages.url("/cards.html"), { waitUntil: "load" });
-    if (withExt) await p.waitForSelector(BADGE_SEL, { timeout: 20000 }).catch(() => {});
+    if (withExt) await p.waitForSelector(BADGE_SEL, { timeout: 20000 });
     await p.waitForTimeout(3000);
     for (let i = 0; i < SCREENS; i++) {
       await p.evaluate(() => window.scrollBy(0, Math.round(window.innerHeight * 0.9)));
@@ -302,6 +315,7 @@ for (const img of document.querySelectorAll("img.shot")) io.observe(img);
         withMore: boxes.filter((b) => under(b) > 1).length,
       };
     }, BADGE_SEL);
+    if (withExt) await requireScores(p, tell);
     await p.close();
     return { layouts: m1.LayoutCount - m0.LayoutCount, ...seen };
   }
@@ -402,7 +416,7 @@ const FEEDS = [
 ];
 
 for (const feed of FEEDS) {
-  test(`F) ${FEED_SECONDS} s on a ${feed.name} feed: content-script CPU, mutation handling, long tasks, rescans, memory`, async ({ page, pages, storage, budget }) => {
+  test(`F) ${FEED_SECONDS} s on a ${feed.name} feed: content-script CPU, mutation handling, long tasks, rescans, memory`, async ({ page, pages, tell, storage, budget }) => {
     test.setTimeout((FEED_SECONDS + 120) * 1000);
     // The orchestrator's "dirty scan" line is how drains are counted and timed.
     await storage.set({ debug: true });
@@ -449,6 +463,7 @@ for (const feed of FEEDS) {
     await page.waitForTimeout(2000);
     const end = await reading();
     const state = await page.evaluate((sel) => ({ chips: document.querySelectorAll(sel).length, longTasks: window.__longTasks }), BADGE_SEL);
+    await requireScores(page, tell);
 
     // The content script's own time: the profile's samples in frames of the extension.
     const byId = new Map(profile.nodes.map((n) => [n.id, n]));
@@ -477,7 +492,7 @@ for (const feed of FEEDS) {
 
 /** Long tasks from before the page's own scripts run, and a way to read the browser's own
  *  main-thread totals. */
-async function costOf(ctx, url, act) {
+async function costOf(ctx, url, act, tell) {
   const page = await ctx.newPage();
   await page.addInitScript(() => {
     window.__longTasks = [];
@@ -491,13 +506,14 @@ async function costOf(ctx, url, act) {
   await act(page, read);
   const after = await read();
   const longTasks = await page.evaluate(() => window.__longTasks);
+  const scored = tell && await requireScores(page, tell);
   await page.close();
-  return { taskMs: Math.round((after.TaskDuration - before.TaskDuration) * 1000), scriptMs: Math.round((after.ScriptDuration - before.ScriptDuration) * 1000), worst: Math.max(0, ...longTasks) };
+  return { scored, taskMs: Math.round((after.TaskDuration - before.TaskDuration) * 1000), scriptMs: Math.round((after.ScriptDuration - before.ScriptDuration) * 1000), worst: Math.max(0, ...longTasks) };
 }
 
 /** The same scenario with Anagram and in a plain browser. */
-async function againstNone(context, url, act) {
-  const ext = await costOf(context, url, act);
+async function againstNone(context, tell, url, act) {
+  const ext = await costOf(context, url, act, tell);
   const browser = await launchPlain({ headless: true });
   try {
     const ctl = await costOf(await browser.newContext({ viewport: { width: 1100, height: 850 } }), url, act);
@@ -507,18 +523,16 @@ async function againstNone(context, url, act) {
   }
 }
 
-const settled = async (page) => { await page.waitForSelector(BADGE_SEL, { timeout: 20000 }).catch(() => {}); await page.waitForTimeout(2500); };
-
 /** Budget G's pairs of runs: a plain browser's own time on the feed moves by a third from one
  *  run to the next (1.2–1.7 s, 2026-10-10), and the share with it by a point. */
 const G_RUNS = Number(process.env.ANAGRAM_G_RUNS ?? 2);
 
-test("G) a Reddit-like feed for 60 s: the main thread's whole time over a plain browser's", async ({ context, pages, budget }) => {
+test("G) a Reddit-like feed for 60 s: the main thread's whole time over a plain browser's", async ({ context, pages, tell, budget }) => {
   test.setTimeout((1 + 3 * G_RUNS) * 60_000);
   pages.serve({ "/feed.html": REDDIT_FEED });
   const pairs = [];
   for (let i = 0; i < G_RUNS; i++) {
-    pairs.push(await againstNone(context, pages.url("/feed.html"), async (page) => {
+    pairs.push(await againstNone(context, tell, pages.url("/feed.html"), async (page) => {
       await page.waitForTimeout(2500);
       await scrollSession(page, 60, { pace: 2 });
     }));
@@ -530,31 +544,49 @@ test("G) a Reddit-like feed for 60 s: the main thread's whole time over a plain 
     `${(100 * share).toFixed(1)}% over ${pairs.length} pairs of 60 s: ${pairs.map(({ ext, ctl }) => `${ext.taskMs}ms against ${ctl.taskMs}ms`).join(", ")}`);
 });
 
-test("H) a table of 20,000 rows: no long task of Anagram's past the page's own", async ({ context, pages, budget }) => {
+test("H) a table of 20,000 rows: no long task of Anagram's past the page's own", async ({ context, pages, tell, budget }) => {
   test.setTimeout(4 * 60_000);
   const rows = Array.from({ length: 20_000 }, (_, i) => `<tr><td>${i}</td><td>item ${i % 97}</td><td>${(i * 37) % 1000}.${i % 100}</td><td>${["ok", "late", "done"][i % 3]}</td><td>2026-0${1 + (i % 9)}-1${i % 10}</td></tr>`).join("");
-  pages.serve({ "/table.html": `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>big table</title></head><body><p>${VOCAB_B.slice(0, 90).join(" ")}.</p><table>${rows}</table></body></html>` });
-  const { ext, ctl } = await againstNone(context, pages.url("/table.html"), async (page) => { await page.waitForTimeout(8000); });
+  pages.serve({ "/table.html": `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>big table</title></head><body><p>${PARA("Introduction")}</p><table>${rows}</table></body></html>` });
+  const { ext, ctl } = await againstNone(context, tell, pages.url("/table.html"), async (page) => { await page.waitForTimeout(8000); });
+  expect(ext.scored, "only the introduction was read").toBe(1);
   budget("20,000-row table: the worst long task with Anagram < the page's own + 50ms", ext.worst < Math.max(ctl.worst, 50) + 50, `${ext.worst}ms against ${ctl.worst}ms`);
 });
 
-test("I) a chat adding a message every 300 ms for 30 s: the main thread's whole time over a plain browser's", async ({ context, pages, budget }) => {
+test("I) a chat adding a message every 300 ms for 30 s: the main thread's whole time over a plain browser's", async ({ context, pages, tell, budget }) => {
   test.setTimeout(4 * 60_000);
-  const chat = `let n=0;const log=document.getElementById('log');setInterval(()=>{const d=document.createElement('div');d.innerHTML='<b>user'+(n%17)+'</b> <span>'+${JSON.stringify(VOCAB_B)}.slice(0,8+(n*7)%30).join(' ')+'</span>';log.append(d);if(log.children.length>200)log.firstElementChild.remove();n++;},300);`;
-  pages.serve({ "/chat.html": `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>chat</title></head><body><p>${VOCAB_B.join(" ")} ${VOCAB_A.join(" ")}.</p><div id="log"></div><script>${chat}</script></body></html>` });
-  const { ext, ctl } = await againstNone(context, pages.url("/chat.html"), async (page) => { await page.waitForTimeout(30_000); });
+  // Mix brief replies with longer ones. Every scored passage must have
+  // arrived after navigation, so a reader that stops observing cannot pass.
+  const chat = `
+    let n = 0;
+    const log = document.getElementById("log");
+    const words = ${JSON.stringify(VOCAB_B)};
+    setInterval(() => {
+      const length = n % 5 ? 8 + (n * 7) % 30 : 90;
+      const message = document.createElement("div");
+      message.appendChild(document.createElement("b")).textContent = "user" + n % 17;
+      const text = Array.from({length}, (_, i) => words[(n + i) % words.length]).join(" ");
+      message.appendChild(document.createElement("span")).textContent = " Reply " + n + " " + text;
+      log.append(message);
+      n++;
+    }, 300);`;
+  pages.serve({ "/chat.html": `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>chat</title></head><body><div id="log"></div><script>${chat}</script></body></html>` });
+  const { ext, ctl } = await againstNone(context, tell, pages.url("/chat.html"), async (page) => { await page.waitForTimeout(30_000); });
+  expect(ext.scored, "the reader kept scoring incoming messages").toBeGreaterThan(1);
   const share = (ext.taskMs - ctl.taskMs) / 30_000;
   budget("chat: Anagram adds < 7% to the main thread, the browser's own work included", share < 0.07, `${ext.taskMs - ctl.taskMs}ms in 30 s (${(100 * share).toFixed(1)}%): ${ext.taskMs}ms against ${ctl.taskMs}ms`);
   budget("chat: no long task", ext.worst < 50, `${ext.worst}ms`);
 });
 
-test("J) a page read to the end and left open for 30 s: nothing done", async ({ context, pages, budget }) => {
+test("J) a page read to the end and left open for 30 s: nothing done", async ({ context, pages, tell, budget }) => {
   test.setTimeout(3 * 60_000);
   pages.serve({ "/idle.html": `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>idle</title></head><body>${Array.from({ length: 40 }, (_, i) => `<p>${Array.from({ length: 90 }, (_, k) => VOCAB_B[(i * 31 + k * 7) % VOCAB_B.length]).join(" ")}.</p>`).join("")}</body></html>` });
   let idle = null;
   await costOf(context, pages.url("/idle.html"), async (page, read) => {
-    await settled(page);
+    await page.waitForSelector(BADGE_SEL, { timeout: 20000 });
+    await page.waitForTimeout(2500);
     for (let i = 0; i < 12; i++) { await page.evaluate(() => window.scrollBy(0, innerHeight)); await page.waitForTimeout(300); }
+    expect(await requireScores(page, tell), "the whole page was read before measuring idle work").toBe(40);
     await page.waitForTimeout(4000);
     const a = await read();
     await page.waitForTimeout(30_000);

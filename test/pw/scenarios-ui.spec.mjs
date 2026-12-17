@@ -7,12 +7,10 @@
 //   npx playwright test scenarios-ui
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { test as base, expect, BADGE_SEL, ABSENCE_MS, settledChips, chipCounts, popupOver, menuReport } from "./kit.mjs";
+import { expectUiScores } from "../harness.mjs";
+import { test as base, expect, BADGE_SEL, ABSENCE_MS, settledChips, popupOver, menuReport } from "./kit.mjs";
 
 const UI_FIXTURES = readFileSync(join(import.meta.dirname, "..", "ui-fixtures.html"), "utf8");
-/** The units the page holds before anything is clicked, by the element they sit in (the
- *  shadow host holds two: its own root's paragraph and the slotted one). */
-const UNITS = { topedge: 1, rightcol: 1, rtl: 1, tiny: 1, large: 1, tight: 1, shadowhost: 2, clipbox: 1, copysrc: 1, linkend: 1, darksection: 1, lightafter: 1, oklchdark: 1, dupes: 2, katex: 1, vertical: 1 };
 /** A number where the chip's would be: ".42" or "1.0" standing alone. */
 const CHIP_NUMBER = /(?:^|\s)(?:\.\d\d|1\.0)(?:\s|$)/;
 
@@ -40,7 +38,7 @@ const test = base.extend({
   /** The fixture page, read: every unit it holds carries its verdict. */
   fixtures: async ({ page, fixturesUrl }, use) => {
     await page.goto(fixturesUrl, { waitUntil: "load" });
-    for (const [id, n] of Object.entries(UNITS)) await expect(settledChips(page, `#${id}`), `#${id} is read`).toHaveCount(n);
+    await expectUiScores(page);
     await use(page);
   },
 });
@@ -340,20 +338,12 @@ test("the top layer: a modal dialog's paragraph is read; a site overlay covers t
 });
 
 test("every analyzing chip drains into a verdict, and a paragraph added while a counter ticks is read before the ticking stops", async ({ fixtures: page }) => {
-  await expect.poll(async () => (await chipCounts(page)).pending, { message: "pending chips all drain into verdicts" }).toBe(0);
-  // A trailing debounce alone would starve until the ticking stops: the counter ticks 60
-  // times, every 80 ms, from the click on. The chip must come while it still ticks.
-  await page.locator("#churnAdd").scrollIntoViewIfNeeded();
-  await page.evaluate((sel) => {
-    window.__tickAtChip = null;
-    new MutationObserver(() => {
-      if (window.__tickAtChip === null && document.querySelector(`#churn ${sel}`)) window.__tickAtChip = Number(document.getElementById("ticker").textContent);
-    }).observe(document.getElementById("churn"), { childList: true, subtree: true });
-  }, BADGE_SEL);
+  await expect(page.locator(".pill.pending, .pill.band-unknown")).toHaveCount(0);
+  // The ticker runs for 60 ticks. A busy indicator alone would also appear
+  // when the score never comes back.
   await page.locator("#churnAdd").click();
-  const debounce = "re-scan is not starved by continuous mutation (debounce max-wait)";
-  await expect.poll(() => page.evaluate(() => window.__tickAtChip), { message: debounce }).not.toBeNull();
-  expect(await page.evaluate(() => window.__tickAtChip), `${debounce}: the tick the chip came at, of 60`).toBeLessThan(60);
+  await expect(page.locator(`#churn ${BADGE_SEL} .pill.scored`)).toHaveCount(1);
+  expect(Number(await page.locator("#ticker").textContent()), "score arrived before the last tick").toBeLessThan(60);
 });
 
 test("the toolbar menu lists the flagged paragraphs — heavily edited and AI-generated, or what Settings says — with no verdict filters", async ({ fixtures: page, storage }) => {
@@ -390,7 +380,7 @@ for (const [path, repeat] of [["score", 1], ["count", 2]]) {
     await page.goto(fixturesUrl, { waitUntil: "load" });
     // The whole page read first, so that the batch which meets the dead socket is the new
     // paragraph's, not one of the page's own still waiting in the background lane.
-    for (const [id, n] of Object.entries(UNITS)) await expect(settledChips(page, `#${id}`), `#${id} is read`).toHaveCount(n);
+    await expectUiScores(page);
     const addPara = (id) =>
       page.evaluate(({ pid, times }) => {
         const el = document.createElement("p");
@@ -433,7 +423,7 @@ for (const [path, repeat] of [["score", 1], ["count", 2]]) {
 test("the host comes back loading its model, as the in-browser engine does: the paused page is sent while it loads", async ({ page, fixturesUrl, nativeHost, tell, storage }) => {
   await storage.set({debug:true});
   await page.goto(fixturesUrl, { waitUntil: "load" });
-  for (const [id, n] of Object.entries(UNITS)) await expect(settledChips(page, `#${id}`), `#${id} is read`).toHaveCount(n);
+  await expectUiScores(page);
   /** What the page tells the toolbar menu: how many of its paragraphs are Unavailable. */
   const unavailable = async () => (await tell(page, { action: "getTabState" }))?.unavailable ?? null;
   const pill = page.locator(`#loading1 ${BADGE_SEL} .pill`);

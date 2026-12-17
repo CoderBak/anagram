@@ -11,6 +11,7 @@
 // content script any root through chrome.dom.openOrClosedShadowRoot(), Firefox through
 // element.openOrClosedShadowRoot. Everything here reads roots through shadowRootOf().
 
+import { domProperty, hasAttr } from "./element";
 import { finish } from "../slices";
 import { MARK_ATTR } from "../types";
 
@@ -56,7 +57,8 @@ export function shadowRootSeen(): boolean {
 /** The name of the event the page-world script dispatches on a host that was given a shadow
  *  root, or null where it did not run (a tab the content script was injected into later). */
 export function shadowAttachedEvent(): string | null {
-  return (window as unknown as Record<string, string | undefined>)[SHADOW_EVENT_KEY] ?? null;
+  const name = (window as unknown as Record<string, unknown>)[SHADOW_EVENT_KEY];
+  return typeof name === "string" ? name : null;
 }
 
 // Adapted from Mozilla Firefox, TranslationsDocument#addShadowRootsToObserver in
@@ -73,10 +75,10 @@ export function eachShadowRoot(node: Node, visit: (root: ShadowRoot) => void): v
 /** eachShadowRoot, a few hundred elements at a time (finishInSlices): the whole page's, at
  *  start, is every element of it. */
 export function* eachShadowRootInSlices(node: Node, visit: (root: ShadowRoot) => void): Generator<void, void> {
-  if (node.nodeType === Node.ELEMENT_NODE && (node as Element).hasAttribute(MARK_ATTR)) return;
-  const doc = node.ownerDocument ?? (node as Document);
+  if (node instanceof Element && hasAttr(node, MARK_ATTR)) return;
+  const doc = domProperty(node, "ownerDocument") ?? (node as Document);
   const skipOurs = (el: Node): number =>
-    (el as Element).hasAttribute(MARK_ATTR) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+    hasAttr(el as Element, MARK_ATTR) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
   // The trees still to look in, rather than a call per root inside a root: a page can nest
   // shadow trees deeper than the stack goes.
   const trees: Node[] = [];
@@ -84,7 +86,7 @@ export function* eachShadowRootInSlices(node: Node, visit: (root: ShadowRoot) =>
     visit(root);
     trees.push(root);
   };
-  const own = node.nodeType === Node.ELEMENT_NODE ? shadowRootOf(node as Element) : null;
+  const own = node instanceof Element ? shadowRootOf(node) : null;
   if (own) found(own);
   let n = 0;
   for (let tree: Node | undefined = node; tree !== undefined; tree = trees.pop()) {
@@ -112,9 +114,16 @@ export function noteShadowHost(el: Element): void {
  * the page; a closed root declared in the markup of a built-in element is what that misses.
  */
 export function shadowRootOf(el: Element): ShadowRoot | null {
+  // Forms cannot host a shadow tree. A control named shadowRoot is still an input.
+  if (el instanceof HTMLFormElement) return null;
   const open = el.shadowRoot;
   if (open) return open;
   if (!el.localName.includes("-") && !announced.has(el)) return null;
+  return closedShadowRootOf(el);
+}
+
+/** Also used for our own known shadow hosts, which can be ordinary spans. */
+export function closedShadowRootOf(el: Element): ShadowRoot | null {
   try {
     // Firefox: on the element itself, for WebExtension content scripts.
     const gecko = (el as Element & { openOrClosedShadowRoot?: ShadowRoot | null }).openOrClosedShadowRoot;

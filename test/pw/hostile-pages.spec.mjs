@@ -38,6 +38,36 @@ async function longestTask(page, during) {
   return page.evaluate(() => Math.round(window.__longest));
 }
 
+test("named form controls leave the page readable on load and after a form update", async ({ page, pages }) => {
+  const names = ["matches", "getAttribute", "hasAttribute", "classList", "querySelector", "querySelectorAll", "childNodes",
+    "children", "childElementCount", "shadowRoot", "closest", "contains", "parentElement", "parentNode", "nodeType",
+    "assignedSlot", "getRootNode", "ownerDocument", "textContent", "isContentEditable", "nodeName"];
+  pages.serve({ "/field": PAGE("Search", `<main><p id="before">${PARA("BEFORE")}</p>
+    <form><div><p>${PARA("INSTRUCTIONS")}</p></div>${names.map(name => `<input type="hidden" name="${name}">`).join("")}</form>
+    <p id="after">${PARA("AFTER")}</p></main>`) });
+  await page.goto(pages.url("/field"));
+  // Playwright's ancestor selector also calls form.matches. Read the badges using the DOM.
+  const marks = () => page.evaluate(() => Array.from(document.querySelectorAll("main p"),
+    p => !!p.querySelector('[data-anagram="host"]')?.shadowRoot?.querySelector(".scored")));
+  await expect.poll(marks).toEqual([true, true, true]);
+  await page.evaluate(body => {
+    const p = document.createElement("p");
+    p.textContent = body;
+    const form = document.querySelector("form");
+    form.append(p);
+    form.setAttribute("class", "updated");
+  }, PARA("DYNAMIC"));
+  await expect.poll(marks).toEqual([true, true, true, true]);
+});
+
+test("named elements cannot impersonate a previous injection or disable automatic reading", async ({ page, pages }) => {
+  const ids = ["__anagramContentScript", "__anagramFrame", "__anagramOnDemand", "__anagramShadowEvent"];
+  pages.serve({ "/names": PAGE("Registration", `<main>${ids.map(id => `<form id="${id}"></form>`).join("")}
+    <p>${PARA("REGISTRATION")}</p></main>`) });
+  await page.goto(pages.url("/names"));
+  await expect(settledChips(page, "main")).toHaveCount(1);
+});
+
 test("a tree nested past the walk's depth limit, of elements and of shadow roots, leaves the page's other paragraphs read", async ({ page, pages }) => {
   pages.serve({
     "/deep.html": PAGE("deep", `<main><p id="first">${PARA("DEEP-A")}</p><div id="deep"></div></main>
@@ -98,6 +128,30 @@ test("a storm of thousands of elements rebuilt every frame: the observers hold n
   // A drain gets at most what the observers hold (MOST_HELD); past it, the whole page, once.
   const most = Math.max(...drains.map((d) => d.dirty + d.removed));
   expect(most, `the most nodes one drain was handed: ${JSON.stringify(drains)}`).toBeLessThanOrEqual(10_000);
+});
+
+test.describe("released DOM", () => {
+  test.use({ tracing: false }); // the recorder can retain nodes of its own
+  test("a single removal frees the last panel even if the page never mutates again", async ({ page, pages, tell }) => {
+    const cards = ["display:none", "opacity:0", "visibility:hidden"].map(style =>
+      `<section style="${style}"><p>Earlier content</p></section>`).join("").repeat(300);
+    pages.serve({ "/panels": PAGE("Panels", `<main><p>${PARA("STAYS")}</p>
+      <div id="panels">${cards}<p>${PARA("LEAVES")}</p></div></main>`) });
+    await page.goto(pages.url("/panels"));
+    await expect(settledChips(page, "main")).toHaveCount(2);
+    const cdp = await page.context().newCDPSession(page);
+    await page.evaluate(() => {
+      const panels = document.querySelector("#panels");
+      window.oldCards = Array.from(panels.querySelectorAll("section"), el => new WeakRef(el));
+      panels.replaceChildren();
+    });
+    await expect.poll(async () => (await tell(page, { action: "getTabState" }))?.scored).toBe(1);
+    await expect.poll(async () => {
+      await cdp.send("HeapProfiler.collectGarbage");
+      return page.evaluate(() => window.oldCards.filter(ref => ref.deref()).length);
+    }).toBe(0);
+    await expect(settledChips(page, "main")).toHaveCount(1);
+  });
 });
 
 test("a custom element that nests itself a thousand deep, each in a closed shadow root, leaves the page's other paragraphs read", async ({ page, pages }) => {

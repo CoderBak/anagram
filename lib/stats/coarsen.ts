@@ -4,7 +4,7 @@
 import { MIN_WORDS, MODEL_MIN_WORDS } from "../dom/text";
 import { INPUT_KINDS, type EventStreams, type TabEvent, type VisitRow } from "./model";
 import { rank, type Layers, type Layer } from "./config";
-import { registrableDomain } from "../publicSuffixes";
+import { registrableDomain, siteHost } from "../publicSuffixes";
 
 // ---- time ---------------------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ export function placeLadder(address: string): Record<Exclude<Layer<"place">, "no
   try { url = new URL(address); } catch { return null; }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
   const names = [...new Set([...url.searchParams.keys()])];
-  const host = url.hostname.replace(/^www\./, "");
+  const host = siteHost(url.hostname);
   return {
     url: url.href,
     nofragment: url.origin + url.pathname + url.search,

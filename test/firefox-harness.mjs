@@ -229,11 +229,11 @@ export async function launchFirefox({ nativeFixture, extraPrefs = {}, args = [],
     throw e;
   }
   const extUrl = (path) => `moz-extension://${EXT_UUID}/${path.replace(/^\//, "")}`;
-  let detach;
+  let detach, carrier;
   if (testPort) {
     // This carrier stays open: its closures implement the test port on the isolated
     // background page. The actual scoring process still speaks framed stdio.
-    const carrier = await openExtensionPage(browser, extUrl("options.html"));
+    carrier = await openExtensionPage(browser, extUrl("options.html"));
     const manifest = JSON.parse(readFileSync(join(extDir ?? EXT, "manifest.json"), "utf8"));
     detach = await attachTestPort(carrier, fixture, manifest.permissions?.includes("nativeMessaging") ?? false);
   }
@@ -244,7 +244,7 @@ export async function launchFirefox({ nativeFixture, extraPrefs = {}, args = [],
   });
   // Only the test build registers anything: the shipping one has been granted no site, so
   // there is no content script to wait for and waiting would only print a false alarm.
-  if (!extDir) await waitForRegistration(browser, extUrl);
+  if (!extDir) await waitForRegistration(browser, extUrl, carrier);
   return { browser, firefox, extId, extUrl, fixture };
 }
 
@@ -255,11 +255,12 @@ export async function launchFirefox({ nativeFixture, extraPrefs = {}, args = [],
  * the scripting API from — and a failure here is never fatal: the run goes on and whatever
  * depended on the script says so itself.
  */
-async function waitForRegistration(browser, extUrl, timeout = 15000) {
+async function waitForRegistration(browser, extUrl, carrier, timeout = 15000) {
   const deadline = Date.now() + timeout;
   let page;
   try {
-    page = await openExtensionPage(browser, extUrl("options.html"), { timeout: 10000 });
+    // The relay already has a live extension page. Avoid racing the welcome tab with another navigation.
+    page = carrier ?? await openExtensionPage(browser, extUrl("options.html"), { timeout: 10000 });
     while (Date.now() < deadline) {
       const ready = await page
         .evaluate(async () => {
@@ -275,7 +276,7 @@ async function waitForRegistration(browser, extUrl, timeout = 15000) {
   } catch {
     return false;
   } finally {
-    await page?.close().catch(() => {});
+    if (!carrier) await page?.close().catch(() => {});
   }
 }
 

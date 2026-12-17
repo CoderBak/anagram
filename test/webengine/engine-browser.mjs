@@ -7,13 +7,14 @@
 // profile over a local server (test/webengine/harness.mjs): it downloads the tiny
 // fixtures into OPFS, verifies them, loads tiny.onnx on WebGPU (when the browser offers
 // an adapter) and on WASM, and answers the contract's operations. Then the same profile
-// again: the files are found in OPFS and nothing is downloaded. A resumed download, a
-// deletion and the idle unload are exercised too. The fixture model sums a fixed row per
+// again: the files are found in OPFS and nothing is downloaded. A deletion and
+// the idle unload are exercised too. The fixture model sums a fixed row per
 // token (test/webengine/make-fixtures.py), so the expected logits are computed here.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { initFor, launchChromium, launchFirefox, pinFor, ROOT, serve } from "./harness.mjs";
 import { tinyTokenizerJson } from "../fixtures/webengine/tinyTokenizer.mjs";
 
@@ -33,11 +34,15 @@ const files = {
   "lid.176.ftz": readFileSync(join(FIXTURES, "tiny-lid.bin")),
 };
 // tokenizer.json is not a fixture on disk: written next to the run.
+const { values: { firefox } } = parseArgs({ options: { firefox: { type: "string" } } });
+if (firefox === "") throw new Error("Provide a Firefox binary for --firefox");
 const generated = mkdtempSync(join(tmpdir(), "anagram-webengine-fixtures-"));
 writeFileSync(join(generated, "tokenizer.json"), tokenizerJson);
-const firefoxAt = process.argv.indexOf("--firefox");
-const firefox = firefoxAt >= 0 ? process.argv[firefoxAt + 1] : null;
-const { base, requests, close: closeServer } = await serve({ "/files/": FIXTURES, "/generated/": generated }, { pageCsp: !firefox });
+const { base, requests, close: closeServer } = await serve({
+  "/files/tiny.onnx": join(FIXTURES, "tiny.onnx"),
+  "/files/tiny-lid.bin": join(FIXTURES, "tiny-lid.bin"),
+  "/generated/tokenizer.json": join(generated, "tokenizer.json"),
+}, { pageCsp: !firefox, models: true });
 const pinFiles = [
   { name: "model.onnx", path: "/files/tiny.onnx", size_bytes: files["model.onnx"].length, sha256: sha256(files["model.onnx"]) },
   { name: "tokenizer.json", path: "/generated/tokenizer.json", size_bytes: tokenizerJson.length, sha256: sha256(tokenizerJson) },
@@ -153,7 +158,7 @@ try {
     } finally { await device.dispose(); }
   }
 
-  // Delete, then download again with an interruption in the middle.
+  // Interrupted downloads are exercised by test/inbrowser.mjs.
   reply = await browser.page.evaluate(() => window.engine.request("models.delete", { confirm: true }));
   check("models.delete empties the store", reply.ok && reply.data.state === "needs_models" && reply.data.operation?.status === "completed", JSON.stringify(reply).slice(0, 300));
   await browser.close({ keepProfile: false });

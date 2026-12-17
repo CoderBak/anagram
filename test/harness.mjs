@@ -6,13 +6,14 @@
 // ISOLATION. Every suite runs HEADLESS unless a window is asked for: Chromium's new
 // headless mode loads MV3 extensions (Playwright's "chromium" channel), so a test run
 // opens nothing on the desktop, takes no focus and leaves no Dock icon. The profile is a
-// throwaway directory; the user's own Chrome is never touched.
+// throwaway directory; ANAGRAM_CHROME may select an installed browser, always in a separate profile.
 //
 //   npm run test:e2e            # headless (default)
 //   HEADED=1 npm run test:e2e   # watch it run — or run it under Xvfb in the sandbox
 //
 // Only the two interactive tools (npm run browser / npm run play) always open a window.
 import { chromium } from "playwright";
+import { expect } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -29,6 +30,24 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 export const EXT = join(TEST_OUT, "chrome-mv3");
 /** A chip's host (the selection card's too). */
 export const BADGE_SEL = '[data-anagram="host"]';
+
+/** The chips under `scope` (every chip without one) that carry their verdict. */
+export const settledChips = (page, scope = "") => page.locator(`${scope} ${BADGE_SEL} .pill.scored`.trim());
+
+/** The fixture has one slotted paragraph and one in an open shadow tree.
+ *  At narrow widths the clipped text’s chip sits after its box, still in the
+ *  same section. A total alone would let a duplicate hide a missing score. */
+export async function expectUiScores(page) {
+  const passages = [
+    "#topedge", "#rightcol", "#rtl", "#tiny", "#large", "#tight", "#shadowhost p:not(#slotted-src)", "#slotted-src",
+    "#cliparea", "#copysrc", "#linkend", "#darksection", "#lightafter", "#oklchdark",
+    "#dupes p:first-of-type", "#dupes p:nth-of-type(2)", "#katex", "#vertical",
+  ];
+  await expect(page.locator(`${BADGE_SEL} .pill`)).toHaveCount(passages.length, { timeout: 20_000 });
+  for (const scope of passages) {
+    await expect(settledChips(page, scope).filter({ visible: true }), `${scope} is read`).toHaveCount(1, { timeout: 20_000 });
+  }
+}
 
 /**
  * The toolbar menu (popup.html) as it opens over `page`'s tab. The menu finds that tab with
@@ -112,6 +131,71 @@ export function closeServer(server) {
 /** Extra Chromium switches from the environment (the sandbox uses this for containers). */
 const ENV_ARGS = (process.env.ANAGRAM_CHROMIUM_ARGS ?? "").split(/\s+/).filter(Boolean);
 
+/** Chrome can announce a newly created tab before its first navigation.
+ * An install may also have opened the tab before the test started waiting. */
+export async function setupAfterInstall({ context, sw }) {
+  const url = new URL("/onboarding.html", sw.url()).href;
+  const find = () => context.pages().find(page => page.url() === url);
+  await expect.poll(find, { timeout: 20_000, message: "Setup tab after installation" }).toBeDefined();
+  return find();
+}
+
+/** Invoke the installed toolbar action over a real tab. The browser grants
+ * activeTab when the popup opens. The protocol takes a tab target, not the
+ * page target Playwright attaches to. */
+export async function analyzeOnce(page, settings, extId) {
+  await page.bringToFront();
+  const session = await page.context().browser().newBrowserCDPSession();
+  try {
+    const { targetInfos } = await session.send("Target.getTargets", { filter: [{ type: "tab" }, { exclude: true }] });
+    const { targetId } = targetInfos.find(t => t.url === page.url());
+    await session.send("Extensions.triggerAction", { id: extId, targetId });
+    await expect.poll(() => settings.evaluate(() => {
+      const [menu] = chrome.extension.getViews({ type: "popup" });
+      return menu?.document.querySelector("#onceHint")?.checkVisibility();
+    }), { timeout: 20_000 }).toBe(true);
+    await settings.evaluate(() => chrome.extension.getViews({ type: "popup" })[0].document.querySelector("#action").click());
+  } finally {
+    await session.detach();
+  }
+}
+
+/** In a running profile the same path updates the existing extension in place. */
+export async function loadUnpacked(context, path, enableInIncognito = false) {
+  const session = await context.browser().newBrowserCDPSession();
+  try {
+    const { id } = await session.send("Extensions.loadUnpacked", { path, enableInIncognito });
+    return id;
+  } finally {
+    await session.detach();
+  }
+}
+
+/** Load one known extension into a dedicated test profile. The old --load-extension
+ * switch is ignored by current Google Chrome. CDP also identifies the exact worker. */
+export async function launchUnpacked(profile, extension, {
+  headless = !HEADED, executablePath = process.env.ANAGRAM_CHROME || undefined,
+  incognitoAccess = false, args = [], ignoreDefaultArgs = [], ...options
+} = {}) {
+  const context = await chromium.launchPersistentContext(profile, {
+    headless,
+    ...(executablePath ? { executablePath } : { channel: "chromium" }),
+    args: ["--enable-unsafe-extension-debugging", "--no-first-run", "--no-default-browser-check", ...ENV_ARGS, ...args],
+    ignoreDefaultArgs: ignoreDefaultArgs === true ? true : [...ignoreDefaultArgs, "--disable-extensions"],
+    ...options,
+  });
+  try {
+    const extId = await loadUnpacked(context, extension, incognitoAccess);
+    const matches = worker => new URL(worker.url()).host === extId;
+    const sw = context.serviceWorkers().find(matches)
+      ?? await context.waitForEvent("serviceworker", { predicate: matches, timeout: 30_000 });
+    return { context, sw, extId };
+  } catch (error) {
+    await context.close().catch(() => {});
+    throw error;
+  }
+}
+
 /**
  * Launch Chromium with the built extension.
  *
@@ -124,11 +208,8 @@ const ENV_ARGS = (process.env.ANAGRAM_CHROMIUM_ARGS ?? "").split(/\s+/).filter(B
 export async function launchExtension({
   nativeFixture,
   extDir,
-  incognitoAccess = false,
   testPort = process.platform === "win32",
-  headless = !HEADED,
   viewport = { width: 1280, height: 850 },
-  args = [],
   classicScrollbars = false,
   ...contextOptions
 } = {}) {
@@ -139,35 +220,19 @@ export async function launchExtension({
   const nativeGranted = JSON.parse(readFileSync(join(source, "manifest.json"), "utf8")).permissions?.includes("nativeMessaging") ?? false;
   const extension = testPort ? copyForTestPort(source, profile) : source;
   if (!testPort) blockNativeHostInProfile(profile);
-  const opts = {
-    headless,
-    viewport,
-    args: ["--enable-unsafe-extension-debugging", "--no-first-run", "--no-default-browser-check", ...ENV_ARGS, ...args],
-    ...contextOptions,
-  };
-  // The bundled headless shell cannot load extensions; the full build's new headless can.
-  // A caller that brought its own executable (uiLanguage() on macOS) has already picked one.
-  if (headless && !opts.executablePath) opts.channel = "chromium";
-  if (opts.ignoreDefaultArgs !== true) {
-    opts.ignoreDefaultArgs = [...(opts.ignoreDefaultArgs ?? []), "--disable-extensions", ...(classicScrollbars ? ["--hide-scrollbars"] : [])];
-  }
-  for (const k of Object.keys(opts)) if (opts[k] === undefined) delete opts[k];
-  const context = await chromium.launchPersistentContext(profile, opts);
   let detach;
-  cleanupAfterBrowserClose(context, "close", async () => {
+  const cleanup = async () => {
     detach?.();
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     if (!nativeFixture) fixture.dispose();
-  });
+  };
+  if (classicScrollbars && contextOptions.ignoreDefaultArgs !== true) {
+    contextOptions.ignoreDefaultArgs = [...(contextOptions.ignoreDefaultArgs ?? []), "--hide-scrollbars"];
+  }
+  const { context, sw, extId } = await launchUnpacked(profile, extension, { viewport, ...contextOptions })
+    .catch(async error => { await cleanup(); throw error; });
+  cleanupAfterBrowserClose(context, "close", cleanup);
   try {
-    // Install after Playwright has attached to the fresh browser. Chromium returns the
-    // extension ID or its installation error, even when Windows startup is slow.
-    const session = await context.browser().newBrowserCDPSession();
-    const { id: extId } = await session.send("Extensions.loadUnpacked", { path: extension, enableInIncognito: incognitoAccess });
-    await session.detach();
-    const isExtensionWorker = (worker) => new URL(worker.url()).host === extId;
-    const sw = context.serviceWorkers().find(isExtensionWorker)
-      ?? await context.waitForEvent("serviceworker", { predicate: isExtensionWorker, timeout: 30_000 });
     if (testPort) detach = await attachTestPort(sw, fixture, nativeGranted);
     else registerTestHost(join(profile, "NativeMessagingHosts", HOST_NAME + ".json"), fixture, "chrome", extId);
     if (!extDir) await waitForRegistration(sw);
@@ -240,7 +305,7 @@ export function uiLanguage(tag) {
   if (process.platform !== "darwin") {
     return { args: [`--lang=${tag}`], env: { ...process.env, LANGUAGE: posix } };
   }
-  const real = chromium.executablePath();
+  const real = process.env.ANAGRAM_CHROME || chromium.executablePath();
   const dir = mkdtempSync(join(tmpdir(), "anagram-lang-"));
   const launcher = join(dir, `chromium-${posix}.sh`);
   writeFileSync(
@@ -248,7 +313,7 @@ export function uiLanguage(tag) {
     [
       "#!/bin/sh",
       "# Written by test/harness.mjs — see uiLanguage().",
-      `REAL='${real}'`,
+      `REAL='${real.replaceAll("'", "'\\''")}'`,
       "n=$#",
       "i=0",
       "while [ $i -lt $n ]; do",
@@ -270,9 +335,13 @@ export async function uiLanguageOf(sw) {
   return sw.evaluate(() => chrome.i18n.getUILanguage()).catch(() => null);
 }
 
-/** A plain page-only browser (no extension) under the same no-window rule. */
+/** Use the same browser binary for both sides of a performance comparison. */
 export function launchPlain(options = {}) {
-  return chromium.launch({ headless: !HEADED, args: ENV_ARGS, ...options });
+  return chromium.launch({
+    headless: !HEADED, args: ENV_ARGS,
+    ...(process.env.ANAGRAM_CHROME ? { executablePath: process.env.ANAGRAM_CHROME } : { channel: "chromium" }),
+    ...options,
+  });
 }
 
 /** Explicit handle for suites that inspect scoring requests or simulate component loss. */

@@ -11,12 +11,12 @@
 // visit (lib/stats/). A 32-bit hash made wrong-chip collisions realistic over a long
 // session of heavy browsing: for ~300 unique paragraphs, a collision ~1 in 2^17 at 32 bits,
 // against ~1 in 2^37 here.
-import { Sha256 } from "./webengine/sha256";
+import { sha256Hex } from "./webengine/sha256";
 
 const encoder = new TextEncoder();
 /** SHA-256 of `text` (UTF-8), its first 128 bits as hex. */
 export function digest128(text: string): string {
-  return new Sha256().update(encoder.encode(text)).digest().slice(0, 32);
+  return sha256Hex(encoder.encode(text)).slice(0, 32);
 }
 
 export function cyrb53(str: string, seed = 0): number {

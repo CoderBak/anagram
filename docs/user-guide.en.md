@@ -12,8 +12,8 @@ requires a compatible GPU and never falls back to CPU inference. Open local PDFs
 reader's file picker. This version is awaiting real-Mac verification; see
 [Development](DEVELOPMENT.md#safari) for packaging and verification steps.
 
-For Chrome 137 or later, download [the full Chrome ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-chrome-0.14.0.zip).
-The installation command in setup downloads the optional [signed local engine](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.14.0) if you select it.
+For Chrome 137 or later, download [the full Chrome ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-chrome-0.15.0.zip).
+The installation command in setup downloads the optional [signed local engine](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.15.0) if you select it.
 Extract the ZIP to a folder you will keep. Open `chrome://extensions`, turn on **Developer mode** (top
 right), click **Load unpacked** and pick that folder. Do not move the folder
 later; its location is part of the extension's identity.
@@ -63,7 +63,7 @@ beside Retry.
 
 The installer command is available in release builds. Local development builds disable it.
 
-For Firefox 153 or later, including ESR, download the [Firefox ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-firefox-0.14.0.zip). Firefox keeps an
+For Firefox 153 or later, including ESR, download the [Firefox ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-firefox-0.15.0.zip). Firefox keeps an
 unsigned add-on only in ESR, Developer Edition and Nightly with
 `xpinstall.signatures.required` set to false in `about:config`; elsewhere, `about:debugging`
 loads it until Firefox restarts.

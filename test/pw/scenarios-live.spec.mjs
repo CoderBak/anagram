@@ -10,7 +10,6 @@
 import { test, expect, BADGE_SEL, chipCounts } from "./kit.mjs";
 
 const LIVE = [
-  // Two chips: the abstract's 65-word paragraph, under the 75-word floor, is read with the one before it.
   { name: "hf-paper", url: "https://huggingface.co/papers/2606.12385", min: 2, chromeMax: 0 },
   { name: "wiki-en", url: "https://en.wikipedia.org/wiki/Alan_Turing", min: 10, chromeMax: 0 },
   { name: "wiki-ar-rtl", url: "https://ar.wikipedia.org/wiki/%D8%A2%D9%84%D8%A7%D9%86_%D8%AA%D9%88%D8%B1%D9%86%D8%BA", minUnsupported: 3 },
@@ -34,17 +33,19 @@ for (const site of LIVE) {
       const u = m.location()?.url ?? "";
       if (m.type() === "error" && u.startsWith("chrome-extension://") && !u.startsWith("chrome-extension://invalid")) extErrors.push(m.text().slice(0, 140));
     });
-    const response = await page.goto(site.url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
+    const response = await page.goto(site.url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(error => {
+      if (error.name !== "TimeoutError" && !error.message.includes("net::ERR_")) throw error;
+      test.skip(true, `navigation failed: ${error.message.split("\n")[0]}`);
+    });
     test.skip(!response, "the site did not load: network");
     test.skip(!response.ok(), `the site returned HTTP ${response.status()}`);
     // Anti-bot interstitials (Cloudflare "Verifying you are human", "Just a moment…") carry no prose.
-    const botWall = await page
-      .evaluate(() => /verifying you are human|just a moment|attention required|checking your browser/i.test(document.title + " " + (document.body?.innerText ?? "").slice(0, 600)))
-      .catch(() => false);
+    const botWall = await page.evaluate(() =>
+      /verifying you are human|just a moment|attention required|checking your browser/i.test(document.title + " " + (document.body?.innerText ?? "").slice(0, 600)));
     test.skip(botWall, "a bot-check interstitial, not the page");
 
-    // Lazy sections (HF community comments) come as the reader scrolls: scroll through, then
-    // wait until no chip is still analyzing and their number has held for a second.
+    // Scroll through lazy sections. Empty pages can look stable while the
+    // extension is still starting, and a failed score also ends the spinner.
     await page.evaluate(async () => {
       const step = Math.round(innerHeight * 0.8);
       for (let i = 0; i < 6; i++) {
@@ -52,7 +53,7 @@ for (const site of LIVE) {
         await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 300)));
       }
       scrollTo(0, 0);
-    }).catch(() => {});
+    });
     if (site.minUnsupported !== undefined) {
       // The English detector skips these passages. Check the count the popup receives
       // so an inactive extension cannot pass just because the article has no chips.
@@ -62,12 +63,17 @@ for (const site of LIVE) {
     let last = -1;
     await expect
       .poll(async () => {
-        const { chips, pending } = await chipCounts(page);
+        const { chips, scored, pending, unavailable } = await chipCounts(page);
         const held = chips === last;
         last = chips;
-        return pending === 0 && held;
+        return { held, enough: scored >= (site.min ?? 0), pending, unavailable };
       }, { message: "the page has settled", timeout: 30_000, intervals: [1000] })
-      .toBe(true);
+      .toEqual({ held: true, enough: true, pending: 0, unavailable: 0 });
+
+    // An empty feed is only a successful exclusion if the reader actually ran.
+    const state = await tell(page, { action: "getTabState", reportOffset: 0 });
+    expect(state, site.name).toMatchObject({ enabled: true, unavailable: 0 });
+    if (site.min) expect.soft(state.report.counts.read, site.name).toBeGreaterThanOrEqual(site.min);
 
     const stats = await page.evaluate((sel) => {
       const anchors = [...document.querySelectorAll(sel)].map((h) => h.parentElement).filter(Boolean);

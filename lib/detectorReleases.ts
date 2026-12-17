@@ -1,12 +1,15 @@
 import { checkDetector, checkBackbone } from "./detectorFormat";
 import { minimumModelMemoryGiB, qwenCpuWeightBytes } from "./webengine/qwenMemory";
+import migration from "../anagramd/detector-migration.json";
 import initial from "../anagramd/detector-release.json";
 export type DetectorRelease = typeof initial & { minBrowserMemoryGiB?: number };
 export const defaultRelease = initial;
 export const detectorRepo = initial.repository;
+// These commits carry identical model bytes in both repositories.
+const movedRevisions = new Map(Object.entries(migration.revisions));
 const root = `https://huggingface.co/${detectorRepo}`;
 export function detectorRevisionUrl(revision: string): string {
-  return `${root}/tree/${encodeURIComponent(revision)}`;
+  return `${root}/tree/${encodeURIComponent(movedRevisions.get(revision) ?? revision)}`;
 }
 const api = `https://huggingface.co/api/models/${detectorRepo}`;
 const commit = /^[0-9a-f]{40}$/;
@@ -48,6 +51,20 @@ export function validRelease(r: unknown): r is DetectorRelease {
     )
   );
 }
+/** Only on reads from local storage. New selections must already use the current repository. */
+export function restoreRelease(value: unknown): DetectorRelease {
+  if (value && typeof value === "object" && "repository" in value && value.repository === migration.repository) {
+    const old = value as DetectorRelease;
+    if (!Array.isArray(old.files)) throw new Error("Invalid saved detector release");
+    value = {
+      ...old, repository: detectorRepo, revision: movedRevisions.get(old.revision) ?? old.revision,
+      files: old.files.map(file => file?.path === "model.json" ? { ...file, path: "config.json" } : file),
+    };
+  }
+  if (!validRelease(value)) throw new Error("Invalid saved detector release");
+  return value;
+}
+
 export function detectorBytes(pin: DetectorRelease): number {
   return pin.files.reduce((sum, file) => sum + file.size_bytes, 0);
 }
@@ -127,7 +144,7 @@ export async function setupCatalog(signal?: AbortSignal): Promise<SetupCatalog> 
     // A maintainer can move the default branch before creating its dated tag.
     if (!ref) {
       try {
-        const bytes = await read(`${root}/resolve/${info.sha}/model.json`, 65536, signal);
+        const bytes = await read(`${root}/resolve/${info.sha}/config.json`, 65536, signal);
         const meta = JSON.parse(new TextDecoder().decode(bytes));
         const release = meta.release_id ?? `${meta.release_date}-${meta.size}`;
         if (releaseName(release)) ref = {release, revision:info.sha};
@@ -167,7 +184,7 @@ export async function resolveDetectorRelease(
     return JSON.parse(new TextDecoder().decode(bytes));
   };
   const [meta, config, crf] = await Promise.all(
-    ["model.json", "backbone/config.json", "crf.json"].map(metadata),
+    ["config.json", "backbone/config.json", "crf.json"].map(metadata),
   );
   checkDetector(meta, crf, ref.release);
   checkBackbone(config, meta.window, meta.architecture);

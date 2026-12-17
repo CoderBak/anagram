@@ -23,8 +23,8 @@ const lid = { name: "lid.176.ftz", size_bytes: LID.length, sha256: sha256Hex(LID
 const pinOf = (tier: "fp32" | "fp16") => ({
   tier,
   files: [
-    { name: modelFileName(tier), size_bytes: MODEL.length, sha256: sha256Hex(MODEL), url: `https://example.test/${modelFileName(tier)}` },
-    { name: "tokenizer.json", size_bytes: TOKENIZER.length, sha256: sha256Hex(TOKENIZER), url: "https://example.test/tokenizer.json" },
+    { name: modelFileName(tier), size_bytes: MODEL.length, sha256: sha256Hex(MODEL), url: `https://huggingface.co/${modelFileName(tier)}` },
+    { name: "tokenizer.json", size_bytes: TOKENIZER.length, sha256: sha256Hex(TOKENIZER), url: "https://huggingface.co/tokenizer.json" },
   ],
   lid,
   model: { id: tier==="fp16" ? "editlens_roberta-large-fp16" : "editlens_roberta-large", calibration: "editlens-4bucket-cosine(0.03,0.15)" },
@@ -142,7 +142,7 @@ describe("the FP16 tier's engine", () => {
     expect((await status(engine))).toMatchObject({ state: "needs_models", tier: "fp16", download: { total_bytes: MODEL.length + TOKENIZER.length } });
     await engine.handle("models.download", {});
     expect((await settled(engine)).state).toBe("ready");
-    expect(server.requests.map((r) => r.url)).toEqual(["https://example.test/model_fp16.onnx", "https://example.test/tokenizer.json"]);
+    expect(server.requests.map((r) => r.url)).toEqual(["https://huggingface.co/model_fp16.onnx", "https://huggingface.co/tokenizer.json"]);
     expect(await store.list()).toEqual(["model_fp16.onnx", "state.json", "tokenizer.json"]);
     const health = (await engine.handle("health", {})).data as { model: { id: string; ver: string }; dtype: string; device: string };
     expect(health).toMatchObject({ model: { id: "editlens_roberta-large-fp16" }, dtype: "fp16", device: "webgpu" });
@@ -181,7 +181,7 @@ describe("where the FP16 model does not run", () => {
     expect(s).toMatchObject({ state: "ready", tier: "fp32" });
     expect(log).toEqual(["fail webgpu:fp16", "create wasm:fp32"]);
     expect(await store.list()).toEqual(["model.onnx", "state.json", "tokenizer.json"]);
-    expect(server.requests.map((r) => r.url)).toEqual(["https://example.test/model_fp16.onnx", "https://example.test/tokenizer.json", "https://example.test/model.onnx"]);
+    expect(server.requests.map((r) => r.url)).toEqual(["https://huggingface.co/model_fp16.onnx", "https://huggingface.co/tokenizer.json", "https://huggingface.co/model.onnx"]);
     expect((await engine.handle("health", {})).data).toMatchObject({ model: { id: "editlens_roberta-large" }, dtype: "fp32", device: "wasm" });
     // The graphics card is not tried again for FP32 either: the runtime list says so.
     const runtime = (await engine.handle("runtime", {})).data as { candidates: Candidate[] };

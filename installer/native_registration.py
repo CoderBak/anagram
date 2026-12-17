@@ -724,19 +724,26 @@ def removal_files(home):
     run = home / "run"
     archives = run.glob(".anagram-detector-*.json") if run.is_dir() and not (
         run.is_symlink() or run.is_mount() or getattr(run, "is_junction", lambda: False)()) else ()
+    # Old receipts still identify the original on-disk directory and metadata name.
+    previous = bundled("app/detector-migration.json").get("repository")
+    repositories = [default.get("repository")]
+    if previous:
+        repositories.append(previous)
     for archive in archives:
         match = re.fullmatch(r"\.anagram-detector-([0-9a-f]{64})\.json", archive.name)
         value = manifest(archive)
         pin = value.get("pin")
         if (match and value.get("home") == str(home) and isinstance(pin, dict)
-                and pin.get("repository") == default.get("repository") and same_file(archive, match[1])):
+                and pin.get("repository") in repositories and same_file(archive, match[1])):
             pins.append(pin)
             files[archive.relative_to(home).as_posix()] = match[1]
     revisions = set()
     for pin in pins:
         entries = entries_for(pin)
-        if (paths and re.fullmatch("[0-9a-f]{40}", str(pin.get("revision")))
-                and {e["path"] for e in entries} == paths):
+        names = {e["path"] for e in entries}
+        if previous and pin.get("repository") == previous and "model.json" in names and "config.json" not in names:
+            names = (names - {"model.json"}) | {"config.json"}
+        if paths and re.fullmatch("[0-9a-f]{40}", str(pin.get("revision"))) and names == paths:
             if pin["revision"] not in revisions:
                 release("detector-" + pin["revision"], entries)
                 revisions.add(pin["revision"])

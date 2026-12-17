@@ -16,7 +16,7 @@ export interface DetectorMeta {
   stride: number;
   min_words: number;
 }
-/** HF inference.py at 14777ab. Ten times the weighted AI count keeps both
+/** HF inference.py at 3cddedc. Ten times the weighted AI count keeps both
  * inclusive thresholds exact. Combined readings can have fractional weights. */
 export function labeledCharacterBucket(shares: readonly number[], total: number): number {
   const scaledAI = 5 * shares[1]! + 10 * shares[2]!;

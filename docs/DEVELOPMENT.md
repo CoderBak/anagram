@@ -23,13 +23,16 @@ Run tests in temporary homes and profiles. Keep the live browser registrations a
 npm run typecheck
 npm run build
 npm run build:firefox
+npm run build:safari
 npm run build:test
 npm run test:node
 npm run test:pw
 npm run test:network-privacy
 ```
 
-`npm run check` runs the local suite. Set `ANAGRAM_FIREFOX` to a Firefox 153+ executable and `ANAGRAMD_PYTHON` to a Python 3.12 environment with the dependencies in `anagramd/uv.lock` to include those suites. Use `npm run test:a11y` for accessibility, `npm run test:matrix` for display profiles and `npm run test:inbrowser` for simulated downloads.
+`npm run check` runs the local suite. Set `ANAGRAM_CHROME` to an installed Chrome executable to run the extension tests in temporary Chrome profiles. Set `ANAGRAM_FIREFOX` to a Firefox 153+ executable and `ANAGRAMD_PYTHON` to a Python 3.12 environment with the dependencies in `anagramd/uv.lock` to include those suites. Use `npm run test:a11y` for accessibility, `npm run test:matrix` for display profiles and `npm run test:inbrowser` for simulated downloads.
+
+After `npm run build`, run `node test/inbrowser.mjs --real-only` with `ANAGRAM_TEST_DETECTOR_DIR` set to a local copy of the detector files. For another revision, set `ANAGRAM_TEST_DETECTOR_PIN` to its manifest in the format of `anagramd/detector-release.json`. Chrome installs the model in a temporary profile, analyzes text, then removes the copy.
 
 ## Safari
 

@@ -17,7 +17,7 @@ const perReview = (page) =>
     [...document.querySelectorAll("[data-voice][data-expect]")].map((el) => ({
       who: el.getAttribute("data-voice"),
       want: el.getAttribute("data-expect") === "unit" ? 1 : 0,
-      chips: [...el.querySelectorAll(sel)].filter((h) => h.shadowRoot?.querySelector(".pill:not(.pending)")).length,
+      chips: [...el.querySelectorAll(sel)].filter((h) => h.shadowRoot?.querySelector(".pill.scored")).length,
       short: [...el.querySelectorAll(sel)].some((h) => !!h.shadowRoot?.querySelector(".card .short")),
     })), BADGE_SEL);
 

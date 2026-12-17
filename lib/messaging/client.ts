@@ -34,46 +34,34 @@ interface Refusal {
   error?: string;
 }
 
+function refusalBackend(reply: Refusal): ScoreReply["backend"] {
+  return reply.error === "invalid_request" || reply.error === "forbidden" ? "refused" : "unreachable";
+}
+
 /**
- * Promise-wrapped runtime.sendMessage: one batch request → one reply.
- * Isolated behind this function so the transport can swap to a long-lived Port later.
- *
- * Transport-level rejections happen in real life (MV3 service-worker cold restart,
- * extension update mid-flight): retry once after a short pause, then return an empty
- * reply so the scheduler completes instead of orphaning the batch on an exception.
- *
- * A refusal is not a failure to answer, and asking again on every idle pass is not the
- * way to meet it. A request the worker found malformed stays malformed. One it did not
- * authorize may have reached a worker that restarted before this page's port heard of it,
- * so that one is asked once more, and a second refusal stands.
+ * The session layer reconnects a restarted worker before dispatch. Retry a transport
+ * exception once, but never resend a malformed request or an actual denial of access.
  */
 export async function requestScores(req: ScoreBatchRequest, signal?: AbortSignal): Promise<ScoreReply> {
   const message: ScoreBatchMessage = { action: ACTIONS.SCORE_BATCH, req };
   const session = documentSessionId();
   for (let attempt = 0; ; attempt++) {
     if (signal?.aborted || session !== documentSessionId()) return { results: [], backend: "unreachable" };
-    let failed: ScoreReply["backend"] = "unreachable";
     try {
       const reply = (await sendScoringMessage(message, signal)) as
         | ScoreBatchReply
         | Refusal
         | undefined;
-      if (reply && "ok" in reply) {
-        if (reply.error === "invalid_request") return { results: [], backend: "refused" };
-        if (reply.error !== "forbidden") return { results: [], backend: "unreachable" };
-        failed = "refused";
-      } else {
-        const model = reply?.model && reply.backend === "up" ? { ...reply.model } : undefined;
-        // A real verdict without its producer cannot be safely cached or combined.
-        if (!model && reply?.results?.some((result) => !result.degraded))
-          return { results: [], backend: "unreachable" };
-        return { results: reply?.results ?? [], backend: reply?.backend ?? "unreachable", ...(model ? {model} : {}) };
-      }
+      if (reply && "ok" in reply) return { results: [], backend: refusalBackend(reply) };
+      const model = reply?.model && reply.backend === "up" ? { ...reply.model } : undefined;
+      // A real verdict without its producer cannot be safely cached or combined.
+      if (!model && reply?.results?.some((result) => !result.degraded))
+        return { results: [], backend: "unreachable" };
+      return { results: reply?.results ?? [], backend: reply?.backend ?? "unreachable", ...(model ? {model} : {}) };
     } catch {
       /* the transport failed: retried below */
     }
-    if (signal?.aborted || session !== documentSessionId()) return { results: [], backend: "unreachable" };
-    if (attempt >= 1) return { results: [], backend: failed };
+    if (attempt >= 1 || signal?.aborted || session !== documentSessionId()) return { results: [], backend: "unreachable" };
     await new Promise((r) => setTimeout(r, 300));
   }
 }
@@ -106,7 +94,7 @@ export async function requestTokenCounts(texts: string[], expectedModel?: ModelI
     const message: CountTokensMessage = { action: ACTIONS.COUNT_TOKENS, texts: slice };
     try {
       const reply = (await sendScoringMessage(message, signal)) as CountTokensReply | Refusal | undefined;
-      if (reply && "ok" in reply) return { counts: null, backend: reply.error === "invalid_request" ? "refused" : "unreachable" };
+      if (reply && "ok" in reply) return { counts: null, backend: refusalBackend(reply) };
       const got = reply?.counts;
       if (!got || !Array.isArray(got.alone) || !Array.isArray(got.following) ||
         got.alone.length !== slice.length || got.following.length !== slice.length)

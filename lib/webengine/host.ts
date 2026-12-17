@@ -38,6 +38,7 @@ export class EngineHost implements NativePort {
   private ending = false;
   /** The last worker was ended while idle: the next one starts so. */
   private idle = false;
+  private idleSnapshot?: WorkerInit["idleSnapshot"];
   private readonly messageListeners = new Set<(value: unknown) => void>();
   private readonly disconnectListeners = new Set<() => void>();
   error?: { message?: string };
@@ -92,6 +93,7 @@ export class EngineHost implements NativePort {
         for (const listener of this.messageListeners) listener(message.reply);
         this.endIfIdle(worker);
       } else if (message.type === "idle") {
+        this.idleSnapshot = message.snapshot;
         this.ending = true;
         this.endIfIdle(worker);
       }
@@ -102,9 +104,11 @@ export class EngineHost implements NativePort {
       this.disconnect();
     };
     const idle = this.idle;
+    const idleSnapshot = idle ? this.idleSnapshot : undefined;
+    this.idleSnapshot = undefined;
     this.idle = false;
     const given = typeof this.options.init === "function" ? this.options.init() : this.options.init;
-    const send = (init: Init): void => { if (this.worker === worker) worker.postMessage({ type: "init", ...init, idle } satisfies WorkerInit); };
+    const send = (init: Init): void => { if (this.worker === worker) worker.postMessage({ type: "init", ...init, idle, idleSnapshot } satisfies WorkerInit); };
     if (given instanceof Promise) void given.then(send, () => {
       if (this.worker === worker) this.disconnect();
     });
@@ -153,6 +157,7 @@ export class EngineHost implements NativePort {
     this.queue = [];
     this.unanswered = 0;
     this.ending = false;
+    this.idleSnapshot = undefined;
     worker?.terminate();
     if (worker) for (const listener of this.disconnectListeners) listener();
   }

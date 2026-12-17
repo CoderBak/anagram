@@ -1,4 +1,4 @@
-import { launchExtension, uiLanguage, uiLanguageOf, waitForRegistration } from "../harness.mjs";
+import { launchExtension, setupAfterInstall, uiLanguage, uiLanguageOf, waitForRegistration } from "../harness.mjs";
 import { deviceBuild } from "../test-build.mjs";
 import { DEVICES } from "../pw/devices.mjs";
 import { modelServer, realFiles } from "./model-server.mjs";
@@ -18,8 +18,7 @@ export async function withScreenshotDetector(lang, capture) {
     try {
       const actual = (await uiLanguageOf(run.sw)).replace("_", "-").toLowerCase();
       if (actual !== lang.toLowerCase() && !(lang === "en" && actual.startsWith("en-"))) throw new Error(`Unexpected UI language: ${actual}`);
-      const setup = run.context.pages().find(p => p.url().endsWith("/onboarding.html")) ??
-        await run.context.waitForEvent("page", { predicate: p => p.url().endsWith("/onboarding.html") });
+      const setup = await setupAfterInstall(run);
       await setup.locator("#tryParagraph").waitFor({ state: "visible", timeout: 300_000 });
       const status = await setup.evaluate(() => chrome.runtime.sendMessage({ action: "getBackendStatus", probe: true }));
       const model = status?.model;

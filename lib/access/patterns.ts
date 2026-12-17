@@ -8,6 +8,8 @@
 // Match patterns carry no port: `http://localhost/*` is every port on that host, which is
 // what a dev server on `localhost:3000` gets from an all-sites grant.
 
+import { MatchPattern } from "@webext-core/match-patterns";
+
 /** Optional, and what "all sites" means: every http(s) page, granted in one click. */
 export const ALL_SITES = ["https://*/*", "http://*/*"];
 
@@ -91,33 +93,26 @@ export function summarize(origins: readonly string[] | undefined): AccessSummary
   };
 }
 
-/** A match pattern as a regular expression over the whole URL. */
-function toRegExp(pattern: string): RegExp | null {
-  if (pattern === "<all_urls>") return /^(?:https?|file|ftp):\/\//;
-  const split = pattern.indexOf("://");
-  if (split < 0) return null;
-  const scheme = pattern.slice(0, split);
-  const rest = pattern.slice(split + 3);
-  const slash = rest.indexOf("/");
-  if (slash < 0) return null;
-  const host = rest.slice(0, slash);
-  const path = rest.slice(slash);
-  const quote = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const schemeRe = scheme === "*" ? "https?" : quote(scheme);
-  const hostRe =
-    host === "*"
-      ? "[^/]+"
-      : host.startsWith("*.")
-        ? `(?:[^/]+\\.)?${quote(host.slice(2))}`
-        : quote(host);
-  const pathRe = quote(path).replace(/\\\*/g, ".*");
-  return new RegExp(`^${schemeRe}://${hostRe}(?::\\d+)?${pathRe}$`, "i");
-}
-
-/** These patterns as one test, compiled once. Unparsable patterns simply never match. */
-export function matcher(patterns: readonly string[]): (url: string | undefined) => boolean {
-  const compiled = patterns.map(toRegExp).filter((re): re is RegExp => re !== null);
-  return (url) => !!url && compiled.some((re) => re.test(url));
+/** Check the parsed hostname. Common site grants are a single lookup, even
+ *  when a user has saved many sites. Let WebExt Core handle other match
+ *  patterns the browser can return, such as subdomain wildcards. */
+export function matcher(patterns: readonly string[]): (address: string | undefined) => boolean {
+  const sites = new Set<string>();
+  const other: MatchPattern[] = [];
+  for (const pattern of patterns) {
+    if (/^https?:\/\/(?:\*|[a-z0-9._-]+)\/\*$/.test(pattern)) {
+      sites.add(pattern);
+    } else if (pattern === "<all_urls>" || pattern.startsWith("file:///") ||
+      /^(?:https?|\*):\/\/(?:\*|(?:\*\.)?[a-z0-9._-]+)\//.test(pattern)) {
+      try { other.push(new MatchPattern(pattern)); } catch { /* Unusable grant. */ }
+    }
+  }
+  return address => {
+    const url = address && URL.parse(address);
+    if (!url || !["http:", "https:", "file:"].includes(url.protocol)) return false;
+    return sites.has(`${url.protocol}//${url.hostname}/*`) || sites.has(`${url.protocol}//*/*`) ||
+      other.some(pattern => pattern.includes(url.href));
+  };
 }
 
 /** Does any of these patterns cover this URL? */

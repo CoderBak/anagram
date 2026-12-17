@@ -6,8 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
-import { uiLanguage } from "./harness.mjs";
+import { launchUnpacked, uiLanguage } from "./harness.mjs";
 import { shippingWithNative } from "./test-build.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -75,13 +74,11 @@ while True:
   try {
     const localized = uiLanguage(language);
     blockNativeHostInProfile(profile);
-    context = await chromium.launchPersistentContext(profile, {
-      headless: true, channel: "chromium", viewport: { width: 1200, height: 1000 },
-      ...localized, args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`,
-        "--no-first-run", "--no-default-browser-check", ...(localized.args ?? [])],
+    const installed = await launchUnpacked(profile, EXT, {
+      headless: true, viewport: { width: 1200, height: 1000 }, ...localized,
     });
-    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
-    const id = new URL(worker.url()).host;
+    context = installed.context;
+    const { sw: worker, extId: id } = installed;
     const actualLanguage = await worker.evaluate(() => chrome.i18n.getUILanguage());
     assert.ok(actualLanguage.toLowerCase().startsWith(language.toLowerCase().split("-")[0]), `Expected ${language}, got ${actualLanguage}`);
     const page = await context.newPage();

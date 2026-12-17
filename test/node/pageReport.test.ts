@@ -32,7 +32,7 @@ it("shows scan progress ahead of verdict counts and routine coverage directly af
   report.counts.pending = 0;
   report.counts.unavailable = 1;
   paint(report);
-  expect(visibleNote()).toContain("1 unavailable");
+  expect(visibleNote()).toContain("1 to retry");
   const button = () => host.querySelector<HTMLButtonElement>('[data-focus="retry"]');
   expect(button()?.textContent).toBe("Retry");
   expect(host.querySelector(".report-comment")).toBeNull();

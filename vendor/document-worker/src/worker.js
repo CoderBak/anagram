@@ -9,6 +9,12 @@
 // in `roots`; nothing is loaded from the network.
 import { getStructure, getPdfManager } from '../src/pdf/index.js';
 import { getFullStructure } from '../src/pdf/structure/structure.js';
+import { setVerbosityLevel, VerbosityLevel } from '../pdf.js/src/shared/util.js';
+
+// Match the viewer's PDF.js setting in this separate worker. A font can have
+// unusable hints and still yield all its text. Report actual extraction failures
+// to the reader below, without logging recovered parser warnings for every page.
+setVerbosityLevel(VerbosityLevel.ERRORS);
 
 let roots = null;
 const loaded = new Map();

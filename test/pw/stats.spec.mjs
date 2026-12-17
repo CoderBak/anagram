@@ -689,7 +689,6 @@ test("export starts with the selected site and includes other sites only when ex
 });
 
 test("a selected hashed site exports its retained page totals, including older rows linked by a visit", async ({ page, extension, storage }) => {
-  await storage.set({ statsConfig: await presetConfig("full", { layers: { place: "url" }, hashed: ["place"] }) });
   const rows = statsRecords(), visit = statsVisit().visits[0];
   const site = "413a4effe5203f13", other = "433df0ba013cbab3", url = "ac65ee413094f6cb", path = "0c66ab5c1fed098d";
   const siteRow = rows.totals.find((t) => t.scope === "site"), pageRow = rows.totals.find((t) => t.scope === "page");
@@ -702,7 +701,10 @@ test("a selected hashed site exports its retained page totals, including older r
   ];
   rows.visits = [{ ...visit, url, site, hashed: ["place"], places: { url, path, host: site, domain: site } }];
   rows.visits[0].date = daysAgo(1);
+  // Enabling the log may open today's schema immediately. An upgrade starts
+  // with the previous version already on disk.
   await seedStats(extension.worker(), rows, 3);
+  await storage.set({ statsConfig: await presetConfig("full", { layers: { place: "url" }, hashed: ["place"] }) });
   await statsPage(page, extension);
   await page.locator("#siteTable tr.pick", { hasText: site }).click();
   await expect(page.locator("#pagesTable tbody tr")).toHaveCount(2);
@@ -726,8 +728,8 @@ test("upgrades overnight history and includes only today's reading in a one-day 
   v.end = v.start + 240_000;
   records.units[1].expo.readAt = 180_000;
   records.totals = [yesterday, today].map((date) => ({ ...records.totals[0], date, tally: { ...v.tally, scored: 100 } }));
-  await storage.set({ statsConfig: await presetConfig("full") });
   await seedStats(extension.worker(), records, 2);
+  await storage.set({ statsConfig: await presetConfig("full") });
   await statsPage(page, extension);
   await page.click("#lens summary");
   await page.selectOption("#lensWeight", "paragraphs");

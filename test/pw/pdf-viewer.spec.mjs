@@ -246,7 +246,7 @@ test("rapid page jumps leave the last visible PDF page annotated", async ({ page
   const settled = () => page.evaluate(sel => {
     const current = window.PDFViewerApplication.pdfViewer.currentPageNumber;
     const layer = document.querySelector(`.page[data-page-number="${current}"]`);
-    const marked = [...(layer?.querySelectorAll(sel) ?? [])].some(host => host.shadowRoot?.querySelector(".pill:not(.pending)"));
+    const marked = [...(layer?.querySelectorAll(sel) ?? [])].some(host => host.shadowRoot?.querySelector(".pill.scored"));
     return { current, marked };
   }, PDF_CHIP);
   await expect.poll(settled, { timeout: 20000 }).toEqual({ current: 20, marked: true });

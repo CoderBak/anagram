@@ -3,6 +3,9 @@
 // A text-mass probe: semantic candidates (<main>, [role=main], <article>) first, then a
 // dominant-path descent from <body>. Body itself means "no dominant region" → null.
 
+import { domProperty } from "./element";
+import { tagOf } from "./tags";
+
 const SKIP_MASS_TAGS = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "HEAD"]);
 
 /** A child must hold at least this share of its parent's text to keep descending. */
@@ -31,14 +34,14 @@ function buildMassMap(root: Element): Map<Element, number> {
   for (const stack = [root]; stack.length > 0; ) {
     const el = stack.pop()!;
     order.push(el);
-    if (SKIP_MASS_TAGS.has(el.nodeName.toUpperCase())) continue;
-    for (let c = el.firstElementChild; c; c = c.nextElementSibling) stack.push(c);
+    if (SKIP_MASS_TAGS.has(tagOf(el))) continue;
+    for (let c = domProperty(el, "firstElementChild"); c; c = domProperty(c, "nextElementSibling")) stack.push(c);
   }
   for (let i = order.length - 1; i >= 0; i--) {
     const el = order[i]!;
     let total = 0;
-    if (!SKIP_MASS_TAGS.has(el.nodeName.toUpperCase())) {
-      for (let n = el.firstChild; n; n = n.nextSibling) {
+    if (!SKIP_MASS_TAGS.has(tagOf(el))) {
+      for (let n = domProperty(el, "firstChild"); n; n = domProperty(n, "nextSibling")) {
         if (n.nodeType === Node.TEXT_NODE) {
           const t = n.textContent;
           if (t) total += t.trim().length;
@@ -81,7 +84,7 @@ function fromTextMass(doc: Document): Element | null {
     const curMass = mass.get(cur) ?? 0;
     if (curMass < MIN_REGION_CHARS) break;
     let dominant: Element | null = null;
-    for (const child of cur.children) {
+    for (const child of domProperty(cur, "children")) {
       const m = mass.get(child) ?? 0;
       if (m / curMass >= DOMINANCE) {
         dominant = child;

@@ -3,7 +3,8 @@
 // shortcut on a page Anagram is off for, and the popup's one action per state.
 //
 //   npx playwright test scenarios-controls
-import { test, expect, BADGE_SEL, ABSENCE_MS, PARA, PAGE, chipCounts, chipsSettle } from "./kit.mjs";
+import { test, expect, BADGE_SEL, ABSENCE_MS, PARA, PAGE, chipCounts, chipsSettle, stopReadingWorker } from "./kit.mjs";
+import { analyzeOnce } from "../harness.mjs";
 
 /** Three paragraphs nothing else has scored, on a page of their own. */
 const CONTROLS_PAGE = (tag) => PAGE(`${tag} fixture`, `<p id="p1">${PARA(`${tag}-ONE`)}</p>
@@ -296,7 +297,7 @@ test("the toolbar retries only unavailable passages and preserves a good score a
   await page.goto(pages.url("/retry.html"));
   const tries = part => nativeHost.textsSince().filter(text => text.includes("RETRY-" + part)).length;
   await expect.poll(() => tries("TWO")).toBe(3);
-  await expect(page.locator("#p2 .pill:not(.pending) .num")).toHaveText("Unavailable");
+  await expect(page.locator("#p2 .pill:not(.pending) .num")).toHaveText("Will retry");
   await page.locator("#p1 .hit-area").click();
   const card = page.locator("#p1 .card");
   await expect(card).toBeVisible();
@@ -304,7 +305,7 @@ test("the toolbar retries only unavailable passages and preserves a good score a
   const popup = await popupOver(context, extension, page);
   const retry = popup.getByRole("button", {name:"Retry", exact:true});
   await expect(retry).toBeVisible();
-  await expect(retry).toHaveAccessibleDescription(/1 unavailable/);
+  await expect(retry).toHaveAccessibleDescription(/1 to retry/);
   await expect(popup.locator("#action")).toHaveText("Rescan");
   nativeHost.setState({rules:[]});
   // The same tab can already be a different document by the time a menu action arrives.
@@ -408,31 +409,26 @@ test.describe("Optional website access", () => {
     const settings = await context.newPage();
     await settings.goto(extension.url("options.html"));
     await page.goto(pages.url("/toolbar"));
-    await page.bringToFront();
     const origins = () => settings.evaluate(async () => (await chrome.permissions.getAll()).origins);
     const initial = await stored(storage);
     expect(await origins()).toEqual([]);
-    const cdp = await context.browser().newBrowserCDPSession();
-    try {
-      // Chrome grants activeTab when it opens this popup. The protocol needs
-      // the tab target itself, not the page target Playwright attaches to.
-      const { targetInfos } = await cdp.send("Target.getTargets", { filter: [{ type: "tab" }, { exclude: true }] });
-      const { targetId } = targetInfos.find(t => t.url === page.url());
-      await cdp.send("Extensions.triggerAction", { id: extension.extId, targetId });
-      await expect.poll(() => settings.evaluate(() => {
-        const [menu] = chrome.extension.getViews({ type: "popup" });
-        return menu?.document.querySelector("#onceHint")?.checkVisibility();
-      })).toBe(true);
-      await settings.evaluate(() => chrome.extension.getViews({ type: "popup" })[0].document.querySelector("#action").click());
-      await expect.poll(() => settings.evaluate(async url => {
-        const tab = (await chrome.tabs.query({})).find(t => t.url === url);
-        return tab && (await chrome.tabs.sendMessage(tab.id, { action: "getTabState" }).catch(() => null))?.scored;
-      }, page.url())).toBe(3);
-      expect(await origins()).toEqual([]);
-      expect(await stored(storage)).toEqual(initial);
-    } finally {
-      await cdp.detach();
-    }
+    await analyzeOnce(page, settings, extension.extId);
+    const scored = () => settings.evaluate(async url => {
+      const tab = (await chrome.tabs.query({})).find(t => t.url === url);
+      return tab && (await chrome.tabs.sendMessage(tab.id, { action: "getTabState" }).catch(() => null))?.scored;
+    }, page.url());
+    await expect.poll(scored).toBe(3);
+    // The user granted this document one run. An idle worker must not end it,
+    // and restarting the worker must not turn it into a permanent grant.
+    await stopReadingWorker(page, extension);
+    await page.evaluate(text => {
+      history.pushState({}, "", "/toolbar/post");
+      document.body.appendChild(document.createElement("p")).textContent = text;
+    }, PARA("NEW-REPLY"));
+    await expect.poll(scored).toBe(4);
+    expect(await extension.worker().evaluate(() => Boolean(globalThis.priorWorker))).toBe(false);
+    expect(await origins()).toEqual([]);
+    expect(await stored(storage)).toEqual(initial);
   });
 
   async function scriptPermissionPrompt(page, initial) {
@@ -591,13 +587,10 @@ test("a session verdict survives a stopped worker and reload, and Clear forgets 
   expect(calls()).toBe(1);
   expect(await extension.worker().evaluate(async () =>
     Object.keys(await chrome.storage.session.get(null)).some(key => key.startsWith("anagram:session-score:")))).toBe(true);
-  await extension.worker().evaluate(() => { globalThis.testWorkerMarker = true; });
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("ServiceWorker.enable");
-  await cdp.send("ServiceWorker.stopAllWorkers");
+  await stopReadingWorker(page, extension);
   await page.reload();
   await chipsSettle(page, 1);
-  expect(await extension.worker().evaluate(() => Boolean(globalThis.testWorkerMarker))).toBe(false);
+  expect(await extension.worker().evaluate(() => Boolean(globalThis.priorWorker))).toBe(false);
   expect(calls()).toBe(1);
   const options = await context.newPage();
   await options.goto(extension.url("options.html"));

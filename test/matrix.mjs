@@ -23,7 +23,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { launchExtension, serveHtml, artifact, sweep, BADGE_SEL } from "./harness.mjs";
+import { launchExtension, serveHtml, artifact, sweep, BADGE_SEL, expectUiScores } from "./harness.mjs";
 import { createNativeFixture } from "./fake-native.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -77,6 +77,7 @@ function measure(sel) {
     return document.body;
   };
   const pending = hosts.filter((h) => h.shadowRoot?.querySelector(".pill.pending")).length;
+  const unavailable = hosts.filter((h) => h.shadowRoot?.querySelector(".pill.band-unknown:not(.pending)")).length;
   const blocks = [...new Set(hosts.map(blockOf))];
   const outside = [];
   for (const h of hosts) {
@@ -90,6 +91,7 @@ function measure(sel) {
   return {
     chips: hosts.length,
     pending,
+    unavailable,
     scrollWidth: de.scrollWidth,
     clientWidth: de.clientWidth,
     clientHeight: de.clientHeight,
@@ -110,20 +112,11 @@ function measure(sel) {
 const toggleChips = (context, page) =>
   context.serviceWorkers()[0].evaluate(async (url) => {
     const tab = (await chrome.tabs.query({})).find((t) => t.url === url);
-    if (tab?.id != null) await chrome.tabs.sendMessage(tab.id, { action: "toggleOverlay" }).catch(() => undefined);
+    if (tab?.id == null) throw new Error("Missing tab for the layout fixture");
+    await chrome.tabs.sendMessage(tab.id, { action: "toggleOverlay" });
   }, page.url());
 
-/** One profile, once more if the BROWSER died under it (a crashed or killed Chromium on a
- *  loaded CI runner says nothing about the extension). A failed assertion is never retried,
- *  and a retry is printed, so a profile that needs one every time does not go unnoticed. */
 async function runProfile(profile) {
-  const first = await attemptProfile(profile);
-  if (!first.checks.some((c) => c.id === "ran")) return first;
-  const second = await attemptProfile(profile);
-  return { ...second, retried: first.checks.find((c) => c.id === "ran").note };
-}
-
-async function attemptProfile(profile) {
   const { name, ...launch } = profile;
   const checks = [];
   const check = (id, ok, note = "") => checks.push({ id, ok: !!ok, note: typeof note === "string" ? note : JSON.stringify(note) });
@@ -138,14 +131,11 @@ async function attemptProfile(profile) {
       if (m.type() === "error" && u.startsWith("chrome-extension://") && !u.startsWith("chrome-extension://invalid")) errors.push(m.text().slice(0, 140));
     });
     await page.goto(url, { waitUntil: "load" });
-    await page.waitForSelector(BADGE_SEL, { timeout: 15000 }).catch(() => {});
+    await page.waitForSelector(BADGE_SEL, { timeout: 15000 });
     // Narrow pages are long: sweep enough screens to reach the end.
     const screens = await page.evaluate(() => Math.ceil(document.documentElement.scrollHeight / (innerHeight * 0.8)) + 1);
     await sweep(page, Math.min(screens, 40), 220);
-    await page
-      .waitForFunction((sel) => ![...document.querySelectorAll(sel)].some((h) => h.shadowRoot?.querySelector(".pill.pending")), BADGE_SEL, { timeout: 20000 })
-      .catch(() => {});
-    await page.waitForTimeout(600);
+    await expectUiScores(page);
 
     // ---- chips / overflow / shift / inside ------------------------------------------
     const shown = await page.evaluate(measure, BADGE_SEL);
@@ -167,7 +157,8 @@ async function attemptProfile(profile) {
     await toggleChips(context, page);
     await page.waitForTimeout(350);
 
-    check("chips", shown.chips >= 12 && shown.pending === 0 && hidden.chips === 0, { chips: shown.chips, pending: shown.pending, whileHidden: hidden.chips });
+    check("chips", shown.pending === 0 && shown.unavailable === 0 && hidden.chips === 0,
+      { chips: shown.chips, pending: shown.pending, unavailable: shown.unavailable, whileHidden: hidden.chips });
     check("overflow", shown.scrollWidth <= Math.max(hidden.scrollWidth, shown.clientWidth) + 1, { shown: shown.scrollWidth, hidden: hidden.scrollWidth, width: shown.clientWidth });
     const grown = await page.evaluate(
       ({ before, bare }) => {
@@ -193,11 +184,11 @@ async function attemptProfile(profile) {
     let cardsOk = picks.length > 0;
     for (const i of picks) {
       const host = page.locator(BADGE_SEL).nth(i);
-      await host.evaluate((el) => el.scrollIntoView({ block: i === 0 ? "start" : "center" }), null).catch(() => {});
+      await host.evaluate((el, block) => el.scrollIntoView({ block }), i === 0 ? "start" : "center");
       if (i === 0) await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(200);
-      if (launch.hasTouch) await host.tap({ timeout: 5000 }).catch(() => {});
-      else await host.hover({ timeout: 5000 }).catch(() => {});
+      if (launch.hasTouch) await host.tap({ timeout: 5000 });
+      else await host.hover({ timeout: 5000 });
       await page.waitForTimeout(500);
       const r = await host.evaluate((el) => {
         const card = el.shadowRoot?.querySelector(".card");
@@ -239,7 +230,7 @@ async function attemptProfile(profile) {
     check("pages", pageNotes.length === 0, pageNotes.join(" | "));
     check("errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   } catch (e) {
-    check("ran", false, String(e).slice(0, 200));
+    check("ran", false, String(e).slice(0, 640));
   } finally {
     await context?.close().catch(() => {});
   }
@@ -256,7 +247,7 @@ await Promise.all(
       results[i] = await runProfile(selected[i]);
       const r = results[i];
       const failed = r.checks.filter((c) => !c.ok);
-      console.log(`${failed.length ? "FAIL" : "PASS"}  ${r.name.padEnd(40)} ${String(r.seconds).padStart(5)}s  ${failed.map((c) => c.id).join(",")}${r.retried ? `  (second attempt — first: ${r.retried.slice(0, 90)})` : ""}`);
+      console.log(`${failed.length ? "FAIL" : "PASS"}  ${r.name.padEnd(40)} ${String(r.seconds).padStart(5)}s  ${failed.map((c) => c.id).join(",")}`);
     }
   }),
 );

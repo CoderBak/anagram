@@ -4,7 +4,7 @@ Anagram estimates AI writing and editing in English passages on websites, in PDF
 
 [English guide](docs/user-guide.en.md) · [中文指南](docs/user-guide.zh-CN.md) · [Privacy](PRIVACY.md)
 
-[Download for Chrome](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-chrome-0.14.0.zip) · [Download for Firefox](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-firefox-0.14.0.zip) · [Installation and checksums](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.14.0)
+[Download for Chrome](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-chrome-0.15.0.zip) · [Download for Firefox](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-firefox-0.15.0.zip) · [Installation and checksums](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.15.0)
 
 ## Build the full extension
 
@@ -23,6 +23,6 @@ For Firefox, Safari on macOS, the native engine and additional tests, see [Devel
 
 ## Models and licenses
 
-Both engines verify the selected [detector release](https://huggingface.co/CoderBak/anagram-detectors) against its revision and file hashes. Check each model’s terms before redistribution.
+Both engines verify the selected [detector release](https://huggingface.co/cal-data-audit/anagram-detector) against its revision and file hashes. Check each model’s terms before redistribution.
 
 [AGPL v3 or later](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Release notes](CHANGELOG.md)

@@ -32,6 +32,7 @@
   "inference_passes.py",
   "detector-graph.json",
   "detector-release.json",
+  "detector-migration.json",
   "contract.json",
   "pyproject.toml",
   "uv.lock",

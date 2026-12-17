@@ -15,7 +15,7 @@
 // the part carries across the switch, the hash decides what is kept, and a mirror that worked
 // is tried first for the rest of the session's files.
 import { yieldToMessages } from "./scheduling";
-import { Sha256 } from "./sha256";
+import { Sha256, sha256Hex } from "./sha256";
 import { createSHA256 } from "hash-wasm";
 import type { FileStore, FileWriter } from "./storage";
 import { MIRROR_HOST, type PinnedFile } from "./pin";
@@ -105,17 +105,13 @@ const STALL_TIMEOUT = 60_000;
 // wllama's 32 MiB requests. Avoid splitting small files and short resumes.
 const PART_SIZE = 32 * 1024 * 1024;
 
-/** The model hub's own hosts (its file CDNs included), the mirror's, and this machine (the
- *  suites serve the files themselves): where a download may end up after its redirects. */
-export function fromTheHub(url: string): boolean {
-  const host = new URL(url).hostname;
-  return /(^|\.)(huggingface\.co|hf\.co|hf-mirror\.com)$/.test(host) || ["127.0.0.1", "localhost", "[::1]"].includes(host);
-}
-
-/** HTTPS, or plain HTTP to this machine only (the suites serve the files themselves). */
-export function secure(url: string): boolean {
-  const parsed = new URL(url);
-  return parsed.protocol === "https:" || (parsed.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname));
+/** Apply the same policy to pins, mirrors and the final URL after redirects. */
+function modelSource(url: string): boolean {
+  try {
+    const { protocol, hostname, username, password, port } = new URL(url);
+    return protocol === "https:" && !username && !password && !port &&
+      ["huggingface.co", "hf.co", MIRROR_HOST].some(host => hostname === host || hostname.endsWith("." + host));
+  } catch { return false; }
 }
 
 interface FileHash {
@@ -162,9 +158,7 @@ export async function readPackaged(entry: PinnedFile): Promise<Uint8Array> {
   const response = await fetch(entry.url);
   if (!response.ok) throw new Error(`${entry.path ?? entry.name} is missing from the extension (status ${response.status})`);
   const bytes = new Uint8Array(await response.arrayBuffer());
-  const hasher = new Sha256();
-  hasher.update(bytes);
-  if (bytes.length !== entry.size_bytes || hasher.digest() !== entry.sha256) throw new Error(`${entry.path ?? entry.name} in the extension is not the pinned file`);
+  if (bytes.length !== entry.size_bytes || sha256Hex(bytes) !== entry.sha256) throw new Error(`${entry.path ?? entry.name} in the extension is not the pinned file`);
   return bytes;
 }
 
@@ -177,8 +171,8 @@ export async function downloadFile(store: FileStore, entry: PinnedFile, options:
   const part = `${entry.name}.part`;
   const paused = () => { if (signal?.aborted) throw new DownloadPaused(); };
   paused();
-  if (!secure(entry.url)) throw new DownloadFailed("Model downloads require HTTPS");
-  const sources = [entry.url, ...(entry.mirrors ?? []).filter(secure)];
+  if (!modelSource(entry.url)) throw new DownloadFailed("Model downloads require HTTPS on a model host");
+  const sources = [entry.url, ...(entry.mirrors ?? []).filter(modelSource)];
   const hostOf = (url: string): string => new URL(url).hostname;
   let source = route.mirror ? Math.max(0, sources.findIndex((url) => hostOf(url) === MIRROR_HOST)) : 0;
   let transfer: Transfer = "parallel";
@@ -347,7 +341,7 @@ async function requestBytes(entry: PinnedFile, { transport, connectTimeout = CON
   } finally { clearTimeout(timer); }
   try {
     signal?.throwIfAborted();
-    if (response.url && !(secure(response.url) && fromTheHub(response.url)))
+    if (response.url && !modelSource(response.url))
       throw new DownloadFailed(`The download of ${entry.path ?? entry.name} was sent somewhere other than the model's host`);
     if (response.status === 206) {
       const last = (range?.end ?? entry.size_bytes) - 1;

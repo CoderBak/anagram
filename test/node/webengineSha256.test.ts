@@ -29,10 +29,16 @@ describe("streaming SHA-256", () => {
       for (const chunk of [1, 3, 7, 64, 65, 1000]) {
         const hasher = new Sha256();
         for (let at = 0; at < length; at += chunk) hasher.update(data.subarray(at, Math.min(length, at + chunk)));
-        expect(hasher.bytes).toBe(length);
         expect(hasher.digest(), `${length} bytes in chunks of ${chunk}`).toBe(expected);
       }
     }
+  });
+
+  it("starts fresh when the server ignores the saved prefix", async () => {
+    const hasher = new Sha256().update(bytes(124, 2));
+    hasher.reset();
+    const full = bytes(4001, 3);
+    expect(hasher.update(full).digest()).toBe(await hex(full));
   });
 
   it("takes no input after the digest", () => {

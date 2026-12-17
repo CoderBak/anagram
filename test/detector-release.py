@@ -95,7 +95,7 @@ def fixture(day, label):
         W=[[0] * 6 for _ in range(3)], alpha=alpha, delta=[0] * 3, gamma=1, l_min=1, **{"lambda": 1}
     )
     assets = {
-        "model.json": json.dumps(meta).encode(),
+        "config.json": json.dumps(meta).encode(),
         "crf.json": json.dumps(crf).encode(),
         "backbone/config.json": json.dumps(cfg).encode(),
         "tokenizer/tokenizer.json": tok.to_str().encode(),
@@ -116,6 +116,82 @@ def fixture(day, label):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_cpu_optimizations_are_limited_to_apple_silicon(self):
+        from runtime_controller import import_onnxruntime
+        ort = import_onnxruntime()
+        for system, arch, apple in (("Darwin", "arm64", True), ("Darwin", "x86_64", False),
+                                    ("Linux", "aarch64", False), ("Windows", "AMD64", False)):
+            with self.subTest(system=system, arch=arch), patch.object(detector.platform, "system", return_value=system), \
+                    patch.object(detector.platform, "machine", return_value=arch):
+                options = detector._cpu_options(ort, Path.cwd())
+                self.assertLessEqual(options.intra_op_num_threads, 8)
+                if apple:
+                    self.assertEqual(options.get_session_config_entry("session.intra_op.allow_spinning"), "0")
+                    with self.assertRaises(RuntimeError):
+                        options.get_session_config_entry("session.disable_prepacking")
+                else:
+                    self.assertEqual(options.get_session_config_entry("session.disable_prepacking"), "1")
+
+    def test_repository_move_preserves_saved_revisions_only(self):
+        from safe_files import atomic_state_json, retire_state_json
+
+        pin = json.loads(detector.DEFAULT.read_text())
+        self.assertEqual(pin["repository"], "cal-data-audit/anagram-detector")
+        legacy = dict(pin, repository="CoderBak/anagram-detectors",
+                      revision="7ab191a18cd77354d0462d9ad2c1335d1ad1580e",
+                      files=[dict(f, path="model.json") if f["path"] == "config.json" else f for f in pin["files"]])
+        self.assertEqual(detector.hub_release(legacy), pin)
+        with self.assertRaises(ValueError):
+            detector.validate_release(legacy)
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp).resolve()
+            (home / ".anagram-home").touch()
+            active, pending = home / "active-detector.json", home / "pending-detector.json"
+            atomic_state_json(active, legacy)
+            atomic_state_json(pending, dict(legacy, revision="b" * 40))
+            self.assertEqual(detector.selected(home), dict(legacy, revision="b" * 40))
+            self.assertEqual(detector.selected(home, pending=False), legacy)
+            retire_state_json(pending)
+            self.assertIn(dict(legacy, revision="b" * 40), list(detector.archived_releases(home)))
+            atomic_state_json(pending, dict(legacy, repository="other/repo"))
+            with self.assertRaises(ValueError):
+                detector.selected(home)
+
+    def test_old_download_uses_the_new_commit_and_filename_without_relocating_partials(self):
+        from download_modelkit import install_streaming
+        from hub_transfer import CheckpointWriter
+
+        pin, assets = fixture("2026-12-01", 0)
+        legacy = dict(pin, repository="CoderBak/anagram-detectors",
+                      revision="cb4029e8152413833be102696b84b33e93f674e5",
+                      files=[dict(f, path="model.json") if f["path"] == "config.json" else f for f in pin["files"]])
+        base = "https://huggingface.co/cal-data-audit/anagram-detector/resolve/68493e3c88e4ff439c3d73a3d28a55f0ba00657c/"
+        weight = "backbone/model.safetensors"
+        prefix = assets[weight][:17]
+        requests = []
+
+        def transfer(url, part, size, offset, **kwargs):
+            self.assertTrue(url.startswith(base), url)
+            remote = url[len(base):]
+            requests.append(remote)
+            self.assertEqual(offset, len(prefix) if remote == weight else 0)
+            with part.open("ab") as stream:
+                stream.write(assets[remote][offset:])
+            kwargs["progress"](size)
+
+        with tempfile.TemporaryDirectory() as temp:
+            folder = detector.model_dir(Path(temp), legacy)
+            part = folder.with_name(".incoming-" + folder.name) / (weight + ".part")
+            part.parent.mkdir(parents=True)
+            entry = next(f for f in legacy["files"] if f["path"] == weight)
+            with part.open("w+b") as stream:
+                CheckpointWriter(stream, part, entry["sha256"]).write(prefix)
+            install_streaming(folder, legacy, transfer=transfer)
+            self.assertEqual((folder / weight).read_bytes(), assets[weight])
+            self.assertEqual(set(requests), set(assets))
+            self.assertEqual((folder / "model.json").read_bytes(), assets["config.json"])
+            self.assertEqual(detector.metadata_path(folder, legacy), folder / "model.json")
+
     def test_weighted_verdict_boundaries(self):
         from fitted_releases import labeled_character_bucket
 
@@ -204,17 +280,12 @@ class PublishedCheckpointParity(unittest.TestCase):
     def test_published_sentence_and_document_outputs(self):
         """Reads an existing November 28 snapshot. Expected values come from the published PyTorch detector."""
         root = Path(os.environ["ANAGRAM_TEST_DETECTOR_DIR"])
-        release = json.loads((root / "model.json").read_text())["release_id"]
+        release = json.loads(detector.metadata_path(root, {}).read_text())["release_id"]
         labels, counts, bucket = {
             "2026-11-28-400m-ettin_research": ([1, 1, 2, 2], [0, 167, 163], 1),
             "2026-11-28-0.8b-qwen3.5_research": ([1, 2, 2, 2], [0, 114, 216], 2),
         }[release]
-        text = (
-            "The specimen from 1927 was recorded under an obsolete name; the second label gives the name used "
-            "by the collector. I checked both names against the handwritten ledger. The entry on page forty "
-            "is faint, but the date and the place are quite clear. This time I am leaving the original label "
-            "alone so the next visitor can read it too."
-        )
+        text = (Path(__file__).parent / "fixtures/detector-passage.txt").read_text(encoding="utf-8").strip()
         model = detector.Detector(root, {"release": release, "revision": "test"}, None)
         result, = model.score([text])
         self.assertEqual(result["sentenceLabels"], labels)

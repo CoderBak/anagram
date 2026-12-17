@@ -2,6 +2,7 @@
 // or loading its model (the in-browser engine's, which holds what it is sent until the
 // model is in), puts the page's queue back to work; one that is still down does not.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeObservers } from "./fakeObservers";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import type { ScoreBatchRequest } from "../../lib/contract";
 import type { BackendStatus } from "../../lib/messaging/protocol";
@@ -27,9 +28,10 @@ vi.mock("../../lib/capture/scheduler", () => ({createScheduler: (options: {send:
   calls.sends.push(options.send);
   return {enqueue() {}, withdraw() {}, bumpEpoch() {}, stop() {}, pause: calls.pause, resume: calls.resume, pendingCount: () => 0};
 }}));
-vi.mock("../../lib/capture/observers", () => ({PLACE_WAIT_MS: 1000, createObservers: () => ({
-  start() {}, stop() {}, observeUnit() {}, observeRoot() {}, dropUnit() {}, reobserve() {}, placed: () => true,
-})}));
+vi.mock(import("../../lib/capture/observers"), async original => ({
+  ...await original(),
+  createObservers: () => fakeObservers(),
+}));
 vi.mock("../../lib/render/badge", () => ({createBadgeLayer: () => ({remove() {}, teardownAll() {}, resetTheme() {}})}));
 vi.mock("../../lib/render/highlight", () => ({
   setHighlight() {}, clearHighlight() {}, registerHighlightStyles() {}, setHighlightsVisible() {}, refreshHighlightTheme() {},

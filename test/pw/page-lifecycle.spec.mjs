@@ -1,6 +1,7 @@
 // Open shadow roots in the test build let these checks follow the same chip across
 // appearance changes and real Chrome back/forward cache restores.
-import { test, expect, BADGE_SEL, PAGE, PARA, chipsSettle } from "./kit.mjs";
+import { readFileSync } from "node:fs";
+import { test, expect, BADGE_SEL, PAGE, PARA, chipsSettle, popupOver, stopReadingWorker } from "./kit.mjs";
 
 const paragraph = tag => `<section><h2>Section ${tag}</h2><p id="${tag}">${PARA(tag)}</p></section>`;
 const miss = contains => ({contains, result:{bucket:0, score:0, probs:[.25,.25,.25,.25], degraded:true}});
@@ -56,6 +57,30 @@ test("site theme changes recolor existing marks and a pinned card without scorin
   await expect.poll(() => palette(page)).toBe(dark);
   await expect(card).toBeVisible();
   expect(nativeHost.textMark()).toBe(count);
+});
+
+test("the backdrop can depend on any attribute of a passage ancestor", async ({ page, pages, nativeHost }) => {
+  pages.serve({ "/attributes": PAGE("Custom CSS", `<style>
+    body { background: white }
+    html[data-v="2"] body, [data-current="b"] { background: black }
+    #panel[reversed] { background: white }
+    </style><main id="panel" data-current="b">${paragraph("nested")}</main>${paragraph("outside")}`) });
+  await page.goto(pages.url("/attributes"));
+  await chipsSettle(page, 2);
+  const mark = nativeHost.textMark();
+  const chip = await page.locator("#nested .pill.scored").elementHandle();
+  expect(await themes(page)).toEqual([true, false]);
+  await page.locator("main").evaluate(el => el.removeAttribute("data-current"));
+  await expect.poll(() => themes(page), {timeout: 2500}).toEqual([false, false]);
+  await page.evaluate(() => document.documentElement.dataset.v = "2");
+  await expect.poll(() => themes(page), {timeout: 2500}).toEqual([true, true]);
+  await page.locator("main").evaluate(el => {
+    for (let i = 0; i < 200; i++) el.dataset.counter = String(i);
+    el.toggleAttribute("reversed");
+  });
+  await expect.poll(() => themes(page), {timeout: 2500}).toEqual([false, true]);
+  expect(await chip.evaluate(el => el.isConnected)).toBe(true);
+  expect(nativeHost.textMark()).toBe(mark);
 });
 
 test("a CSS-only theme control updates existing tags without changing an attribute", async ({page, pages, nativeHost}) => {
@@ -250,7 +275,7 @@ test("a hidden tab holds retries across a cache clear and drops edited or remove
   expect((await tell(page, {action:"getTabState", reportOffset:0})).report.counts).toMatchObject({read:3, unavailable:0, pending:0});
 });
 
-test("a deliberate engine Retry in another tab gives exhausted passages another chance", async ({page, pages, nativeHost, extension, storage, tell}) => {
+test("a deliberate engine Retry in another tab restarts passages waiting for a slower retry", async ({page, pages, nativeHost, extension, storage, tell}) => {
   await storage.set({debug:true});
   nativeHost.setState({rules:[miss("broken")]});
   pages.serve({"/retry": PAGE("Retry", `<main>${paragraph("known")}${paragraph("broken")}</main>`)});
@@ -258,9 +283,9 @@ test("a deliberate engine Retry in another tab gives exhausted passages another 
   await expect(page.locator("#known .pill.scored")).toHaveCount(1);
   const tries = tag => nativeHost.textsSince().filter(text => text.includes(tag)).length;
   await expect.poll(() => tries("broken")).toBe(3);
-  await expect(page.locator("#broken .pill:not(.pending) .num")).toHaveText("Unavailable");
+  await expect(page.locator("#broken .pill:not(.pending) .num")).toHaveText("Will retry");
   // A separate failure stops dispatch. Both passages must recover when the
-  // user has repaired the engine, including the one out of automatic retries.
+  // user has repaired the engine, including the one already in backoff.
   const settings = await page.context().newPage();
   await settings.goto(extension.url("options.html"));
   const probe = () => settings.evaluate(() => chrome.runtime.sendMessage({action:"getBackendStatus", probe:true}));
@@ -281,8 +306,159 @@ test("a deliberate engine Retry in another tab gives exhausted passages another 
   expect(tries("broken")).toBe(4);
 });
 
+test.describe("Worker restart in a live document", () => {
+  // Chrome also delivers the document port to the offscreen engine. Keep that
+  // real second receiver alive while the fixture host supplies deterministic scores.
+  test.beforeEach(async ({ extension }) => {
+    await extension.worker().evaluate(() => chrome.offscreen.createDocument({
+      url: "engine.html", reasons: ["WORKERS"], justification: "Keep the engine alive across a worker restart",
+    }));
+  });
+
+  test("X timeline: Show more, Back and a recycled post survive idle workers", async ({ page, pages, extension, nativeHost }) => {
+    // One scored post, one truncated post and a short reply. Use the site's flex
+    // wrappers, inline text and own Show more link from the walker fixture.
+    const timeline = readFileSync(new URL("../fixtures/x-timeline.html", import.meta.url), "utf8");
+    pages.serve({ "/home": timeline.replace("</body>", `
+      <script>
+        const feed = document.querySelector('[aria-label^="Timeline:"]');
+        const original = feed.cloneNode(true);
+        const cell = name => original.querySelector('[data-voice=' + name + ']').closest('[data-testid=cellInnerDiv]').cloneNode(true);
+        const home = () => feed.replaceChildren(cell("erin"), cell("judy"), cell("bob"));
+        home();
+        feed.onclick = e => {
+          if (!e.target.closest('[data-testid=tweet-text-show-more-link]')) return;
+          e.preventDefault();
+          history.pushState({}, "", "/judy/status/1");
+          const post = cell("judy"), reply = cell("bob");
+          post.querySelector('[data-testid=tweet-text-show-more-link]').remove();
+          post.querySelector('[data-voice=judy] span').append(" " + ${JSON.stringify(PARA("expanded"))});
+          reply.querySelector('[data-voice=bob] span').textContent = ${JSON.stringify(PARA("reply"))};
+          feed.replaceChildren(post, reply, cell("erin"));
+        };
+        onpopstate = home;
+      </script></body>`) });
+    await page.goto(pages.url("/home"));
+    await expect(page.locator(".pill.scored")).toHaveCount(1);
+    const more = page.getByRole("link", { name: "Show more" });
+    await page.evaluate(selector => {
+      // Catch even one frame of Unavailable, including on newly mounted posts.
+      const check = () => {
+        if ([...document.querySelectorAll(selector)].some(host => host.shadowRoot?.querySelector(".pill.band-unknown:not(.pending)")))
+          window.sawFailure = true;
+        window.watchMarks = requestAnimationFrame(check);
+      };
+      check();
+    }, BADGE_SEL);
+    const mark = nativeHost.textMark();
+    await stopReadingWorker(page, extension);
+    await more.click();
+    await expect(page).toHaveURL(pages.url("/judy/status/1"));
+    await expect(page.locator(".pill.scored")).toHaveCount(3);
+    expect(await extension.worker().evaluate(() => Boolean(globalThis.priorWorker))).toBe(false);
+    await page.goBack();
+    await expect(more).toBeVisible();
+    await expect(page.locator(".pill.scored")).toHaveCount(1);
+    await stopReadingWorker(page, extension);
+    await page.locator("[data-voice=bob] span").evaluate((span, text) => { span.textContent = text; }, PARA("recycled"));
+    await expect(page.locator(".pill.scored")).toHaveCount(2);
+    expect(await extension.worker().evaluate(() => Boolean(globalThis.priorWorker))).toBe(false);
+    expect(await page.evaluate(() => {
+      cancelAnimationFrame(window.watchMarks);
+      return Boolean(window.sawFailure);
+    })).toBe(false);
+    const sent = nativeHost.textsSince(mark);
+    expect(sent).toHaveLength(3);
+    for (const label of ["expanded", "reply", "recycled"])
+      expect(sent.some(text => text.includes(label + " paragraph"))).toBe(true);
+  });
+
+  test("returning to a hidden tab retries only unchanged failures", async ({page, pages, extension, nativeHost, tell}) => {
+    nativeHost.setState({rules:[miss("missed-")]});
+    pages.serve({"/asleep": PAGE("Overnight", ["known","missed-here","missed-edit","missed-gone"].map(paragraph).join(""))});
+    await page.goto(pages.url("/asleep"));
+    await expect(page.locator(".pill.band-unknown:not(.pending)")).toHaveCount(3);
+    const saved = await page.locator("#known .pill.scored").elementHandle();
+    const mark = nativeHost.textMark();
+    await page.evaluate(text => {
+      let away = false;
+      document.addEventListener("visibilitychange", () => {
+        if (!away) { away = true; return; }
+        document.querySelector("#missed-edit").textContent = text;
+        document.querySelector("#missed-gone").remove();
+      });
+    }, PARA("replacement"));
+    await hide(page, extension, true);
+    await stopReadingWorker(page, extension);
+    nativeHost.setState({rules:[]});
+    expect(nativeHost.textsSince(mark)).toEqual([]);
+    await hide(page, extension, false);
+    await expect(page.locator(".pill.scored")).toHaveCount(3, {timeout:5500});
+    expect(await saved.evaluate(el => el.isConnected && el.classList.contains("scored"))).toBe(true);
+    expect(nativeHost.textsSince(mark).sort()).toEqual([PARA("missed-here"), PARA("replacement")].sort());
+    expect((await tell(page, {action:"getTabState", reportOffset:0})).report.counts).toMatchObject({read:3,pending:0,unavailable:0});
+  });
+
+  test("an open page keeps trying a prolonged failure without re-reading its neighbors", async ({page, pages, nativeHost}) => {
+    nativeHost.setState({rules:[miss("prolonged")]});
+    pages.serve({"/wait": PAGE("Wait", paragraph("done") + paragraph("prolonged"))});
+    await page.goto(pages.url("/wait"));
+    const failed = page.locator("#prolonged .pill.band-unknown:not(.pending)");
+    await expect(failed).toHaveCount(1);
+    const held = await failed.elementHandle();
+    const known = await page.locator("#done .pill.scored").elementHandle();
+    expect(nativeHost.textsSince().filter(t => t.includes("prolonged"))).toHaveLength(3);
+    const mark = nativeHost.textMark();
+    nativeHost.setState({rules:[]});
+    await expect(page.locator("#prolonged .pill.scored")).toHaveCount(1, {timeout:21000});
+    expect(await held.evaluate(el => el.isConnected && el.classList.contains("scored"))).toBe(true);
+    expect(await known.evaluate(el => el.isConnected)).toBe(true);
+    expect(nativeHost.textsSince(mark)).toEqual([PARA("prolonged")]);
+  });
+
+  test("toolbar Retry repairs a failed passage after the worker sleeps", async ({ page, pages, extension, nativeHost }) => {
+    nativeHost.setState({rules: [miss("offline paragraph")]});
+    pages.serve({ "/post": PAGE("Post", paragraph("read") + paragraph("offline")) });
+    await page.goto(pages.url("/post"));
+    await expect(page.locator("#offline .pill:not(.pending) .num")).toHaveText("Will retry");
+    const known = await page.locator("#read .pill.scored").elementHandle();
+    const mark = nativeHost.textMark();
+    const popup = await popupOver(page);
+    const retry = popup.getByRole("button", {name: "Retry", exact: true});
+    await expect(retry).toBeVisible();
+    nativeHost.setState({rules: []});
+    await stopReadingWorker(page, extension);
+    await retry.click();
+    await expect(page.locator("#offline .pill.scored")).toHaveCount(1);
+    expect(await known.evaluate(el => el.isConnected)).toBe(true);
+    expect(nativeHost.textsSince(mark)).toEqual([PARA("offline")]);
+  });
+});
+
 test.describe("Back while reading", () => {
   test.use({ launch: {ignoreDefaultArgs: ["--disable-back-forward-cache"]}, tracing: false });
+  test("Back rechecks a passage after both quick retries were spent", async ({page, pages, nativeHost, extension}) => {
+    nativeHost.setState({rules:[miss("unfinished")]});
+    pages.serve({
+      "/early": PAGE("Earlier", `<a href="/later">Next</a>${paragraph("success")}${paragraph("unfinished")}
+        <script>addEventListener("pageshow", e => document.body.dataset.restored = e.persisted)</script>`),
+      "/later": PAGE("Later", "Next page"),
+    });
+    await page.goto(pages.url("/early"));
+    await expect(page.locator("#unfinished .pill.band-unknown:not(.pending)")).toHaveCount(1);
+    await page.evaluate(sel => { window.original = document.querySelector("#success " + sel); }, BADGE_SEL);
+    const mark = nativeHost.textMark();
+    await page.getByRole("link", {name:"Next"}).click();
+    await page.waitForURL(pages.url("/later"));
+    await stopReadingWorker(page, extension);
+    nativeHost.setState({rules:[]});
+    await page.goBack({waitUntil:"commit"});
+    await expect(page.locator("body")).toHaveAttribute("data-restored","true");
+    await expect(page.locator(".pill.scored")).toHaveCount(2, {timeout:5500});
+    expect(await page.evaluate(() => window.original.isConnected)).toBe(true);
+    expect(nativeHost.textsSince(mark)).toEqual([PARA("unfinished")]);
+  });
+
   test("Back resumes a scheduled retry without restarting the passage or its neighbors", async ({page, pages, nativeHost, tell}) => {
     nativeHost.setState({latency:[25,25], rules:[miss("waiting")]});
     pages.serve({
@@ -349,7 +525,7 @@ test.describe("Back while reading", () => {
     expect(nativeHost.textMark()).toBe(count);
   });
 
-  test("repeated restores survive a stopped worker, an offline detector and a new paragraph", async ({ page, context, extension, pages, nativeHost }) => {
+  test("repeated restores survive a stopped worker, an offline detector and a new paragraph", async ({ page, extension, pages, nativeHost }) => {
     pages.serve({
       "/read": PAGE("Read", `<a href="/away">Away</a><main>${paragraph("read")}</main>
         <script>let times = 0; addEventListener("pageshow", e => { if (e.persisted) document.body.dataset.returns = ++times; });</script>`),
@@ -360,12 +536,8 @@ test.describe("Back while reading", () => {
     await page.evaluate(() => { window.saved = document.querySelector('[data-anagram="host"]'); });
     await page.getByRole("link", {name:"Away"}).click();
     await page.waitForURL(pages.url("/away"));
-    await extension.worker().evaluate(() => { globalThis.priorWorker = true; });
     await nativeHost.close();
-    const cdp = await context.newCDPSession(page);
-    await cdp.send("ServiceWorker.enable");
-    await cdp.send("ServiceWorker.stopAllWorkers");
-    await cdp.detach();
+    await stopReadingWorker(page, extension);
     await page.goBack({waitUntil:"commit"});
     await expect(page.locator("body")).toHaveAttribute("data-returns", "1");
     await expect(page.locator("#read .pill.scored")).toHaveCount(1);

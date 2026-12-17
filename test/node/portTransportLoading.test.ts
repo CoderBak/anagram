@@ -47,6 +47,20 @@ const client = (transport: PortTransport) => new NativeScoreClient((op, payload,
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
+it("recovers the model of an idle in-browser engine without treating it as loaded", async () => {
+  const idle = {v:1, id:"health", ok:false, status:503, error:{code:"engine_idle", message:"Unloaded"}};
+  const request = vi.fn().mockResolvedValueOnce({...idle, data:{...HEALTH, min_words:62}})
+    .mockResolvedValueOnce({...idle, data:{...HEALTH, contract:"999.0"}})
+    .mockResolvedValueOnce({...idle, data:HEALTH, error:{code:"not_ready", message:"Stopped"}});
+  const scores = new NativeScoreClient(request);
+  expect(await scores.status(false)).toMatchObject({active:"idle", model:MODEL, server:{ok:false,minWords:62}});
+  expect(scores.isUp()).toBe(false);
+  expect(scores.model()).toEqual(MODEL);
+  expect(request).toHaveBeenCalledExactlyOnceWith("health");
+  expect(await scores.status(true)).toMatchObject({active:"idle",model:null});
+  expect(await scores.status(true)).toMatchObject({active:"down",model:null});
+});
+
 describe("a request that waits for a model that is loading", () => {
   it("is answered when the model is in, past the old 30 s, with no new request and no retry cycle", async () => {
     const engine = loadingEngine(100_000);

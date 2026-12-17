@@ -2,7 +2,9 @@
 import { defineItem } from "./item";
 import type { ScoreCacheMode } from "../cachePolicy";
 import { DEFAULT_FLAG_FROM, type FlagFrom } from "../render/flagLevel";
-import { PUBLIC_SUFFIXES } from "../publicSuffixes";
+import { registrableDomain, siteHost as normalizeRuleHost } from "../publicSuffixes";
+
+export { normalizeRuleHost };
 export type { ScoreCacheMode } from "../cachePolicy";
 
 export const cacheModeStorage = defineItem<ScoreCacheMode>("local:cacheMode", { fallback: "session" });
@@ -48,7 +50,7 @@ export const settings = {
   statsSecret: defineItem<string | null>("local:statsSecret", { fallback: null }),
 };
 
-// Per-site rules inherit from parent domains; the most specific wins. Ignore leading www.
+// Per-site rules inherit within a registrable domain. The most specific wins.
 
 /** What a rule says: force scoring on, or force it off. */
 export type SiteMode = "on" | "off";
@@ -60,31 +62,15 @@ export interface SiteRule {
   mode: SiteMode;
 }
 
-/** Compare hostnames without case, trailing dots or a leading www. */
-export function normalizeRuleHost(hostname: string): string {
-  const h = hostname.trim().toLowerCase().replace(/\.+$/, "");
-  return h.startsWith("www.") ? h.slice(4) : h;
-}
-
-/** Literal addresses and localhost match exactly, without parent-domain inheritance. */
-function isLiteralHost(host: string): boolean {
-  return host === "localhost" || host.includes(":") || host.startsWith("[") || /^\d+(?:\.\d+)*$/.test(host);
-}
-
 /** The hostnames a rule for `host` may be stored under, most specific first. */
 function ruleCandidates(host: string): string[] {
   const key = normalizeRuleHost(host);
   if (key === "") return [];
-  if (isLiteralHost(key)) return [key];
+  const domain = registrableDomain(key);
   const out = [key];
-  for (let rest = key; ; ) {
-    const cut = rest.indexOf(".");
-    if (cut < 0) break;
-    const parent = rest.slice(cut + 1);
-    // Do not inherit rules from a TLD or guarded public suffix.
-    if (!parent.includes(".") || PUBLIC_SUFFIXES.has(parent)) break;
-    out.push(parent);
-    rest = parent;
+  for (let rest = key; rest.endsWith("." + domain); ) {
+    rest = rest.slice(rest.indexOf(".") + 1);
+    out.push(rest);
   }
   return out;
 }

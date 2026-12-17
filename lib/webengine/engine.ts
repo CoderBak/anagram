@@ -19,7 +19,7 @@ import { probeRuntimes, Session, type Candidate, type RuntimeAssets } from "./se
 import { sha256Hex } from "./sha256";
 import { MemoryStore, type FileStore } from "./storage";
 import { pin as releasePin } from "./pin";
-import { validRelease, type DetectorRelease } from "../detectorReleases";
+import { restoreRelease, validRelease, type DetectorRelease } from "../detectorReleases";
 import { checkDetector, detectorScore, enoughDetectorWords, normalizeDetector, type DetectorMeta, type Crf } from "./detectorScore";
 import { Tokenizer } from "./tokenizer";
 import type { DetectorConfig } from "../detectorFormat";
@@ -74,6 +74,9 @@ interface Download {
   detail: string | null;
 }
 
+/** Only the loaded model's identity and capabilities cross an idle worker restart. */
+interface IdleSnapshot { configuration: string; health: unknown }
+
 export interface EngineInit {
   pin: Pin;
   /** Where `pin` is the FP16 model and FP32 fits the device too: what setup falls back to, on the
@@ -98,8 +101,9 @@ export interface EngineInit {
   now?: () => number;
   /** Start as a model let go while idle: loaded by the next score, not now. */
   idle?: boolean;
+  idleSnapshot?: IdleSnapshot;
   /** Called when the model has been let go while idle, so the worker can be ended. */
-  onIdle?: () => void;
+  onIdle?: (snapshot?: IdleSnapshot) => void;
   /** Loading the local model can block the worker inside the runtime. */
   onModelLoad?: (running: boolean) => void;
 }
@@ -159,6 +163,7 @@ export class Engine {
   private scoreGeneration = 0;
   private releasing: Promise<void> | null = null;
   private idleTimer?: ReturnType<typeof setTimeout>;
+  private lastIdle?: IdleSnapshot;
   private closed = false;
   private started: Promise<void> | null = null;
 
@@ -167,6 +172,7 @@ export class Engine {
   constructor(private readonly init: EngineInit) {
     this.store = init.store ?? new MemoryStore();
     this.now = init.now ?? (() => Date.now());
+    if (init.idle) this.lastIdle = init.idleSnapshot;
     this.pin = init.pin;
     this.download = { ...this.download, total_bytes: this.totals().total_bytes };
   }
@@ -230,6 +236,25 @@ export class Engine {
     return this.state === "idle" && !this.loaded && !this.loading && this.pendingScores === 0;
   }
 
+  private configuration(runtime: string): string {
+    const {model, files, release, lid} = this.pin;
+    return JSON.stringify([this.init.version, runtime, this.tier, model.id, model.calibration,
+      release?.revision, lid.sha256, files.map(f => [f.name, f.sha256])]);
+  }
+
+  /** An idle engine is still idle. Its last verified identity can serve cached
+   * results only if the selected runtime and all pinned inputs still match. */
+  get idleHealth(): unknown {
+    const previous = this.lastIdle;
+    if (!previous || !this.idle || this.closed || this.settings.engine_stopped || this.selecting) return null;
+    // A GPU probe can succeed even though the last load fell back to CPU.
+    // In automatic mode the last working runtime still identifies the saved
+    // scores. Let the first cache miss try the GPU again in the usual order.
+    const available = this.candidateOrder();
+    const eligible = this.settings.selected_id ? available.slice(0, 1) : available;
+    return eligible.some(c => previous.configuration === this.configuration(c.id)) ? previous.health : null;
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     this.downloadAbort?.abort();
@@ -242,10 +267,11 @@ export class Engine {
     if ((await this.store.size(STATE_FILE)) === null) return;
     try {
       const saved = JSON.parse(new TextDecoder().decode(await this.store.read(STATE_FILE))) as Partial<Settings>;
+      if (saved.release !== undefined) saved.release = restoreRelease(saved.release);
+      if (saved.pending_release !== undefined) saved.pending_release = restoreRelease(saved.pending_release);
       const seconds = saved.idle_unload_s ?? STATE_DEFAULT.idle_unload_s;
       const flags = ["initialized", "download_pending", "download_paused", "download_failed", "engine_stopped", "models_deleted"] as const;
       if (saved.schema_version !== 1 || !validIdleUnload(seconds) ||
-          (saved.release !== undefined && !validRelease(saved.release)) || (saved.pending_release !== undefined && !validRelease(saved.pending_release)) ||
           flags.some((key) => typeof saved[key] !== "boolean") || (saved.verified !== undefined && (typeof saved.verified !== "object" || saved.verified === null))) {
         throw new Error("damaged");
       }
@@ -442,7 +468,7 @@ export class Engine {
       const name = pin.release ? pin.files.find(f => f.path === "tokenizer/tokenizer.json")!.name : "tokenizer.json";
       const [bytes, meta, crf] = await Promise.all([
         this.store.read(name),
-        pin.release ? this.modelJson<DetectorMeta>(pin, "model.json") : undefined,
+        pin.release ? this.modelJson<DetectorMeta>(pin, "config.json") : undefined,
         pin.release ? this.modelJson<Crf>(pin, "crf.json") : undefined,
       ]);
       if (pin.release) {
@@ -490,30 +516,45 @@ export class Engine {
         // Tokenizer offsets and extraction order affect sentence labels in cached verdicts.
         const version = release ? release.revision+(fittedRelease(release.release)?"-crf4-fit040-weighted":"-crf4") : this.modelVersion(files, bytes, lidBytes);
         const entry = release ? entryFor("backbone/model.safetensors") : files.get(modelFileName(this.tier))!;
-        let session: LoadedSession | null = null;
         let lastError: unknown = null;
-        for (const candidate of this.candidateOrder()) {
-          if (abort.signal.aborted) throw new Error("cancelled");
-          try {
-            session = await this.store.withFile(entry.name, async model => {
-              if (this.init.createSession) return this.init.createSession(candidate, model, abort.signal);
-              if (!meta) return Session.create(this.init.assets, candidate, model, abort.signal);
-              const config = await this.modelJson<DetectorConfig>(this.pin, "backbone/config.json");
-              return this.store.withFile(entryFor("head.safetensors").name, head =>
-                Session.detector(this.init.assets, candidate, config, meta, [
-                  { path: "backbone/model.safetensors", data: model },
-                  { path: "head.safetensors", data: head },
-                ], abort.signal));
-            });
-            break;
-          } catch (error) {
-            // A load that was cancelled (another runtime was chosen with runtime.config, or the
-            // model was let go) says nothing about this candidate: it stays as available as it was.
-            if (abort.signal.aborted) throw error;
-            lastError = error;
-            candidate.available = false;
-            candidate.reason = `Failed to load: ${asText(error)}`;
+        const tryDevices = async (): Promise<LoadedSession | null> => {
+          for (const candidate of this.candidateOrder()) {
+            if (abort.signal.aborted) throw new Error("cancelled");
+            try {
+              return await this.store.withFile(entry.name, async model => {
+                if (this.init.createSession) return this.init.createSession(candidate, model, abort.signal);
+                if (!meta) return Session.create(this.init.assets, candidate, model, abort.signal);
+                const config = await this.modelJson<DetectorConfig>(this.pin, "backbone/config.json");
+                return this.store.withFile(entryFor("head.safetensors").name, head =>
+                  Session.detector(this.init.assets, candidate, config, meta, [
+                    { path: "backbone/model.safetensors", data: model },
+                    { path: "head.safetensors", data: head },
+                  ], abort.signal));
+              });
+            } catch (error) {
+              // A load that was cancelled (another runtime was chosen with runtime.config, or the
+              // model was let go) says nothing about this candidate: it stays as available as it was.
+              if (abort.signal.aborted) throw error;
+              lastError = error;
+              candidate.available = false;
+              candidate.reason = `Failed to load: ${asText(error)}`;
+            }
           }
+          return null;
+        };
+        // After sleep even the fallback device can fail its first session.
+        // Only a previously working configuration gets one fresh probe and
+        // another pass. A stopped engine or unsupported model needs attention.
+        const previous = this.lastIdle;
+        this.lastIdle = undefined;
+        const waking = previous && this.tier === "fp32" &&
+          this.candidateOrder().some(c => this.configuration(c.id) === previous.configuration);
+        let session = await tryDevices();
+        if (!session && waking && !abort.signal.aborted && asText(lastError) !== QWEN_MEMORY_ERROR) {
+          const devices = await this.probeFor(this.tier);
+          abort.signal.throwIfAborted();
+          this.candidates = devices;
+          session = await tryDevices();
         }
         if (!session) { modelFailed = true; throw lastError ?? new Error("No runtime can load the model here"); }
         if (abort.signal.aborted || this.closed) { await session.release(); throw new Error("cancelled"); }
@@ -639,10 +680,14 @@ export class Engine {
       // A score in flight schedules its next idle check when the last queued score finishes.
       if (this.pendingScores || this.closed || this.state !== "ready") return;
       if (remaining() > 0) { this.scheduleIdleUnload(); return; }
+      this.lastIdle = this.loaded ? {
+        configuration: this.configuration(this.loaded.session.info.candidate.id),
+        health: this.info(this.loaded),
+      } : undefined;
       this.runtimeState = "idle";
       this.state = "idle";
       await this.releaseModel();
-      if (this.state === "idle") this.init.onIdle?.();
+      if (this.state === "idle") this.init.onIdle?.(this.lastIdle);
     }, Math.max(0, remaining()));
   }
 
@@ -841,7 +886,7 @@ export class Engine {
         checkPayloadKeys(payload);
         this.retriedGpu = false;
         if (this.cannotRun) return { status: 200, data: this.status() };
-        if (this.init.gpuOnly) {
+        if (this.init.gpuOnly || !this.candidates.some(c => c.available)) {
           this.candidates = await this.probeFor(this.tier);
           if (this.gpuUnavailable()) return { status: 200, data: this.status() };
         }
@@ -892,7 +937,7 @@ export class Engine {
 
   private async startDownload() {
     if (this.cannotRun) return this.status();
-    if (this.init.gpuOnly) {
+    if (this.init.gpuOnly || !this.candidates.some(c => c.available)) {
       this.candidates = await this.probeFor(this.tier);
       if (this.gpuUnavailable()) throw new EngineError("webgpu_unavailable", this.error!.message, 503);
     }

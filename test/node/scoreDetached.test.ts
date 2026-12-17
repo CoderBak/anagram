@@ -5,6 +5,7 @@
 // cache, windows and report over a mocked worker, scheduler, observers and chips; the last
 // case puts the PDF reader's real unit source (lib/pdf/units.ts) under it, on a linkedom page.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeObservers } from "./fakeObservers";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import { parseHTML } from "linkedom";
 import type { ScoreBatchRequest } from "../../lib/contract";
@@ -48,9 +49,10 @@ vi.mock("../../lib/capture/scheduler", () => ({createScheduler: (options: {send:
   calls.sends.push(options.send); calls.renders.push(options.render); calls.budgets.push(options.batchCharBudget); calls.delays.push(options.backgroundDelay);
   return {enqueue: (unit: Unit, lane: Lane) => calls.enqueued.push([unit.id, lane]), requeue() {}, withdraw() {}, bumpEpoch() {}, stop() {}, pause() {}, resume() {}, pendingCount: () => calls.pending};
 }}));
-vi.mock("../../lib/capture/observers", () => ({PLACE_WAIT_MS: 1000, createObservers: (options: {onPlaced?: () => void}) => (calls.observerOptions = options, {
-  start() {}, stop() {}, observeUnit() {}, observeRoot() {}, dropUnit() {}, reobserve() {}, placed: (unit: Unit) => calls.placed(unit),
-})}));
+vi.mock(import("../../lib/capture/observers"), async original => ({
+  ...await original(),
+  createObservers: options => { calls.observerOptions = options; return fakeObservers({ placed: unit => calls.placed(unit) }); },
+}));
 vi.mock("../../lib/render/badge", () => ({createBadgeLayer: () => ({
   remove() {}, teardownAll() {}, resetTheme() {}, renderPending() {}, render() {}, placed: () => true, setVisible() {}, flash() {},
 })}));

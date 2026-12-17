@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Engine, type LoadedSession } from "../../lib/webengine/engine";
+import { Engine, type EngineInit, type LoadedSession } from "../../lib/webengine/engine";
 import { parseEngineRequest, parseScorePayload, parseTokensPayload } from "../../lib/webengine/protocol";
 import { sha256Hex } from "../../lib/webengine/sha256";
 import { MemoryStore } from "../../lib/webengine/storage";
@@ -22,8 +22,8 @@ const FILES = { "/model.onnx": MODEL, "/tokenizer.json": TOKENIZER };
 const packaged = (bytes: Uint8Array) => `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}`;
 const pin = (lid: Uint8Array = LID) => ({
   files: [
-    { name: "model.onnx", size_bytes: MODEL.length, sha256: sha256Hex(MODEL), url: "https://example.test/model.onnx" },
-    { name: "tokenizer.json", size_bytes: TOKENIZER.length, sha256: sha256Hex(TOKENIZER), url: "https://example.test/tokenizer.json" },
+    { name: "model.onnx", size_bytes: MODEL.length, sha256: sha256Hex(MODEL), url: "https://huggingface.co/model.onnx" },
+    { name: "tokenizer.json", size_bytes: TOKENIZER.length, sha256: sha256Hex(TOKENIZER), url: "https://huggingface.co/tokenizer.json" },
   ],
   lid: { name: "lid.176.ftz", size_bytes: LID.length, sha256: sha256Hex(LID), url: packaged(lid) },
   model: { id: "editlens_roberta-large", calibration: "editlens-4bucket-cosine(0.03,0.15)" },
@@ -57,13 +57,14 @@ async function fakeSession(candidate: Candidate, model: Blob, log: string[], hol
 
 interface Made { engine: Engine; store: MemoryStore; log: string[]; server: ReturnType<typeof fakeServer> }
 function make(options: { store?: MemoryStore; server?: FakeServerOptions; failing?: string[]; probe?: Candidate[]; idle?: boolean; gpuOnly?: boolean; lid?: Uint8Array; hold?: Promise<void>; wakeTimeoutMs?: number;
+  idleSnapshot?: EngineInit["idleSnapshot"]; onIdle?: EngineInit["onIdle"]; pinned?: EngineInit["pin"];
   /** Blocks a session's creation (which may honour the load's abort signal, as the real one does). */
   gate?: (candidate: Candidate, signal: AbortSignal) => Promise<void>; holdScore?: Promise<void>; onScore?: () => void } = {}): Made {
   const store = options.store ?? new MemoryStore();
   const log: string[] = [];
   const server = fakeServer(FILES, options.server);
   const engine = new Engine({
-    pin: pin(options.lid), assets: ASSETS, version: "9.9.9", store, transport: server.fetch, retryWaits: [0],
+    pin: options.pinned ?? pin(options.lid), assets: ASSETS, version: "9.9.9", store, transport: server.fetch, retryWaits: [0],
     createSession: async (candidate, model, signal) => {
       if (options.failing?.includes(candidate.id)) { log.push(`fail ${candidate.id}`); throw new Error("no such device"); }
       await options.gate?.(candidate, signal);
@@ -73,8 +74,9 @@ function make(options: { store?: MemoryStore; server?: FakeServerOptions; failin
     probe: async () => options.probe ?? candidates(),
     ...(options.wakeTimeoutMs ? { wakeTimeoutMs: options.wakeTimeoutMs } : {}),
     idle: options.idle,
+    idleSnapshot: options.idleSnapshot,
     gpuOnly: options.gpuOnly,
-    onIdle: () => log.push("idle"),
+    onIdle: snapshot => { log.push("idle"); options.onIdle?.(snapshot); },
   });
   return { engine, store, log, server };
 }
@@ -114,7 +116,7 @@ describe("the engine's lifecycle", () => {
     expect(data).toMatchObject({ download: { status: "completed", phase: "complete", bytes_received: total, total_bytes: total }, storage: { models_bytes: expect.any(Number) } });
     // The model files, not the state file beside them.
     expect((data as { storage: { models_bytes: number } }).storage.models_bytes).toBe(total);
-    expect(m.server.requests.map((r) => r.url)).toEqual(["https://example.test/model.onnx", "https://example.test/tokenizer.json"]);
+    expect(m.server.requests.map((r) => r.url)).toEqual(["https://huggingface.co/model.onnx", "https://huggingface.co/tokenizer.json"]);
     expect(await m.store.list()).toEqual(["model.onnx", "state.json", "tokenizer.json"]);
     expect(m.log).toEqual(["create webgpu:fp32"]);
     ({ data } = await m.engine.handle("health", {}));
@@ -225,7 +227,7 @@ describe("the engine's lifecycle", () => {
     expect(data).toMatchObject({ state: "paused", download: { status: "paused" } });
     await next.engine.handle("engine.resume", {});
     expect((await ready(next.engine)).state).toBe("ready");
-    expect(next.server.requests[0]).toEqual({ url: "https://example.test/model.onnx", range: "bytes=2000-" });
+    expect(next.server.requests[0]).toEqual({ url: "https://huggingface.co/model.onnx", range: "bytes=2000-" });
   });
 
   it("says it is retrying a dropped connection only until the bytes come again", async () => {
@@ -299,7 +301,7 @@ describe("the engine's lifecycle", () => {
     expect(status).toMatchObject({ state: "error", error: { code: "download_failed" }, download: { status: "failed", file: "model.onnx" } });
     expect(status.download.error).toBe("There is not enough free disk space for model.onnx");
     // One request, no retry; the part keeps every byte the disk took.
-    expect(m.server.requests).toEqual([{ url: "https://example.test/model.onnx", range: null }]);
+    expect(m.server.requests).toEqual([{ url: "https://huggingface.co/model.onnx", range: null }]);
     const kept = (await store.size("model.onnx.part"))!;
     expect(kept).toBeGreaterThan(1900);
     // What the setup page, the popup and the panel make of it: a disk-full failure, and the
@@ -324,7 +326,7 @@ describe("the engine's lifecycle", () => {
     store.room = Infinity;
     await next.engine.handle("models.download", {});
     expect((await ready(next.engine)).state).toBe("ready");
-    expect(next.server.requests.at(-2)).toEqual({ url: "https://example.test/model.onnx", range: `bytes=${kept}-` });
+    expect(next.server.requests.at(-2)).toEqual({ url: "https://huggingface.co/model.onnx", range: `bytes=${kept}-` });
   });
 
   it("says why a failed download stopped after a restart too", async () => {
@@ -376,6 +378,102 @@ describe("the engine's lifecycle", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(m.engine.idle).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("retains a verified model across an idle worker restart only for the same runtime and inputs", async () => {
+    vi.useFakeTimers();
+    let snapshot: EngineInit["idleSnapshot"];
+    const first = track(make({onIdle: value => { snapshot = structuredClone(value); }}));
+    await first.engine.handle("models.download", {});
+    await ready(first.engine);
+    const health = (await first.engine.handle("health", {})).data;
+    await first.engine.handle("engine.settings", {idle_unload_s: 60});
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(snapshot).toBeDefined();
+    expect(first.engine.idleHealth).toEqual(health);
+    await first.engine.close();
+    const options = {store: first.store, idle: true, idleSnapshot: snapshot};
+    const resumed = track(make(options));
+    await resumed.engine.start();
+    await fails(resumed.engine.handle("health", {}), "engine_idle", 503);
+    expect(resumed.engine.idleHealth).toEqual(health);
+    expect(resumed.log).toEqual([]);
+    const changed = track(make({...options, probe:candidates().slice(1)}));
+    await changed.engine.start();
+    expect(changed.engine.idle).toBe(true);
+    expect(changed.engine.idleHealth).toBeNull();
+    const replacement = LID.slice();
+    replacement[0] = replacement[0]! ^ 1;
+    const pinned = pin(replacement);
+    pinned.lid.sha256 = sha256Hex(replacement);
+    const newInput = track(make({...options, pinned}));
+    await newInput.engine.start();
+    expect(newInput.engine.idle).toBe(true);
+    expect(newInput.engine.idleHealth).toBeNull();
+    await resumed.engine.handle("engine.stop", {});
+    expect(resumed.engine.idleHealth).toBeNull();
+  });
+
+  it("keeps the last automatic CPU scores while idle even if a GPU becomes available again", async () => {
+    vi.useFakeTimers();
+    let snapshot: EngineInit["idleSnapshot"];
+    const first = track(make({failing: ["webgpu:fp32"], onIdle: value => { snapshot = structuredClone(value); }}));
+    await first.engine.handle("models.download", {});
+    await ready(first.engine);
+    const health = (await first.engine.handle("health", {})).data;
+    expect(health).toMatchObject({device:"wasm"});
+    await first.engine.handle("engine.settings", {idle_unload_s:60});
+    await vi.advanceTimersByTimeAsync(60_000);
+    await first.engine.close();
+
+    const resumed = track(make({store:first.store, idle:true, idleSnapshot:snapshot}));
+    await resumed.engine.start();
+    expect(resumed.engine.idleHealth).toEqual(health);
+    expect(resumed.log).toEqual([]);
+    await resumed.engine.handle("score", {v:"3.0", blocks:[{id:"a", text:"hello world"}]});
+    expect(resumed.log).toEqual(["create webgpu:fp32"]);
+    expect(resumed.engine.idleHealth).toBeNull();
+    expect((await resumed.engine.handle("health", {})).data).toMatchObject({device:"webgpu"});
+  });
+
+  it.each(["engine.resume", "models.download"] as const)("rechecks an exhausted runtime list on %s without another download", async op => {
+    const failing = ["webgpu:fp32", "wasm:fp32"];
+    const m = track(make({failing}));
+    await m.engine.handle("models.download", {});
+    expect((await ready(m.engine)).state).toBe("error");
+    const downloads = m.server.requests.length;
+    failing.length = 0;
+    await m.engine.handle(op, {});
+    expect((await ready(m.engine)).state).toBe("ready");
+    expect(m.server.requests).toHaveLength(downloads);
+    expect(m.log).toEqual(["fail webgpu:fp32", "fail wasm:fp32", "create webgpu:fp32"]);
+  });
+
+  it("rechecks the last working model once if both devices fail to wake, then leaves Retry usable", async () => {
+    vi.useFakeTimers();
+    let failures = 0;
+    const attempts: string[] = [];
+    const m = track(make({gate: async candidate => {
+      attempts.push(candidate.id);
+      if (failures > 0) { failures--; throw Error("temporary session failure"); }
+    }}));
+    await m.engine.handle("models.download", {});
+    await ready(m.engine);
+    await m.engine.handle("engine.settings", {idle_unload_s:60});
+    const score = () => m.engine.handle("score", {v:"3.0", blocks:[{id:"a", text:"hello world"}]});
+    await vi.advanceTimersByTimeAsync(60_000);
+    failures = 2;
+    await score();
+    expect(attempts).toEqual(["webgpu:fp32", "webgpu:fp32", "wasm:fp32", "webgpu:fp32"]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    failures = 100;
+    await fails(score(), "not_ready", 503);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(attempts.length).toBeLessThanOrEqual(8);
+    expect((await ready(m.engine)).state).toBe("error");
+    failures = 0;
+    await m.engine.handle("engine.resume", {});
+    expect((await ready(m.engine)).state).toBe("ready");
   });
 
   it("lets the model go when idle and loads it again for the next score", async () => {
@@ -814,11 +912,11 @@ it("switches dated releases, reuses unchanged weights and restores the last work
     const meta={format:"anagram-detector/1",classes:["human","ai_assisted","ai_generated"],heads:["token","segment","mixed"],
       decoder:"linear_chain_crf",language:"en",release_date:day,size:"10m",window:512,stride:256,min_words:50};
     const payloads:Record<string,Uint8Array>={
-      "model.json":json(meta),"backbone/config.json":json({}),"crf.json":json({W:[[0,0,0,0,0,0],[0,0,0,0,0,0],[0,0,0,0,0,0]],alpha:[0,0,0],delta:[0,0,0],lambda:1,gamma:1,l_min:1}),
+      "config.json":json(meta),"backbone/config.json":json({}),"crf.json":json({W:[[0,0,0,0,0,0],[0,0,0,0,0,0],[0,0,0,0,0,0]],alpha:[0,0,0],delta:[0,0,0],lambda:1,gamma:1,l_min:1}),
       "tokenizer/tokenizer.json":TOKENIZER,"backbone/model.safetensors":MODEL,"head.safetensors":Uint8Array.of(1,2),
     };
     const files=Object.entries(payloads).map(([path,bytes])=>{
-      if(!broken || path!=="model.json") data[`/${defaultRelease.repository}/resolve/${revision}/${path}`]=bytes;
+      if(!broken || path!=="config.json") data[`/${defaultRelease.repository}/resolve/${revision}/${path}`]=bytes;
       return {path,sha256:sha256Hex(bytes),size_bytes:bytes.length};
     });
     return {...defaultRelease,release:day+"-10m",revision,files};
@@ -838,6 +936,13 @@ it("switches dated releases, reuses unchanged weights and restores the last work
     await vi.waitFor(async()=>expect((await engine.handle("health",{})).data).toMatchObject({model:{id:next.release}}));
     const requests=server.requests.length;
     await engine.close();
+    // The same verified files must reopen offline after the Hub repository moves.
+    const state = JSON.parse(new TextDecoder().decode(await store.read("state.json")));
+    expect(state.release.revision).toBe(next.revision);
+    expect(state.release.repository).toBe(defaultRelease.repository);
+    state.release.repository = "CoderBak/anagram-detectors";
+    state.release.files.find((f: {path: string}) => f.path === "config.json").path = "model.json";
+    await store.replace("state.json", new TextEncoder().encode(JSON.stringify(state)));
     const writes = vi.spyOn(store, "replace").mockRejectedValue(new DOMException("Disk full", "QuotaExceededError"));
     engine=makeEngine();
     expect((await ready(engine)).state).toBe("ready");

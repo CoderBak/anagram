@@ -79,7 +79,7 @@ function reasonClass(reason) {
     [/^preserved-whitespace/, () => "column gaps in preserved text"],
     [/^link-dense/, () => "link-dense"],
     [/^reads as a name list/, () => "name list"],
-    [/^under the \d+-word floor/, () => "under the 75-word floor"],
+    [/^under the \d+-word floor/, (m) => m[0]],
     [/^no unit although/, () => "under the floor after marks/formulas"],
   ];
   for (const [re, name] of rules) {
@@ -220,6 +220,7 @@ async function measurePage(context, bundle, entry, opts) {
   const truth = JSON.parse(readFileSync(join(CORPUS, entry.truth), "utf8"));
   const began = Date.now();
   const { page, requests, css, js, state } = await openPage(context, entry, opts.styles, opts.scripts);
+  let timer;
   try {
     state.phase = "measure";
     await page.evaluate(bundle);
@@ -229,10 +230,11 @@ async function measurePage(context, bundle, entry, opts) {
         truthHtml: truth.kind === "html" ? truth.html : null,
         xpaths: truth.kind === "segments", explain: opts.explain && truth.kind !== "segments",
       }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("measure timed out")), 90000)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("measure timed out")), 90000); }),
     ]);
     return { truth, measured, requests: opts.styles ? { ...requests, css, ...(opts.scripts ? { js } : {}) } : requests, wallMs: Date.now() - began };
   } finally {
+    clearTimeout(timer);
     await page.close().catch(() => {});
   }
 }
@@ -320,7 +322,7 @@ async function run() {
   const only = flag("only")?.split(",");
   const datasets = flag("datasets")?.split(",");
   const explain = !has("no-explain");
-  // The minimum length in words (Settings); the shipped default when unset.
+  // Leave the reader's own limit in effect unless measuring a different one.
   const minWords = flag("min-words") ? Number(flag("min-words")) : undefined;
   const dir = join(OUT, name);
   // A run of the whole corpus starts afresh; one restricted by --only or --datasets

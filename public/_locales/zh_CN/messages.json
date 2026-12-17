@@ -112,6 +112,12 @@
   "cardCopyText": {
     "message": "复制原文"
   },
+  "passageWillRetry": {
+    "message": "稍后重试"
+  },
+  "cardFootWillRetry": {
+    "message": "Anagram 会自动重试。如需立即重试，请在工具栏菜单中选择“重试”。"
+  },
   "cardFootUnavailable": {
     "message": "打开工具栏中的 Anagram 重试。"
   },
@@ -217,7 +223,7 @@
     "message": "$1 段等待中"
   },
   "panelCovUnavailable": {
-    "message": "$1 段暂不可用"
+    "message": "$1 段待重试"
   },
   "panelItemAria": {
     "message": "$1，$2：$3"
@@ -419,7 +425,7 @@
     "description": "Text analysis page action, status, or limit."
   },
   "modelLine": {
-    "message": "模型来自 CoderBak/anagram-detectors。"
+    "message": "模型来自 cal-data-audit/anagram-detector。"
   },
   "sourceCodeLink": {
     "message": "源代码（AGPL-3.0）"
@@ -812,7 +818,7 @@
     "message": "$1 段非英文"
   },
   "popupUnavailable": {
-    "message": "$1 段不可用"
+    "message": "$1 段待重试"
   },
   "popupOff": {
     "message": "Anagram 已在此页关闭。"

@@ -6,7 +6,7 @@
 // and two documents asked for one after the other.
 //
 //   npx playwright test scenarios-pdf
-import { test as base, expect, BADGE_SEL, ABSENCE_MS, popupOver, menuReport } from "./kit.mjs";
+import { test as base, expect, BADGE_SEL, ABSENCE_MS, chipsSettle, popupOver, menuReport } from "./kit.mjs";
 import {
   BROKEN_PDF, GROUPED_PARAS, GROUPED_PDF, GROUPED_UNIT_TEXT, PDF_HEAD, PDF_HEADING, PDF_PARAS, SCANNED_PDF, TALL_PDF, TEST_PDF,
   buildPdf, handOverPdf, openPdfInReader, pdfTabChip, readerRead, readerReady,
@@ -34,16 +34,10 @@ async function visitShortPdf(page) {
   for (let number = 1; number <= count; number++) await visitPdfPage(page, number);
   await visitPdfPage(page, 1);
 }
-/** The reader's chips (its toolbar and notices are badge hosts too: a chip holds a pill). */
-const readerChips = (page) =>
-  page.evaluate((sel) => {
-    const pills = [...document.querySelectorAll(sel)].map((h) => h.shadowRoot?.querySelector(".pill")).filter(Boolean);
-    return { chips: pills.length, pending: pills.filter((p) => p.classList.contains("pending")).length };
-  }, BADGE_SEL);
 /** Zotero's structure has answered (it re-lays every chip) and `n` chips carry their verdicts. */
 async function readerSettles(page, n) {
   await readerRead(page);
-  await expect.poll(() => readerChips(page), { message: `${n} settled chips in the reader` }).toEqual({ chips: n, pending: 0 });
+  await chipsSettle(page, n);
 }
 
 /** Everything about the reader page a check below reads, in one pass. */
@@ -133,7 +127,7 @@ test("a PDF in the reader: its paragraphs read as written, drawn with a text lay
   const requestsBefore = nativeHost.stats.requests;
   await page.locator("#zoomInButton").click();
   await visitShortPdf(page);
-  await expect.poll(() => readerChips(page)).toEqual({ chips: 3, pending: 0 });
+  await chipsSettle(page, 3);
   const zoom = "PDF reader: zoom restores chips and mapped marks without requesting the same scores again";
   // The chips are back before every re-drawn text layer has its marks mapped again.
   await expect.poll(async () => (await readReader(page)).marks, { message: `${zoom} (the marks)` }).toBe(read.marks);
@@ -201,7 +195,7 @@ test("a thirty-page document: distant pages are not drawn ahead of time, are dra
   await visitPdfPage(page, 1);
   const restores = "PDF reader: page navigation renders distant text and restores annotations on return";
   await expect
-    .poll(() => page.evaluate((sel) => [...document.querySelectorAll(`.anagramPdfChips ${sel}`)].some((el) => el.closest(".page")?.dataset.pageNumber === "1" && el.shadowRoot?.querySelector(".pill:not(.pending)")), BADGE_SEL), { message: restores })
+    .poll(() => page.evaluate((sel) => [...document.querySelectorAll(`.anagramPdfChips ${sel}`)].some((el) => el.closest(".page")?.dataset.pageNumber === "1" && el.shadowRoot?.querySelector(".pill.scored")), BADGE_SEL), { message: restores })
     .toBe(true);
   // The marks of a page come back as it comes near the screen again (lib/render/highlight.ts).
   let returned;
@@ -240,9 +234,8 @@ test("a thirty-page document read to the end: the menu counts every page read, n
     shown = await menuReport(menu);
     flagged = Number(shown?.title?.match(/^(\d+) flagged/)?.[1] ?? 0);
     badge = await extension.sw.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), tabId);
-    return badge === (flagged > 0 ? String(flagged) : "");
+    return flagged > 0 && shown.rows.length > 0 && badge === String(flagged);
   }, { message: `${keeps}: the toolbar icon counts what the list lists` }).toBe(true);
-  test.skip(flagged === 0, "nothing flagged in this document under the fixture's scores: no row to follow");
   await menu.locator(".report-result").first().click();
   const back = "PDF reader: a row of the menu's list goes back to its page, which the viewer had let go";
   await expect.poll(() => page.evaluate(() => window.PDFViewerApplication.page), { message: back, timeout: 15_000 }).toBeLessThan(25);
@@ -258,7 +251,7 @@ test("drawing the next pages leaves the chips already on screen in place", async
   await page.goto(pdfs.url("/tall.pdf"), { waitUntil: "load" }).catch(() => {});
   await readerReady(page, { timeout: 30_000 });
   const firstChips = () => page.evaluate((sel) => [...document.querySelectorAll(`.anagramPdfChips ${sel}`)]
-    .filter((el) => el.closest(".page")?.dataset.pageNumber === "1" && el.shadowRoot?.querySelector(".pill:not(.pending)")).length, BADGE_SEL);
+    .filter((el) => el.closest(".page")?.dataset.pageNumber === "1" && el.shadowRoot?.querySelector(".pill.scored")).length, BADGE_SEL);
   await expect.poll(firstChips, { message: "page 1 is read" }).toBeGreaterThan(0);
   // All of page 1 read, not its first verdicts: nothing waiting there, and the count holding.
   const waiting = () => page.evaluate((sel) => [...document.querySelectorAll(`.anagramPdfChips ${sel}`)]

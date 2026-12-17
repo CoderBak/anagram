@@ -15,6 +15,7 @@
 // answer for the barriers, and the floors are the constants the assembler uses. A copy of
 // a rule here would drift from the rule in lib/dom/ within a release, and the report would
 // then explain a page the product no longer reads that way.
+import { composedParent } from "../dom/element";
 import { MAX_LINK_RATIO, MAX_SHORTCODE_SHARE, MAX_WALK_DEPTH, SMALL_OUT_OF_FLOW_CHARS, collectUnits, isExcludedByAncestry, isExpandLabel, isProsePre } from "../dom/walker";
 import { asideApart, chromeNames, findConsentBanners, isBoilerplate, isConsentBanner, isNoTranslate, mediaWikiFurniture, referenceList, siteNotices } from "../dom/boilerplate";
 import { NO_SCORE_TAGS, isHeading, isHeadingLabel, tagOf } from "../dom/tags";
@@ -106,11 +107,6 @@ function composedKids(el: Element): Node[] {
     return el.assignedNodes({ flatten: true });
   }
   return Array.from(el.childNodes);
-}
-
-function composedParent(el: Element): Element | null {
-  const root = el.getRootNode();
-  return el.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
 }
 
 function containsComposed(ancestor: Element, node: Element): boolean {

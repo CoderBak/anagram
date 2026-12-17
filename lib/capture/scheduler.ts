@@ -27,8 +27,10 @@
 // (about 1.5×, flat after 8) while 400-word ones stay at 8.2 → 8.4 → 8.2, i.e. gain
 // nothing at all. The background lane is also capped to `maxBackgroundInFlight`
 // concurrent batches so prefetch never starves what the reader can actually see.
+import { domProperty, parentOf } from "../dom/element";
 import type { Unit, Lane } from "../types";
 import { MAX_READ_CHARS } from "./windows";
+import { soleParent } from "../dom/siblings";
 
 export interface Scheduler {
   /** Queue a unit, or move it UP to `lane` when it waits in a lower one. */
@@ -58,8 +60,7 @@ type PassageKey = Node | string;
  *  report, or while a queued passage waits for a slot. Its old node no longer
  *  identifies the live paragraph. A later scan will enqueue the replacement. */
 function attached(unit: Unit): boolean {
-  return unit.parts.every(({ nodes }) =>
-    nodes.length === 0 || (nodes[0]!.isConnected && nodes[nodes.length - 1]!.isConnected));
+  return unit.parts.every(({ nodes }) => nodes.every(node => node.isConnected));
 }
 
 interface Pending {
@@ -112,16 +113,19 @@ export function createScheduler<V>(opts: {
       const first = nodes[0];
       if (first) {
         key = first;
-        if (container.localName === "p" && container.firstChild === first) {
-          key = container;
-          // Some chat renderers replace the whole paragraph on every edit. A wrapper
-          // containing just this paragraph can identify it without guessing a list index.
-          const parent = container.parentElement;
-          if (parent?.matches("[data-message-id], [data-message-author-role]") &&
-              !container.previousElementSibling && !container.nextElementSibling) {
-            key = parent;
-          }
+        // A renderer can replace all the inline markup or the block itself.
+        // Only the leading run may use a block's identity (think <br>).
+        while (key !== container) {
+          const parent = parentOf(key);
+          if (!parent || domProperty(parent, "firstChild") !== key) break;
+          key = parent;
         }
+        if (key === container) key = soleParent(container) ?? container;
+        // A wrapper can acquire a second passage before the first one runs.
+        // Coalesce replacements only while the old anchor really is gone.
+        const lane = queuedLane.get(key);
+        const previous = lane ? queues[lane].get(key)?.unit : latest.get(key)?.unit ?? active.get(key);
+        if (previous && previous.parts[0]?.nodes[0] !== first && attached(previous)) key = first;
       }
     }
     // A renderer may already have detached these nodes when the batch settles.

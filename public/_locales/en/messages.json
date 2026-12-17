@@ -143,6 +143,14 @@
     "message": "Copy text",
     "description": "Card action: copy the paragraph's text."
   },
+  "passageWillRetry": {
+    "message": "Will retry",
+    "description": "A passage that the extension will try to score again automatically."
+  },
+  "cardFootWillRetry": {
+    "message": "Anagram will try again automatically. To try now, choose Retry in the toolbar menu.",
+    "description": "Card for a passage waiting for an automatic retry."
+  },
   "cardFootUnavailable": {
     "message": "Open Anagram in the toolbar to try again.",
     "description": "Card footnote when a passage could not be scored."
@@ -280,7 +288,7 @@
     "description": "Coverage line: units still waiting for the daemon. Shown only when there are any."
   },
   "panelCovUnavailable": {
-    "message": "$1 unavailable",
+    "message": "$1 to retry",
     "description": "Coverage line: units the daemon never answered for. Shown only when there are any."
   },
   "panelItemAria": {
@@ -524,7 +532,7 @@
     "description": "Text analysis page action, status, or limit."
   },
   "modelLine": {
-    "message": "Models from CoderBak/anagram-detectors.",
+    "message": "Models from cal-data-audit/anagram-detector.",
     "description": "Model credit in the options and first-run footers. The model id and licence are never translated."
   },
   "sourceCodeLink": {
@@ -1036,7 +1044,7 @@
     "description": "Count of passages skipped as non-English."
   },
   "popupUnavailable": {
-    "message": "$1 unavailable",
+    "message": "$1 to retry",
     "description": "Count of passages the engine did not answer."
   },
   "popupOff": {

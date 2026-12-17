@@ -105,7 +105,7 @@ test("a no-referrer cross-origin subframe follows the top page's site rule", asy
   const open = await context.newPage();
   await open.goto(pages.url("/frame-top.html"), { waitUntil: "load" });
   await expect(settledChips(open, "#topp"), `${rule} (on: the page)`).toHaveCount(1);
-  await expect(open.frameLocator("#embed").locator(`${BADGE_SEL} .pill:not(.pending)`), `${rule} (on: the frame)`).toHaveCount(1);
+  await expect(open.frameLocator("#embed").locator(`${BADGE_SEL} .pill.scored`), `${rule} (on: the frame)`).toHaveCount(1);
   expect(await chipsIn(open), `${rule} (on)`).toEqual({ top: 1, frame: 1, referrer: "" });
   await open.close();
 

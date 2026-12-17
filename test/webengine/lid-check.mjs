@@ -19,8 +19,7 @@ if (!modelPath || !referencePath) {
   process.exit(2);
 }
 if (!existsSync(modelPath) || !existsSync(referencePath)) {
-  console.log("SKIP  language-gate check — lid.176.ftz or the reference file is missing");
-  process.exit(0);
+  throw new Error("language-gate check — lid.176.ftz or the reference file is missing");
 }
 const bundle = join(tmpdir(), `anagram-lid-check-${process.pid}.mjs`);
 buildSync({
@@ -47,6 +46,7 @@ for (const line of readFileSync(referencePath, "utf8").split("\n")) {
   maxDiff = Math.max(maxDiff, Math.abs(got.prob - row.prob));
   if (!sameLabel || !sameRounded) failures.push(`${JSON.stringify(row.text.slice(0, 60))}: native ${row.label} ${row.prob.toFixed(6)}, browser ${got.label} ${got.prob.toFixed(6)}`);
 }
+if (!n) throw new Error("Empty language-gate reference");
 const ms = performance.now() - t0;
 for (const failure of failures.slice(0, 20)) console.log("MISMATCH  " + failure);
 console.log(`load ${loadMs.toFixed(0)} ms, ${n} texts in ${ms.toFixed(0)} ms (${(ms / n).toFixed(3)} ms each), max |Δprob| ${maxDiff.toExponential(2)}`);

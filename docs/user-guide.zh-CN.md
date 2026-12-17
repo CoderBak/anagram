@@ -11,8 +11,8 @@
 此版本尚待 Mac 真机验证；打包与验证
 步骤见[开发文档](DEVELOPMENT.md#safari)。
 
-使用 Chrome 137 或更高版本时，请下载 [Chrome 完整版 ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-chrome-0.14.0.zip)。
-如果选择[已签名的本地引擎](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.14.0)，安装命令会自动下载所需文件。
+使用 Chrome 137 或更高版本时，请下载 [Chrome 完整版 ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-chrome-0.15.0.zip)。
+如果选择[已签名的本地引擎](https://github.com/CoderBak/anagram-plugin/releases/tag/v0.15.0)，安装命令会自动下载所需文件。
 解压到一个准备长期保留的文件夹。打开 `chrome://extensions`，开启右上角的“开发者模式”，点击
 “加载已解压的扩展程序”，选择该文件夹。之后不要移动它，位置是插件 ID 的一部分。
 
@@ -51,7 +51,7 @@
 
 发行版提供本地引擎的安装命令。本地开发版禁用该命令。
 
-使用 Firefox 153 或更高版本（含 ESR）时，请下载 [Firefox 版 ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.14.0/anagram-firefox-0.14.0.zip)。Firefox 只有在 ESR、Developer Edition 和
+使用 Firefox 153 或更高版本（含 ESR）时，请下载 [Firefox 版 ZIP](https://github.com/CoderBak/anagram-plugin/releases/download/v0.15.0/anagram-firefox-0.15.0.zip)。Firefox 只有在 ESR、Developer Edition 和
 Nightly 中、并在 `about:config` 里把 `xpinstall.signatures.required` 设为 false 时，才会长期
 保留未签名的附加组件；其他版本可在 `about:debugging` 中临时加载，重启 Firefox 后失效。
 

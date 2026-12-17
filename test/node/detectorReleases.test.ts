@@ -1,3 +1,4 @@
+import metadata from "../fixtures/webengine/catalog.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   defaultRelease,
@@ -6,8 +7,11 @@ import {
   listDetectorReleases,
   releaseName,
   resolveDetectorRelease,
+  restoreRelease,
+  detectorRevisionUrl,
   validRelease,
 } from "../../lib/detectorReleases";
+import { pinnedFiles } from "../../lib/webengine/pin";
 import { addRead, emptyTally } from "../../lib/stats/model";
 import { band } from "../../lib/render/band";
 import { detectorScore, normalizeDetector } from "../../lib/webengine/detectorScore";
@@ -108,6 +112,23 @@ describe("dated detector releases", () => {
     expect(rendered.stretches.map(s => [s.start, s.end, s.result.bucket])).toEqual([[0, 2, 0], [2, text.length, 2]]);
   });
 
+  it("maps the same verified files to the replacement commit on a Hub move, without accepting the old source for new selections", () => {
+    const saved = {
+      ...defaultRelease, repository: "CoderBak/anagram-detectors",
+      revision: "7ab191a18cd77354d0462d9ad2c1335d1ad1580e",
+      files: defaultRelease.files.map(f => f.path === "config.json" ? { ...f, path: "model.json" } : f),
+    };
+    expect(validRelease(saved)).toBe(false);
+    expect(restoreRelease(saved)).toEqual(defaultRelease);
+    expect(() => restoreRelease({ ...saved, files: [] })).toThrow();
+    expect(() => restoreRelease({ ...saved, repository: "other/repo" })).toThrow();
+    const base = "https://huggingface.co/cal-data-audit/anagram-detector";
+    expect(detectorRevisionUrl(saved.revision)).toBe(`${base}/tree/${defaultRelease.revision}`);
+    expect(pinnedFiles("fp32", restoreRelease(saved)).map(f => f.url)).toEqual(
+      defaultRelease.files.map(f => `${base}/resolve/${defaultRelease.revision}/${f.path}`),
+    );
+  });
+
   it("discovers newly published sizes and optional tags without fetching weights", async () => {
     const next = { name: "2026-12-02-1.2b-preview-2", targetCommit: "a".repeat(40) };
     const fetch = vi.fn(async () =>
@@ -127,7 +148,7 @@ describe("dated detector releases", () => {
     ]);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0]).toContain(
-      "https://huggingface.co/api/models/CoderBak/anagram-detectors/refs",
+      "https://huggingface.co/api/models/cal-data-audit/anagram-detector/refs",
     );
   });
   it.each([true, false])("reads the default size even if the refs list is gated (%s)", async listed => {
@@ -189,42 +210,8 @@ describe("dated detector releases", () => {
 });
 
 it("pins an added branch to its requested commit and obtains a weight digest without requesting the weight", async () => {
-  const release = "2026-12-01-200m-ettin_research",
-    revision = "a".repeat(40);
-  const meta = {
-    format: "anagram-detector/1",
-    classes: ["human", "ai_assisted", "ai_generated"],
-    heads: ["token", "segment", "mixed"],
-    release_id: release,
-    document_fraction_basis: "all_labeled_characters",
-    architecture: "modernbert",
-    language: "en",
-    release_date: "2026-12-01",
-    size: "200m",
-    window: 512,
-    stride: 256,
-    min_words: 50,
-  };
-  const cfg = {
-    model_type: "modernbert",
-    hidden_activation: "gelu",
-    norm_eps: 1e-5,
-    hidden_size: 512,
-    num_attention_heads: 8,
-    num_hidden_layers: 12, global_attn_every_n_layers: 3, global_rope_theta: 160000, local_rope_theta: 160000,
-  };
-  const crf = {
-    W: [
-      [0, 0, 0, 0, 0, 0],
-      [0, 0, 0, 0, 0, 0],
-      [0, 0, 0, 0, 0, 0],
-    ],
-    alpha: [0, 0, 0],
-    delta: [0, 0, 0],
-    lambda: 1,
-    gamma: 1,
-    l_min: 1,
-  };
+  const { "config.json": meta, "backbone/config.json": cfg, "crf.json": crf } = metadata;
+  const release = meta.release_id, revision = "a".repeat(40);
   const requests: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -243,8 +230,8 @@ it("pins an added branch to its requested commit and obtains a weight digest wit
             lfs: { sha256: f.sha256 },
           })),
         });
-      if (url.endsWith("/model.json")) return Response.json(meta);
-      if (url.endsWith("/config.json")) return Response.json(cfg);
+      if (url.endsWith("/backbone/config.json")) return Response.json(cfg);
+      if (url.endsWith("/config.json")) return Response.json(meta);
       if (url.endsWith("/crf.json")) return Response.json(crf);
       throw new Error("unexpected asset request");
     }),

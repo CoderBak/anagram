@@ -15,6 +15,7 @@ import { runtimeReady } from "../backend/runtimeClient";
 import { componentIsBehind } from "../backend/scoreProtocol";
 import { formatSize } from "./size";
 import { progressBar } from "./progressBar";
+import { restoreRelease } from "../detectorReleases";
 import { nativeSetupRelease } from "../backend/engineChoice";
 import { installationCommand } from "./installationCommand";
 import { safariBridge } from "../backend/safariBridge";
@@ -216,7 +217,7 @@ export function mountComponentSettings(host: HTMLElement, onUpdate?: (reply: Com
 
   void Promise.all([browser.runtime.getPlatformInfo(), safariBridge(), nativeSetupRelease.getValue()]).then(([platform, bridge, detector]) => {
     const instruction = installationCommand(platform.os, import.meta.env.BROWSER === "safari" ? "safari" : import.meta.env.BROWSER === "firefox" ? "firefox" : "chrome",
-      browser.runtime.id, targetVersion, messageLocale() === "zh-CN" ? "zh_CN" : "en", import.meta.env.ANAGRAM_INSTALLERS, bridge?.home, detector);
+      browser.runtime.id, targetVersion, messageLocale() === "zh-CN" ? "zh_CN" : "en", import.meta.env.ANAGRAM_INSTALLERS, bridge?.home, detector && restoreRelease(detector));
     if (destroyed) return;
     if (!instruction) { intro.textContent = t("componentUnsupportedPlatform"); commandActions.hidden = releaseNotice.hidden = true; return; }
     shell = instruction.platform;

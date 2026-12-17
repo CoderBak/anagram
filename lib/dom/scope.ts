@@ -34,15 +34,9 @@
 //                             browsertrix-behaviors keys its Facebook behaviour on), with
 //                             no `role=article`; the paragraphs of a post were read as the
 //                             bare page reads them.
-//   bili-comment-renderer,  — Bilibili's comments are nested OPEN shadow roots
-//   bili-comment-reply-       (`bili-comments` → `bili-comment-thread-renderer` →
-//   renderer                  `bili-comment-renderer` → `bili-rich-text` → `p#contents`);
-//                             avatar, name and date each sit in a shadow root of their
-//                             own, where no structural test can see them, so the two
-//                             elements that are one comment and one reply are named. The
-//                             thread renderer is NOT named: it holds a comment AND the
-//                             replies under it. This table is for shadow-DOM components
-//                             only and holds tag names, never class names.
+//   Nested shadow component — the document's byline survey cannot see inside a component.
+//                             A first shadow root can hold the entire document, while
+//                             nested components keep their text apart from one another.
 //   [itemtype$=Review],     — a customer review, where the page says so in schema.org's
 //   [itemprop~=review],       vocabulary: microdata or RDFa. Each review is one person's,
 //   [typeof~=Review]          however short; a shop's list of them is no conversation.
@@ -150,15 +144,23 @@
 // page is surveyed for bylines (two querySelectorAll) and for the markers of quoted mail (one
 // more) lazily, and every other answer is cached per element — for as long as the page's light
 // DOM stays as it was (ScopeSurvey), which a walker keeps from one scan to the next.
+import { query, queryAll, attr, hasAttr, matches, closest, domProperty, parentOf, composedParent } from "./element";
 import { INLINE_FALLBACK_TAGS, tagOf } from "./tags";
+import { registrableDomain } from "../publicSuffixes";
+import { soleParent, speaker } from "./siblings";
+import { shortRole } from "./text";
+import { structuredData } from "./structuredData";
 
 /** A customer review in schema.org's vocabulary: microdata (`itemtype` Review, UserReview,
  *  CriticReview …, or `itemprop="review"`) or RDFa (`typeof="Review"`). Never the page. */
 const REVIEW_SCOPE_SELECTOR =
   '[itemtype$="Review"]:not(html,body,main),[itemprop~="review"]:not(html,body,main),[typeof~="Review"]:not(html,body,main),[typeof~="schema:Review"]:not(html,body,main)';
 
+// Respect declared authors and microdata items even when adjacent boxes
+// have identical styling. A whole page is never an individual post.
 const DECLARED_SCOPE_SELECTOR =
-  'article,[role="article"],blockquote,figure,[role="link"],[role="list"] [role="listitem"]:not(li),[role="feed"] [aria-posinset],bili-comment-renderer,bili-comment-reply-renderer,' +
+  'article,[role="article"],[role="comment"],blockquote,figure,[role="link"],[role="list"] [role="listitem"]:not(li),[role="feed"] [aria-posinset],' +
+  `:is(${speaker},[itemscope]):not(html,body,main),` +
   REVIEW_SCOPE_SELECTOR;
 
 /** The element that holds a review's own text, where the markup says which (see REVIEW'S TEXT). */
@@ -283,10 +285,9 @@ function besideRunningText(node: Node | null): boolean {
 function inRunningText(el: Element): boolean {
   let cur = el;
   for (let hops = 0; hops <= SENTENCE_WRAPPER_HOPS; hops++) {
-    if (besideRunningText(cur.previousSibling) || besideRunningText(cur.nextSibling)) return true;
-    const parent = cur.parentElement;
-    if (!parent || parent.childElementCount !== 1) return false;
-    for (const n of parent.childNodes) if (isText(n) && (n.textContent ?? "").trim()) return false;
+    if (besideRunningText(domProperty(cur, "previousSibling")) || besideRunningText(domProperty(cur, "nextSibling"))) return true;
+    const parent = soleParent(cur);
+    if (!parent) return false;
     cur = parent; // the wrapper holds nothing else: look around the wrapper
   }
   return false;
@@ -303,11 +304,6 @@ function isAvatar(img: Element): boolean {
   return /avatar/i.test(img.getAttribute("class") ?? "") || /avatar/i.test(img.getAttribute("src") ?? "");
 }
 
-/** The registrable part of a host name, near enough: its last two labels. */
-function siteOf(host: string): string {
-  return host.split(".").slice(-2).join(".");
-}
-
 /**
  * WHO: a short link to a person ON THIS SITE that is not part of a sentence. The entries of
  * a Wikipedia bibliography link to web.archive.org copies of `…/author/…` and `…/people/…`
@@ -317,9 +313,16 @@ function siteOf(host: string): string {
 function isPersonLink(a: Element): boolean {
   const href = a.getAttribute("href") ?? "";
   if (!PERSON_HREF_RE.test(href)) return false;
-  const host = /^(?:https?:)?\/\/([^/?#:]+)/i.exec(href);
-  if (host && siteOf(host[1]!.toLowerCase()) !== siteOf(location.hostname)) return false;
-  return (a.textContent ?? "").trim().length <= MAX_NAME_CHARS;
+  if ((a.textContent ?? "").trim().length > MAX_NAME_CHARS) return false;
+  const page = a.ownerDocument.location;
+  try {
+    const link = new URL(href, a.baseURI);
+    return !!page && link.protocol === page.protocol &&
+      (link.hostname === page.hostname || registrableDomain(link.hostname) === registrableDomain(page.hostname));
+  } catch {
+    // Relative links also occur in documents without a resolvable base (about:blank).
+    return !page?.hostname && !/^(?:[a-z][\w+.-]*:|[/\\]{2})/i.test(href.trim());
+  }
 }
 
 /** Where a link goes, tracking parameters and fragments aside (LinkedIn's avatar and name
@@ -362,7 +365,7 @@ function picturedPlaces(doc: Document): Set<string> {
  */
 function isEvidence(el: Element, pictured: Set<string>): boolean {
   const tag = tagOf(el);
-  if (tag === "IMG") return isAvatar(el) || saysRating(el.getAttribute("alt"));
+  if (tag === "IMG") return isAvatar(el) || saysRating(attr(el, "alt"));
   // What it is comes first and is cheap; where it stands is asked of the few that qualify —
   // a Wikipedia article has some six thousand links with a `title`, none of them a moment.
   return isByKind(el, tag, pictured) && !inRunningText(el);
@@ -372,18 +375,18 @@ function isEvidence(el: Element, pictured: Set<string>): boolean {
 const RATING_CONTROL_SELECTOR = 'button,input,select,option,[role="button"],[role="radio"],[role="slider"],[role="option"],[role="tab"]';
 
 function isByKind(el: Element, tag: string, pictured: Set<string>): boolean {
-  if (tag === "TIME" || tag === "RELATIVE-TIME" || el.hasAttribute("datetime")) return true;
-  const title = el.getAttribute("title");
+  if (tag === "TIME" || tag === "RELATIVE-TIME" || hasAttr(el, "datetime")) return true;
+  const title = attr(el, "title");
   if (title && spellsOutMoment(title)) return true;
   // WHAT THEY THOUGHT: the stars a review was given (RATING_RE), in a label, a tooltip or the
   // <title> of the drawing — never a control that asks for a rating.
-  if ((tag === "TITLE" ? saysRating(el.textContent) : saysRating(el.getAttribute("aria-label")) || saysRating(title)) && !el.closest(RATING_CONTROL_SELECTOR)) return true;
+  if ((tag === "TITLE" ? saysRating(domProperty(el, "textContent")) : saysRating(attr(el, "aria-label")) || saysRating(title)) && !closest(el, RATING_CONTROL_SELECTOR)) return true;
   if (tag !== "A") return false;
   if (isPersonLink(el)) return true;
   if (pictured.size === 0) return false;
   const place = placeOf(el);
   if (place === null || !pictured.has(place)) return false;
-  const text = (el.textContent ?? "").trim();
+  const text = (domProperty(el, "textContent") ?? "").trim();
   return text !== "" && text.length <= MAX_CAPTION_CHARS;
 }
 
@@ -413,12 +416,12 @@ function contentChars(node: Node, limit: number): number {
     }
     if (at.nodeType !== Node.ELEMENT_NODE) continue;
     const el = at as Element;
-    if (el.matches(CONTROL_SELECTOR)) continue;
-    if (!el.querySelector(CONTROL_SELECTOR)) {
-      chars += (el.textContent ?? "").trim().length;
+    if (matches(el, CONTROL_SELECTOR)) continue;
+    if (!query(el, CONTROL_SELECTOR)) {
+      chars += (domProperty(el, "textContent") ?? "").trim().length;
       continue;
     }
-    for (let child = el.lastChild; child; child = child.previousSibling) stack.push(child);
+    for (let child = domProperty(el, "lastChild"); child; child = domProperty(child, "previousSibling")) stack.push(child);
   }
   return chars;
 }
@@ -427,7 +430,7 @@ function contentChars(node: Node, limit: number): number {
  *  than it matters. */
 function textBeside(byline: Element, within: Element, side: "previousSibling" | "nextSibling"): number {
   let chars = 0;
-  for (let cur: Node | null = byline; cur && cur !== within && chars <= EDGE_CHARS; cur = cur.parentNode) {
+  for (let cur: Node | null = byline; cur && cur !== within && chars <= EDGE_CHARS; cur = domProperty(cur, "parentNode")) {
     for (let sib = cur[side]; sib && chars <= EDGE_CHARS; sib = sib[side]) chars += contentChars(sib, EDGE_CHARS - chars);
   }
   return chars;
@@ -442,27 +445,21 @@ function textBeside(byline: Element, within: Element, side: "previousSibling" | 
  * section headings is an article, and is read as the page always read it.
  */
 function isSectioned(el: Element): boolean {
-  return el.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]').length > 1;
+  return queryAll(el, 'h1,h2,h3,h4,h5,h6,[role="heading"]').length > 1;
 }
 
 /** Page furniture: what stands around the content, whatever is listed inside it. */
 function isFurniture(el: Element): boolean {
   const tag = tagOf(el);
   if (tag === "ASIDE" || tag === "NAV" || tag === "HEADER" || tag === "FOOTER") return true;
-  const role = el.getAttribute("role");
+  const role = attr(el, "role");
   return role === "complementary" || role === "navigation" || role === "banner" || role === "contentinfo";
 }
 
 /** Never a post: the page, and what the page declares to be its one main column. */
 function isPageLevel(el: Element): boolean {
   const tag = tagOf(el);
-  return tag === "HTML" || tag === "BODY" || tag === "MAIN" || el.getAttribute("role") === "main";
-}
-
-function composedParent(el: Element): Element | null {
-  if (el.parentElement) return el.parentElement;
-  const root = el.getRootNode();
-  return root instanceof ShadowRoot ? root.host : null;
+  return tag === "HTML" || tag === "BODY" || tag === "MAIN" || attr(el, "role") === "main";
 }
 
 // ---- quoted history in a mail message ------------------------------------------------------
@@ -477,12 +474,6 @@ const ATTRIBUTION_CLASS_RE = new RegExp(`^${MAIL_PREFIX}(?:gmail_attr|moz-cite-p
 /** Outlook on the web's reply markers and the section Outlook for Mac wraps a quotation in
  *  (talon: QUOTE_IDS; planer: OUTLOOK_SPLITTER_QUOTE_IDS). */
 const QUOTE_ID_RE = new RegExp(`^${MAIL_PREFIX}(?:divRplyFwdMsg|appendonsend|OLK_SRC_BODY_SECTION)$`);
-/** Outlook's splitter, the box around the header block: a one-point top border in #E1E1E1
- *  (Outlook 2013 and later) or #B5C4DF (2007, 2010, Outlook for Mac), or Windows Mail's
- *  five-pixel padding over a rgb(229, 229, 229) border — talon's `cut_microsoft_quote`,
- *  spacing and case aside. A border set in points is Word's, not a web page's. */
-const SPLITTER_STYLE_RE =
-  /border-top\s*:\s*(?:solid\s+#(?:e1e1e1|b5c4df)\s+1(?:\.0)?pt|#b5c4df\s+1(?:\.0)?pt\s+solid)|padding-top\s*:\s*5px;\s*border-top-color\s*:\s*rgb\(229,\s*229,\s*229\)/i;
 const MAIL_MARKER_SELECTOR = [
   'div[class*="gmail_quote"]',
   'div[class*="yahoo_quoted"]',
@@ -492,17 +483,14 @@ const MAIL_MARKER_SELECTOR = [
   '[id*="appendonsend"]',
   '[id*="OLK_SRC_BODY_SECTION"]',
   'hr[data-marker="__DIVIDER__"]',
-  'div[style*="border-top" i]',
+  "br",
   "b",
   "strong",
 ].join(",");
-/** The labels of a header block that starts a forwarded or quoted message (talon's
- *  `cut_from_block` and RE_FROM_COLON_OR_DATE_COLON), set in bold by Outlook. */
-const HEADER_LABEL_RE = /^(From|Sent|Date|To|Cc|Subject)\s?:$/;
-/** A From line and at least two of the others make a header block. */
+const HEADER_FIELD = /^(\p{L}[\p{L}\p{M} .'-]*)[:：]\s*(\S.*)$/su;
+const HEADER_NAMES = new Set(["from", "sent", "date", "to", "cc", "subject"]);
+/** A sender and at least two more fields. */
 const MIN_HEADER_LABELS = 3;
-/** How many sibling blocks after the From line may carry the rest of the block (Apple Mail
- *  sets each line in a <div> of its own). */
 const MAX_HEADER_LINES = 6;
 /** Longer than this, the block holding a bold "From:" is somebody's text, not a header. */
 const MAX_HEADER_CHARS = 1000;
@@ -518,7 +506,7 @@ interface MailHistory {
 
 /** Short enough to be a header block and nothing more. */
 function isShort(el: Element): boolean {
-  return (el.textContent ?? "").length <= MAX_HEADER_CHARS;
+  return (domProperty(el, "textContent") ?? "").length <= MAX_HEADER_CHARS;
 }
 
 /** Up through wrappers that hold nothing but this (Outlook: `<div><div style="border-top:…">`,
@@ -527,71 +515,94 @@ function isShort(el: Element): boolean {
 function wholeWrapper(el: Element): Element {
   let at = el;
   for (let hops = 0; hops < 2; hops++) {
-    const parent = at.parentElement;
-    if (!parent || parent.childElementCount !== 1 || isPageLevel(parent) || parent.matches(DECLARED_SCOPE_SELECTOR)) break;
-    let alone = true;
-    for (const n of parent.childNodes) if (isText(n) && (n.textContent ?? "").trim()) alone = false;
-    if (!alone) break;
+    const parent = soleParent(at);
+    if (!parent || isPageLevel(parent) || matches(parent, DECLARED_SCOPE_SELECTOR)) break;
     at = parent;
   }
   return at;
 }
 
-/** The header lines that begin at the block holding a bold "From:" — the block itself and
- *  the sibling blocks after it that open with a bold label — or null when they do not add up
- *  to a header (an article that sets "From:" in bold in a sentence of its own). */
-function headerBlock(from: Element): Element[] | null {
-  let block: Element | null = from.parentElement;
-  while (block && INLINE_FALLBACK_TAGS.has(tagOf(block))) block = block.parentElement;
-  if (!block || isPageLevel(block) || !isShort(block)) return null;
-  const labels = new Set<string>();
-  const labelsIn = (el: Element): void => {
-    for (const b of el.querySelectorAll("b,strong")) {
-      const m = HEADER_LABEL_RE.exec((b.textContent ?? "").trim());
-      if (m) labels.add(m[1]!);
-    }
-  };
-  labelsIn(block);
-  const lines = [block];
-  for (let next = block.nextElementSibling; next && lines.length <= MAX_HEADER_LINES; next = next.nextElementSibling) {
-    const first = next.querySelector("b,strong");
-    const label = first && HEADER_LABEL_RE.exec((first.textContent ?? "").trim());
-    if (!label || !(next.textContent ?? "").trim().startsWith((first.textContent ?? "").trim())) break;
-    labels.add(label[1]!);
-    lines.push(next);
+/** Read a compact block of labelled lines without forcing layout. A border
+ * colour says nothing about the text. A sender address works across languages. */
+function headerBlock(block: Element): Element[] | null {
+  const text = domProperty(block, "textContent") ?? "";
+  if (text.length > MAX_HEADER_CHARS || !HEADER_FIELD.test(text.trimStart())) return null;
+  const breaks = queryAll(block, "br");
+  if (breaks.length > MAX_HEADER_LINES || query(block, "article,p,div,section,li,blockquote,pre")) return null;
+
+  const rows: string[] = [];
+  const range = domProperty(block, "ownerDocument").createRange();
+  for (let i = 0; i <= breaks.length; i++) {
+    const br = breaks[i];
+    range.selectNodeContents(block);
+    if (i > 0) range.setStartAfter(breaks[i - 1]!);
+    if (br) range.setEndBefore(br);
+    const row = range.toString().trim();
+    if (row) rows.push(row);
   }
-  return labels.has("From") && labels.size >= MIN_HEADER_LABELS ? lines : null;
+
+  // Some clients place each label and its value in a sibling block.
+  const lines = [block];
+  if (rows.length === 1) {
+    for (let next = domProperty(block, "nextElementSibling"); next && lines.length < MAX_HEADER_LINES; next = domProperty(next, "nextElementSibling")) {
+      const first = query(next, "b,strong");
+      const label = first?.textContent?.trim() ?? "";
+      const key = label.replace(/\s*[:：]$/, "").toLowerCase();
+      if (key === "from" || !HEADER_NAMES.has(key)) break;
+      const row = (domProperty(next, "textContent") ?? "").trim();
+      if (!row.startsWith(label) || row.length > MAX_HEADER_CHARS) break;
+      rows.push(row);
+      lines.push(next);
+    }
+  }
+  const labels = new Set<string>();
+  for (const row of rows) {
+    const field = HEADER_FIELD.exec(row);
+    if (!field || shortRole(field[2]!) === "prose") return null;
+    labels.add(field[1]!.trim().toLowerCase());
+  }
+  const known = [...labels].filter(key => HEADER_NAMES.has(key)).length;
+  if (labels.has("from") && known >= MIN_HEADER_LABELS) return lines;
+  if (labels.size >= MIN_HEADER_LABELS) {
+    const addressed = (row: string) => /[^\s@<>]@[^\s@<>]/u.test(row);
+    if (addressed(rows[0]!) && rows.slice(1).some(row => addressed(row) || spellsOutMoment(row))) return lines;
+  }
+  // Short headers also occur inside an explicitly marked quotation.
+  const parent = parentOf(block);
+  return parent && labels.has("from") && known >= 2 && QUOTE_ID_RE.test(attr(parent, "id") ?? "") ? lines : null;
 }
 
 function surveyMail(doc: Document): MailHistory {
   const starts = new Set<Element>();
   const headers = new Set<Element>();
-  const tokens = (el: Element): string[] => (el.getAttribute("class") ?? "").split(/\s+/);
+  const seen = new Set<Element>();
+  const tokens = (el: Element): string[] => (attr(el, "class") ?? "").split(/\s+/);
   for (const el of doc.querySelectorAll(MAIL_MARKER_SELECTOR)) {
     const tag = tagOf(el);
-    if (tag === "B" || tag === "STRONG") {
-      if (!/^From\s?:$/.test((el.textContent ?? "").trim())) continue;
-      const lines = headerBlock(el);
+    if (tag === "BR" || tag === "B" || tag === "STRONG") {
+      if (tag !== "BR" && !/^From\s?:$/i.test(el.textContent?.trim() ?? "")) continue;
+      let block = parentOf(el);
+      while (block && INLINE_FALLBACK_TAGS.has(tagOf(block))) block = parentOf(block);
+      if (!block || isPageLevel(block) || seen.has(block)) continue;
+      seen.add(block);
+      const lines = headerBlock(block);
       if (!lines) continue;
       for (const line of lines) headers.add(line);
       starts.add(wholeWrapper(lines[0]!));
     } else if (tag === "HR") {
       starts.add(el);
-    } else if (QUOTE_ID_RE.test(el.id)) {
+    } else if (QUOTE_ID_RE.test(attr(el, "id") ?? "")) {
       starts.add(el);
-      if (/divRplyFwdMsg$/.test(el.id) && isShort(el)) headers.add(el);
+      if (/divRplyFwdMsg$/.test(attr(el, "id") ?? "") && isShort(el)) headers.add(el);
     } else if (tokens(el).some((t) => ATTRIBUTION_CLASS_RE.test(t))) {
       headers.add(el);
     } else if (tag === "DIV" && tokens(el).some((t) => QUOTE_BOX_RE.test(t))) {
       starts.add(el);
-    } else if (tag === "DIV" && SPLITTER_STYLE_RE.test(el.getAttribute("style") ?? "")) {
-      if (isShort(el)) headers.add(el);
-      starts.add(wholeWrapper(el));
     }
   }
   const byParent = new Map<Element, Element[]>();
   for (const start of starts) {
-    const parent = start.parentElement;
+    const parent = parentOf(start);
     if (!parent) continue;
     const list = byParent.get(parent);
     if (list) list.push(start);
@@ -624,50 +635,6 @@ function wordsOnly(s: string): string {
  *  many characters at each end. */
 const MIN_FOUND_CHARS = 24;
 const PROBE_CHARS = 32;
-/** How deep JSON-LD is searched for Review objects, and how many texts are looked for. */
-const MAX_LD_DEPTH = 12;
-const MAX_LD_REVIEWS = 200;
-
-/** The text of every Review in the page's JSON-LD: its `reviewBody`, else its `description`
- *  (Yelp's LocalBusiness lists its reviews that way). */
-function jsonLdReviewTexts(doc: Document): string[] {
-  const out: string[] = [];
-  const visit = (x: unknown, depth: number): void => {
-    if (depth > MAX_LD_DEPTH || out.length >= MAX_LD_REVIEWS || x === null || typeof x !== "object") return;
-    if (Array.isArray(x)) {
-      for (const item of x) visit(item, depth + 1);
-      return;
-    }
-    const o = x as Record<string, unknown>;
-    const type = o["@type"];
-    const types = Array.isArray(type) ? type : [type];
-    if (types.some((t) => typeof t === "string" && /Review$/.test(t))) {
-      const text = typeof o.reviewBody === "string" ? o.reviewBody : typeof o.description === "string" ? o.description : null;
-      if (text) out.push(text);
-    }
-    for (const value of Object.values(o)) visit(value, depth + 1);
-  };
-  for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
-    const source = script.textContent ?? "";
-    const known = ldTexts.get(script);
-    if (known && known.source === source) {
-      out.push(...known.texts);
-      continue;
-    }
-    const before = out.length;
-    try {
-      visit(JSON.parse(source), 0);
-    } catch {
-      // A page's broken JSON-LD says nothing.
-    }
-    ldTexts.set(script, { source, texts: out.slice(before) });
-  }
-  return out;
-}
-
-/** Each JSON-LD script's review texts, parsed once for as long as it says the same: every
- *  scan asks, and a product page re-scans as its parts load. */
-const ldTexts = new WeakMap<Element, { source: string; texts: string[] }>();
 
 /** Where each review text was found last, by its opening and closing words: looked for again
  *  only when that element has left the page or no longer holds it. Weak, so a feed that
@@ -688,8 +655,8 @@ function locateTexts(doc: Document, texts: string[]): Element[] {
   for (let i = wanted.length - 1; i >= 0; i--) {
     const w = wanted[i]!;
     const el = locatedTexts.get(keyOf(w))?.deref();
-    if (!el || !el.isConnected || el.ownerDocument !== doc) continue;
-    const text = wordsOnly(el.textContent ?? "");
+    if (!el || !el.isConnected || domProperty(el, "ownerDocument") !== doc) continue;
+    const text = wordsOnly(domProperty(el, "textContent") ?? "");
     if (!text.includes(w.head) || !text.includes(w.tail)) continue;
     found.push(el);
     wanted.splice(i, 1);
@@ -697,15 +664,15 @@ function locateTexts(doc: Document, texts: string[]): Element[] {
   if (locatedTexts.size > MAX_LOCATED) locatedTexts.clear();
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node && wanted.length > 0; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (!parent || parent.closest("script,style,noscript,template")) continue;
+    const parent = parentOf(node);
+    if (!parent || closest(parent, "script,style,noscript,template")) continue;
     const words = wordsOnly(node.textContent ?? "");
     if (words.length < MIN_FOUND_CHARS / 2) continue;
     const at = wanted.findIndex((w) => words.includes(w.head.slice(0, Math.min(w.head.length, words.length))) || w.head.startsWith(words));
     if (at < 0) continue;
     const w = wanted[at]!;
-    for (let el: Element | null = parent; el && el !== doc.body; el = el.parentElement) {
-      const text = wordsOnly(el.textContent ?? "");
+    for (let el: Element | null = parent; el && el !== doc.body; el = parentOf(el)) {
+      const text = wordsOnly(domProperty(el, "textContent") ?? "");
       if (text.length > 2 * w.length + 400) break; // past the review: the list it stands in
       if (text.includes(w.tail)) {
         found.push(el);
@@ -729,17 +696,18 @@ function wordCount(s: string): number {
 /** The reviews whose text the page declares, and what of their cards is not that text. */
 function surveyReviews(doc: Document): Reviews {
   const bodies = new Set<Element>(doc.querySelectorAll(REVIEW_BODY_SELECTOR));
-  if (doc.querySelector('script[type="application/ld+json"]')) for (const el of locateTexts(doc, jsonLdReviewTexts(doc))) bodies.add(el);
+  for (const el of locateTexts(doc, structuredData(doc).reviews)) bodies.add(el);
   if (bodies.size === 0) return NO_REVIEWS;
   const reviews: Reviews = { cards: new Set(), path: new Set(), bodies: new Set() };
   const holdsAnother = (box: Element, own: Element): boolean => {
-    for (const other of bodies) if (other !== own && box.contains(other)) return true;
+    for (const other of bodies) if (other !== own && Node.prototype.contains.call(box, other)) return true;
     return false;
   };
   for (const body of bodies) {
     // A body inside another one (a quotation with its own markup) is that review's text.
-    if ([...bodies].some((other) => other !== body && other.contains(body))) continue;
-    let card: Element | null = body.parentElement?.closest(REVIEW_SCOPE_SELECTOR) ?? null;
+    if ([...bodies].some((other) => other !== body && Node.prototype.contains.call(other, body))) continue;
+    const parent = parentOf(body);
+    let card = parent && closest(parent, REVIEW_SCOPE_SELECTOR);
     if (card && holdsAnother(card, body)) continue; // one card, two texts: say nothing
     if (!card) {
       // Known by its body alone: the largest box that holds no other review's text, and no
@@ -750,18 +718,16 @@ function surveyReviews(doc: Document): Reviews {
       if (bodies.size < 2) continue;
       const own = wordCount(body.textContent ?? "");
       let box = body;
-      while (
-        box.parentElement &&
-        !isPageLevel(box.parentElement) &&
-        !holdsAnother(box.parentElement, body) &&
-        wordCount(box.parentElement.textContent ?? "") - own <= CARD_EXTRA_WORDS
-      ) box = box.parentElement;
+      for (let next = parentOf(box); next && !isPageLevel(next) && !holdsAnother(next, body); next = parentOf(box)) {
+        if (wordCount(domProperty(next, "textContent") ?? "") - own > CARD_EXTRA_WORDS) break;
+        box = next;
+      }
       if (box === body || isPageLevel(box)) continue;
       card = box;
       reviews.cards.add(card);
     }
     reviews.bodies.add(body);
-    for (let at = body.parentElement; at; at = at.parentElement) {
+    for (let at = parentOf(body); at; at = parentOf(at)) {
       reviews.path.add(at);
       if (at === card) break;
     }
@@ -787,13 +753,13 @@ const QUOTATION = "blockquote,q";
 
 /** An element with text of its own, beside its children. */
 function ownText(el: Element): boolean {
-  for (let n = el.firstChild; n; n = n.nextSibling) if (n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "") return true;
+  for (let n = domProperty(el, "firstChild"); n; n = domProperty(n, "nextSibling")) if (n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "") return true;
   return false;
 }
 
 /** A card's shape: its tag and leading class token, as `shapeOf` compares posts. */
 function cardShape(el: Element): string {
-  return `${el.localName}.${(el.getAttribute("class") ?? "").trim().split(/\s+/, 1)[0]}`;
+  return `${el.localName}.${(attr(el, "class") ?? "").trim().split(/\s+/, 1)[0]}`;
 }
 
 /** The box that holds `post` among several cards OF ITS OWN SHAPE, and the card it stands in,
@@ -801,12 +767,12 @@ function cardShape(el: Element): string {
 function listOf(post: Element): { list: Element; card: Element } | null {
   let card = post;
   for (let up = 0; up < LIST_LEVELS; up++) {
-    const parent = card.parentElement;
+    const parent = parentOf(card);
     if (!parent || isPageLevel(parent)) return null;
-    if (parent.childElementCount >= SHARED_MIN) {
+    if (domProperty(parent, "childElementCount") >= SHARED_MIN) {
       const shape = cardShape(card);
       let alike = 0;
-      for (const child of parent.children) if (cardShape(child) === shape && ++alike >= SHARED_MIN) return { list: parent, card };
+      for (const child of domProperty(parent, "children")) if (cardShape(child) === shape && ++alike >= SHARED_MIN) return { list: parent, card };
     }
     card = parent;
   }
@@ -823,9 +789,12 @@ function textsSharedIn(list: Element, shape: string): Set<string> {
   let byShape = listTexts.get(list);
   if (!byShape) listTexts.set(list, (byShape = new Map()));
   const known = byShape.get(shape);
-  if (known && known.count === list.childElementCount && known.first === list.firstElementChild && known.last === list.lastElementChild) return known.texts;
+  const count = domProperty(list, "childElementCount");
+  const first = domProperty(list, "firstElementChild");
+  const last = domProperty(list, "lastElementChild");
+  if (known && known.count === count && known.first === first && known.last === last) return known.texts;
   const texts = countSharedIn(list, shape);
-  byShape.set(shape, { count: list.childElementCount, first: list.firstElementChild, last: list.lastElementChild, texts });
+  byShape.set(shape, { count, first, last, texts });
   return texts;
 }
 
@@ -835,10 +804,10 @@ function countSharedIn(list: Element, shape: string): Set<string> {
   for (const card of [...list.children].filter((c) => cardShape(c) === shape).slice(0, MAX_LIST_CARDS)) {
     const seen = new Set<string>();
     let blocks = 0;
-    for (const el of card.querySelectorAll("*")) {
+    for (const el of queryAll(card, "*")) {
       if (++blocks > MAX_CARD_BLOCKS) break;
-      if (!ownText(el) || el.closest(QUOTATION)) continue;
-      const text = wordsOnly(el.textContent ?? "");
+      if (!ownText(el) || closest(el, QUOTATION)) continue;
+      const text = wordsOnly(domProperty(el, "textContent") ?? "");
       if (text.length >= SHARED_MIN_CHARS) seen.add(text);
     }
     if (seen.size === 0) continue;
@@ -901,33 +870,34 @@ const MAX_KEPT_RECORDS = 2000;
 /** A survey of the document kept from one scan to the next, and told what changed in
  *  between. Nothing is looked at, nor any observer made, before the first scan asks. */
 export function liveScopeSurvey(docOf: () => Document = () => document): () => ScopeSurvey {
-  let survey: KeptSurvey | null = null;
-  let pending: MutationRecord[] = [];
-  let flooded = false;
+  // A single record can own an entire detached page through removedNodes.
+  // Cache the survey and its changes together, so GC can always free both
+  // between walks, even on a page that never needs another walk.
+  let kept: WeakRef<{ survey: KeptSurvey; pending: MutationRecord[] }> | undefined;
   let watch: MutationObserver | null = null;
   // Records come in through the callback between tasks, and through takeRecords() when a scan
   // follows changes made in the same task (a walk's own cuts); the limit holds for both.
   const note = (records: MutationRecord[]): void => {
-    if (flooded) return;
-    for (const r of records) pending.push(r);
-    if (pending.length > MAX_KEPT_RECORDS) {
-      flooded = true;
-      pending = [];
-      watch!.disconnect();
+    const cache = kept?.deref();
+    if (!cache || cache.pending.length + records.length > MAX_KEPT_RECORDS) {
+      kept = undefined;
+      watch?.disconnect();
+      return;
     }
+    for (const r of records) cache.pending.push(r);
   };
   return () => {
-    const doc = docOf();
     watch ??= new MutationObserver(note);
     note(watch.takeRecords());
-    if (survey && !flooded && (pending.length === 0 || survey.changed(pending))) {
-      pending = [];
-      return survey;
+    const cache = kept?.deref();
+    if (cache && (cache.pending.length === 0 || cache.survey.changed(cache.pending))) {
+      cache.pending.length = 0;
+      return cache.survey;
     }
-    pending = [];
-    flooded = false;
     watch.disconnect();
-    survey = createSurvey(doc);
+    const doc = docOf();
+    const survey = createSurvey(doc);
+    kept = new WeakRef({ survey, pending: [] });
     watch.observe(doc, { subtree: true, childList: true, characterData: true, attributes: true });
     return survey;
   };
@@ -977,7 +947,7 @@ function createSurvey(doc: Document): KeptSurvey {
   const picturedNow = (): Set<string> => (pictured ??= picturedPlaces(doc));
 
   function isCandidate(el: Element): boolean {
-    return el.matches(EVIDENCE_CANDIDATES) && isEvidence(el, picturedNow());
+    return matches(el, EVIDENCE_CANDIDATES) && isEvidence(el, picturedNow());
   }
 
   /** The first evidence at or below `el`, in document order; null where there is none, and for
@@ -986,7 +956,7 @@ function createSurvey(doc: Document): KeptSurvey {
   function bylineOf(el: Element): Element | null {
     const known = firstEvidence.get(el);
     if (known !== undefined) return known;
-    if (el.getRootNode() !== doc) {
+    if (Node.prototype.getRootNode.call(el) !== doc) {
       firstEvidence.set(el, null);
       return null;
     }
@@ -1003,7 +973,7 @@ function createSurvey(doc: Document): KeptSurvey {
           break;
         }
         open.push(node);
-        const child = node.firstElementChild;
+        const child = domProperty(node, "firstElementChild");
         if (child) { node = child; continue; }
       }
       // Nothing at or below `node`: on to the next element after it, closing what is done.
@@ -1013,9 +983,9 @@ function createSurvey(doc: Document): KeptSurvey {
           firstEvidence.set(node, null);
         }
         if (node === el) break search;
-        const next = node.nextElementSibling;
+        const next = domProperty(node, "nextElementSibling");
         if (next) { node = next; continue search; }
-        node = node.parentElement!;
+        node = parentOf(node)!;
       }
     }
     for (const at of open) firstEvidence.set(at, found);
@@ -1025,7 +995,7 @@ function createSurvey(doc: Document): KeptSurvey {
   /** The quoted history `el` stands in at its own level: the last marker among its siblings
    *  at or before it. */
   function historyAt(el: Element): Element | null {
-    const parent = el.parentElement;
+    const parent = parentOf(el);
     const starts = parent && (mail ??= surveyMail(doc)).byParent.get(parent);
     if (!starts) return null;
     let found: Element | null = null;
@@ -1042,8 +1012,11 @@ function createSurvey(doc: Document): KeptSurvey {
     let shape = shapes.get(el);
     if (shape === undefined) {
       shape = byline.localName;
-      for (let cur = byline; cur !== el && cur.parentElement; cur = cur.parentElement) shape = `${cur.parentElement.localName}>${shape}`;
-      shape = `${(el.getAttribute("class") ?? "").trim().split(/\s+/, 1)[0]}|${shape}`;
+      for (let cur: Element | null = byline; cur && cur !== el; ) {
+        cur = parentOf(cur);
+        if (cur) shape = `${cur.localName}>${shape}`;
+      }
+      shape = `${(attr(el, "class") ?? "").trim().split(/\s+/, 1)[0]}|${shape}`;
       shapes.set(el, shape);
     }
     return shape;
@@ -1060,7 +1033,7 @@ function createSurvey(doc: Document): KeptSurvey {
     if (known === undefined) {
       known = true;
       // (A piece of evidence is its own first byline: nothing lies between it and itself.)
-      for (let cur = byline === el ? null : byline.parentElement; known && cur && cur !== el; cur = cur.parentElement) known = !severalAlike(cur);
+      for (let cur = byline === el ? null : parentOf(byline); known && cur && cur !== el; cur = parentOf(cur)) known = !severalAlike(cur);
       own.set(el, known);
     }
     return known;
@@ -1072,7 +1045,7 @@ function createSurvey(doc: Document): KeptSurvey {
     let counts = census.get(parent);
     if (!counts) {
       counts = new Map();
-      for (const child of parent.children) {
+      for (const child of domProperty(parent, "children")) {
         const byline = bylineOf(child);
         if (!byline || !ownByline(child, byline)) continue;
         const theirs = shapeOf(child, byline);
@@ -1099,7 +1072,7 @@ function createSurvey(doc: Document): KeptSurvey {
   }
 
   function severalBelow(el: Element, levels: number): boolean {
-    for (const child of el.children) {
+    for (const child of domProperty(el, "children")) {
       if (severalAlike(child)) return true;
       if (levels > 1 && !isFurniture(child) && severalBelow(child, levels - 1)) return true;
     }
@@ -1109,13 +1082,13 @@ function createSurvey(doc: Document): KeptSurvey {
   /** A thread FOLLOWS `el` among its siblings. Asked by every wrapper inside every comment of
    *  a long thread, so it is answered once per parent, from the last child backwards. */
   function threadFollows(el: Element): boolean {
-    const parent = el.parentElement;
+    const parent = parentOf(el);
     if (!parent) return false;
     let before = followed.get(parent);
     if (!before) {
       before = new Set();
       let seen = false;
-      for (let child = parent.lastElementChild; child; child = child.previousElementSibling) {
+      for (let child = domProperty(parent, "lastElementChild"); child; child = domProperty(child, "previousElementSibling")) {
         if (seen) before.add(child);
         else seen = holdsThread(child);
       }
@@ -1136,7 +1109,7 @@ function createSurvey(doc: Document): KeptSurvey {
   function severalAlike(el: Element): boolean {
     let known = several.get(el);
     if (known === undefined) {
-      const parent = el.parentElement;
+      const parent = parentOf(el);
       // The page itself first: it is never one of several, and its byline is a search of the whole page.
       const byline = parent && !isPageLevel(el) ? bylineOf(el) : null;
       known =
@@ -1159,7 +1132,7 @@ function createSurvey(doc: Document): KeptSurvey {
   }
 
   function decide(el: Element): boolean {
-    const parent = el.parentElement;
+    const parent = parentOf(el);
     if (!parent || isPageLevel(el)) return false;
     const byline = bylineOf(el);
     if (!byline || !ownByline(el, byline)) return false;
@@ -1187,8 +1160,8 @@ function createSurvey(doc: Document): KeptSurvey {
   /** A lone reply: shaped like an element around it that is one of several like it. */
   function likeAPostAround(el: Element, byline: Element): boolean {
     const shape = shapeOf(el, byline);
-    let above = el.parentElement;
-    for (let hops = 0; above && hops < MAX_NEST_HOPS && !isPageLevel(above); hops++, above = above.parentElement) {
+    let above = parentOf(el);
+    for (let hops = 0; above && hops < MAX_NEST_HOPS && !isPageLevel(above); hops++, above = parentOf(above)) {
       if (above.localName !== el.localName) continue; // the tag leads every shape: a <td> is never shaped like a <tr>
       const theirs = bylineOf(above);
       if (theirs && shapeOf(above, theirs) === shape && severalAlike(above)) return true;
@@ -1210,7 +1183,7 @@ function createSurvey(doc: Document): KeptSurvey {
     const counts = new Map<Element, number>();
     const elementsIn = (el: Element): number => {
       let n = counts.get(el);
-      if (n === undefined) counts.set(el, (n = el.childElementCount));
+      if (n === undefined) counts.set(el, (n = domProperty(el, "childElementCount")));
       return n;
     };
     for (const r of records) {
@@ -1218,7 +1191,7 @@ function createSurvey(doc: Document): KeptSurvey {
       if (r.type === "attributes") {
         whole.add(target as Element);
       } else if (r.type === "characterData") {
-        const parent = target.parentElement;
+        const parent = parentOf(target);
         if (!parent) continue;
         within.add(parent);
         neighbour(target.previousSibling);
@@ -1226,7 +1199,7 @@ function createSurvey(doc: Document): KeptSurvey {
         // The text beside a wrapper that holds one element alone is read (inRunningText).
         if (elementsIn(parent) === 1) whole.add(parent);
       } else {
-        if (target.nodeType !== Node.ELEMENT_NODE) return false; // the document's own children
+        if (domProperty(target, "nodeType") !== Node.ELEMENT_NODE) return false; // the document's own children
         const parent = target as Element;
         within.add(parent);
         neighbour(r.previousSibling);
@@ -1250,15 +1223,15 @@ function createSurvey(doc: Document): KeptSurvey {
     for (const el of whole) {
       within.add(el);
       forget(el);
-      for (const below of el.querySelectorAll("*")) forget(below);
+      for (const below of queryAll(el, "*")) forget(below);
     }
     const done = new Set<Element>();
     for (const el of within) {
-      for (let at: Element | null = el; at && !done.has(at); at = at.parentElement) {
+      for (let at: Element | null = el; at && !done.has(at); at = parentOf(at)) {
         done.add(at);
         forget(at);
         // Its census may have changed, and with it which of its children are one of several.
-        for (const child of at.children) several.delete(child);
+        for (const child of domProperty(at, "children")) several.delete(child);
       }
     }
     posts = new WeakMap();
@@ -1282,6 +1255,7 @@ function createSurvey(doc: Document): KeptSurvey {
  *  an element stands in is answered once per scan: the way up to it can cross shadow roots. */
 export function createScopes(doc: Document = document, page: ScopeSurvey = surveyScopes(doc)): Scopes {
   const nearest = new Map<Element, Element | null>();
+  const components = new Set<Element>();
 
   /**
    * THE LIST'S OWN WORDS. A sentence every card of a list repeats is the site's, not the
@@ -1296,13 +1270,13 @@ export function createScopes(doc: Document = document, page: ScopeSurvey = surve
    * its texts are counted once while its cards stay.
    */
   function sharedByTheList(el: Element): boolean {
-    if (!ownText(el) || /^H[1-6]$/.test(tagOf(el)) || el.getAttribute("role") === "heading" || el.closest(QUOTATION)) return false;
+    if (!ownText(el) || /^H[1-6]$/.test(tagOf(el)) || attr(el, "role") === "heading" || closest(el, QUOTATION)) return false;
     const scope = api.of(el);
     if (!scope || scope === el) return false;
     const found = listOf(scope);
     if (!found) return false;
     const texts = textsSharedIn(found.list, cardShape(found.card));
-    return texts.size > 0 && texts.has(wordsOnly(el.textContent ?? ""));
+    return texts.size > 0 && texts.has(wordsOnly(domProperty(el, "textContent") ?? ""));
   }
 
   const api: Scopes = {
@@ -1316,7 +1290,7 @@ export function createScopes(doc: Document = document, page: ScopeSurvey = surve
           break;
         }
         path.push(cur);
-        if (cur.matches(DECLARED_SCOPE_SELECTOR) || page.reviews().cards.has(cur) || page.isPost(cur)) {
+        if (matches(cur, DECLARED_SCOPE_SELECTOR) || page.reviews().cards.has(cur) || page.isPost(cur)) {
           scope = cur;
           break;
         }
@@ -1325,13 +1299,19 @@ export function createScopes(doc: Document = document, page: ScopeSurvey = surve
           scope = history;
           break;
         }
+        const tree = domProperty(cur, "parentNode");
+        if (tree instanceof ShadowRoot && Node.prototype.getRootNode.call(tree.host) instanceof ShadowRoot) {
+          scope = tree.host;
+          components.add(scope);
+          break;
+        }
       }
       for (const seen of path) nearest.set(seen, scope);
       return scope;
     },
 
     recognised(scope: Element | null): boolean {
-      return scope !== null && !scope.matches(DECLARED_SCOPE_SELECTOR) && !page.reviews().cards.has(scope) && !page.mail().starts.has(scope);
+      return scope !== null && !components.has(scope) && !matches(scope, DECLARED_SCOPE_SELECTOR) && !page.reviews().cards.has(scope) && !page.mail().starts.has(scope);
     },
 
     oneBody(a: Element, b: Element, scope: Element): boolean {
@@ -1348,10 +1328,10 @@ export function createScopes(doc: Document = document, page: ScopeSurvey = surve
     },
 
     holds(outer: Element, inner: Element): boolean {
-      if (outer.contains(inner)) return true;
+      if (Node.prototype.contains.call(outer, inner)) return true;
       if (!page.mail().starts.has(outer)) return false;
-      for (let cur: Element | null = inner; cur; cur = cur.parentElement) {
-        if (cur.parentElement === outer.parentElement) return (outer.compareDocumentPosition(cur) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      for (let cur: Element | null = inner; cur; cur = parentOf(cur)) {
+        if (parentOf(cur) === parentOf(outer)) return (outer.compareDocumentPosition(cur) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
       }
       return false;
     },
@@ -1362,7 +1342,7 @@ export function createScopes(doc: Document = document, page: ScopeSurvey = surve
 
     furniture(node: Node): boolean {
       const r = page.reviews();
-      const parent = node.parentElement;
+      const parent = parentOf(node);
       // A text standing directly in a box between the card and its body is outside the body;
       // so is an element, unless it is the body or leads down to it.
       if (parent && r.path.has(parent)) return node.nodeType === Node.TEXT_NODE || (!r.path.has(node as Element) && !r.bodies.has(node as Element));

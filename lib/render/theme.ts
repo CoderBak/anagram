@@ -10,6 +10,7 @@
 // rgb()/color(srgb) matcher this replaces read those as "unpainted" and picked the
 // wrong palette. Luminance is WCAG relative luminance (linear light), not a
 // gamma-encoded average.
+import { domProperty, composedParent } from "../dom/element";
 import {
   useMode,
   modeRgb,
@@ -63,9 +64,7 @@ function over(tint: Rgb, base: Rgb): Rgb {
 
 /** A slotted passage sees the slot's surface. A shadow tree can be transparent too. */
 export function themeParent(node: Element): Element | null {
-  const parent = node.assignedSlot ?? node.parentElement;
-  if (parent) return parent;
-  return typeof ShadowRoot !== "undefined" && node.parentNode instanceof ShadowRoot ? node.parentNode.host : null;
+  return domProperty(node, "assignedSlot") ?? composedParent(node);
 }
 
 /** Share computed styles only within one read pass. The next pass may see a new theme. */
@@ -115,21 +114,31 @@ export function watchPageTheme(refresh: (roots?: ReadonlySet<Element>) => void) 
   const controller = new AbortController();
   const { signal } = controller;
   let frame = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let global = false;
   const pending = new Set<Element>();
-  const changed = (root?: Element) => {
+  function paint() {
+    clearTimeout(timer);
+    timer = undefined;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      refresh(global ? undefined : pending);
+      pending.clear();
+      global = false;
+    });
+  }
+  const changed = (root?: Element, batch = false) => {
     // Background tabs can wait indefinitely for an animation frame. Never
     // retain an unbounded number of detached subtrees while waiting.
     if (!root || root === document.documentElement || root === document.body || document.hidden || pending.size >= 64) {
       global = true;
       pending.clear();
     } else if (!global) pending.add(root);
-    if (!frame) frame = requestAnimationFrame(() => {
-      frame = 0;
-      refresh(global ? undefined : pending);
-      pending.clear();
-      global = false;
-    });
+    if (frame) return;
+    // A site can update an attribute for every scroll event. Check those in
+    // batches, while explicit paint and transition events still get a frame.
+    if (batch) timer ??= setTimeout(paint, 250);
+    else paint();
   };
   const schedule = () => changed();
   const observer = new MutationObserver(records => {
@@ -142,8 +151,7 @@ export function watchPageTheme(refresh: (roots?: ReadonlySet<Element>) => void) 
         break;
       }
       if (target === document.documentElement || target === document.body) {
-        // Sites frequently use data-* for metrics such as scroll position.
-        if (record.attributeName && /^(class|id|style|bgcolor)$|theme|scheme|color|dark|light|night|mode|appearance|palette/i.test(record.attributeName)) schedule();
+        changed(undefined, record.attributeName !== "class" && record.attributeName !== "style");
         continue;
       }
       if (target instanceof HTMLStyleElement || target.parentElement instanceof HTMLStyleElement ||
@@ -166,13 +174,22 @@ export function watchPageTheme(refresh: (roots?: ReadonlySet<Element>) => void) 
   observePage();
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", schedule, { signal });
   window.addEventListener("pageshow", schedule, { signal });
+  const batch = () => changed(undefined, true);
+  window.addEventListener("resize", batch, { signal });
+  window.addEventListener("focus", batch, { signal });
   const loaded = (e: Event) => {
     if (e.target instanceof HTMLLinkElement && e.target.relList.contains("stylesheet")) {
       changed(e.currentTarget instanceof ShadowRoot ? e.currentTarget.host : undefined);
     }
   };
   const paintFinished = (e: Event) => {
-    if (e instanceof TransitionEvent && e.propertyName !== "background-color" && !e.propertyName.startsWith("--")) return;
+    // A delayed reveal can still be invisible at the time of the DOM change.
+    // Gecko and WebKit do not report paint changes to IntersectionObserver.
+    if (e instanceof TransitionEvent) {
+      const property = e.propertyName;
+      if (property !== "background-color" && !property.startsWith("--") &&
+          property !== "opacity" && property !== "visibility" && property !== "content-visibility") return;
+    }
     if (e.target instanceof Element) changed(e.target);
   };
   const choiceChanged = (e: Event) => {
@@ -196,6 +213,7 @@ export function watchPageTheme(refresh: (roots?: ReadonlySet<Element>) => void) 
   function stop() {
     observer.disconnect();
     controller.abort();
+    clearTimeout(timer);
     cancelAnimationFrame(frame);
   }
   return { changed, watchRoot, stop };

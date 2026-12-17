@@ -6,10 +6,8 @@
 // a newer copy of a script can stop an older one. The page hears it: the extension's id, so
 // that Anagram is installed; that its site is granted, even with Anagram switched off there;
 // and on a site not granted, the moment a one-off action ran. wxt.config.ts points WXT's
-// import here instead. Nothing of Anagram's uses the context (ALREADY_RUNNING in
-// entrypoints/content.ts keeps a second copy out), so this keeps only what a content script
-// could ask of one — an abort signal, invalidation callbacks, timers bound to it — and
-// announces nothing.
+// import here instead. The reader observes the loss of its own runtime.id after an
+// update. An abort signal releases its listeners without announcing anything to the page.
 
 export class ContentScriptContext {
   readonly id = Math.random().toString(36).slice(2);

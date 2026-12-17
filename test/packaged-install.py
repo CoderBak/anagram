@@ -88,7 +88,7 @@ registration.update(home, release=sys.argv[3])
     installed(candidate)
     assert retained.read_bytes() == b"preserve on update"
     expected = json.loads((home / "app/detector-release.json").read_text())
-    assert expected["repository"] == "CoderBak/anagram-detectors"
+    assert expected["repository"] == "cal-data-audit/anagram-detector"
     for release in (None, candidate):
         if release:
             install(release)

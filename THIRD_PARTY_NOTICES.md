@@ -90,6 +90,98 @@ Permission to use, copy, modify, and/or distribute this software for any purpose
 THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
+### WebExt Core Match Patterns (2.0.1)
+
+- Project: https://github.com/aklinker1/webext-core/tree/main/packages/match-patterns
+- Licence: MIT
+- Copyright: Copyright (c) 2022 Aaron
+- In Anagram: Browser-provided website access patterns.
+
+```text
+MIT License
+
+Copyright (c) 2022 Aaron
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### tldts (7.6.8)
+
+- Project: https://github.com/remusao/tldts
+- Licence: MIT
+- Copyright: Copyright (c) 2017 Thomas Parisot, 2018 Rémi Berson
+- In Anagram: tldts and tldts-core 7.6.8: site preferences, link classification, request limits and reading statistics.
+
+```text
+Copyright (c) 2017 Thomas Parisot, 2018 Rémi Berson
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### Public Suffix List (as distributed with tldts 7.6.8)
+
+- Project: https://publicsuffix.org/list/
+- Licence: MPL-2.0 (full text under Licence texts below)
+- Copyright: Public Suffix List contributors
+- In Anagram: Site boundaries in tldts. Source data at https://publicsuffix.org/list/public_suffix_list.dat.
+
+### noble-hashes (2.5.0)
+
+- Project: https://github.com/paulmillr/noble-hashes
+- Licence: MIT
+- Copyright: Copyright (c) 2022 Paul Miller
+- In Anagram: SHA-256 verification, cache keys and HMAC-SHA-256 for the reading log.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ### Valibot (1.5.0)
 
 - Project: https://github.com/open-circle/valibot
@@ -1506,9 +1598,9 @@ THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRE
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Anagram training-input filter (0.4.0 (3c1c990))
+### Anagram training-input filter (0.4.0 (3cddedc))
 
-- Project: https://huggingface.co/CoderBak/anagram-detectors/tree/3c1c9908066659bf5f99b6766495c0dbb7bf7352
+- Project: https://huggingface.co/cal-data-audit/anagram-detector/tree/3cddedc8c302557c3f4d5c8ec6ae6ce8092f8a34
 - Licence: MIT (parser adaptations)
 - Copyright: ExecutableBookProject, Vitaly Puzrin and Alex Kocharin
 - In Anagram: The native preprocessing source and the browser Markdown source-position adapter.
@@ -2214,7 +2306,7 @@ The component archive (anagram.tar.gz, anagram.zip) holds Anagram's own engine, 
 
 ### Anagram detector releases (selected in Settings, initially pinned in anagramd/detector-release.json)
 
-- Project: https://huggingface.co/CoderBak/anagram-detectors
+- Project: https://huggingface.co/cal-data-audit/anagram-detector
 - Licence: See the selected model release
 - Copyright: See the selected model release
 - In Anagram: Downloaded separately by the selected engine and verified against the release’s SHA-256 hashes. Settings links to the exact revision.

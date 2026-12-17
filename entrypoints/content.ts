@@ -1,4 +1,5 @@
-import { sendDocumentMessage } from "../lib/access/session";
+import { documentSessionId, sendDocumentMessage } from "../lib/access/session";
+import { ONE_PAGE_SESSION } from "../lib/access/messages";
 // entrypoints/content.ts — main content script.
 // A granted page's top frame runs it from its registration; a frame below it, from the worker,
 // once the frame's stub (entrypoints/frame.content.ts) has found it large enough and holding
@@ -110,8 +111,11 @@ export default defineContentScript({
   // second copy out.
   noScriptStartedPostMessage: true,
   async main(ctx) {
-    const world = window as unknown as Record<string, boolean>;
-    if (world[ALREADY_RUNNING]) return;
+    // Named elements appear on window even in the isolated world. Only a
+    // literal flag set by an earlier injection can change reader behavior.
+    const world = window as unknown as Record<string, unknown>;
+    if (world[ALREADY_RUNNING] === true) return;
+    const onDemand = () => world[ON_DEMAND] === true;
     const isTop = window.self === window.top;
     // A sandboxed frame has no origin, so no grant covers it and the worker answers none of
     // its requests (pageAddress in lib/access/messages.ts). The registration reaches it all
@@ -157,7 +161,7 @@ export default defineContentScript({
     /** What the settings say for this page — "off" while this is a one-action injection
      *  into a site with no grant, whatever the rules say about the host. */
     const siteEnabled = async (): Promise<boolean> =>
-      world[ON_DEMAND] ? false : enabledForSite(effectiveHost);
+      onDemand() ? false : enabledForSite(effectiveHost);
 
     let enabled = await siteEnabled();
     /**
@@ -179,6 +183,15 @@ export default defineContentScript({
       accessVersion++;
       enabled = true;
       onceForPage = true;
+      if (onDemand()) {
+        // Only the extension's isolated world can read this. A replacement worker
+        // must still have activeTab for this exact document to check it.
+        const session = documentSessionId();
+        Object.defineProperty(world, ONE_PAGE_SESSION, {
+          configurable: true,
+          get: () => enabled && onceForPage && onDemand() && documentSessionId() === session ? session : null,
+        });
+      }
       // Read the rules as they are NOW: the run is measured against this, so only a later
       // change to them can end it.
       onceBaseline = effectiveRule(effectiveHost).then(ruleState, () => NO_RULE);
@@ -211,7 +224,7 @@ export default defineContentScript({
           const el = e.composedPath()[0];
           menuTarget = el instanceof Element ? new WeakRef(el) : null;
         },
-        { capture: true, passive: true },
+        { capture: true, passive: true, signal: ctx.signal },
       );
     }
 
@@ -232,7 +245,7 @@ export default defineContentScript({
         resizeArmed = false;
         orchestrator.start();
       };
-      window.addEventListener("resize", onResize);
+      window.addEventListener("resize", onResize, { signal: ctx.signal });
     };
     startWhenGated();
 
@@ -285,7 +298,7 @@ export default defineContentScript({
       onceForPage = false;
       enabled = false;
       orchestrator.stop();
-    });
+    }, { signal: ctx.signal });
     const restoreAccess = async (): Promise<void> => {
       // Frozen documents cannot hear a site grant or withdrawal. A newer
       // toolbar action wins if the worker was asleep when Back was pressed.
@@ -305,9 +318,9 @@ export default defineContentScript({
     };
     window.addEventListener("pageshow", event => {
       if (event.persisted) void restoreAccess();
-    });
+    }, { signal: ctx.signal });
 
-    watchPageTranslation((now) => {
+    ctx.onInvalidated(watchPageTranslation((now) => {
       translated = now;
       if (now) {
         dismissSelection();
@@ -322,7 +335,7 @@ export default defineContentScript({
       } else {
         startWhenGated();
       }
-    });
+    }));
 
     let openDocument: (() => void) | null = null;
     if (docs) {

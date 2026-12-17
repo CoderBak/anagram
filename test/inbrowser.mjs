@@ -17,8 +17,8 @@
 //   - Native Messaging is accepted as optional and kept across an update from a release that
 //     required it, with the local host reached after it (Chrome cannot be granted it at run
 //     time without its prompt; test/webengine/firefox-extension.mjs grants it in Firefox);
-//   - on a device with no choice installing is setting up: the model's download starts by
-//     itself and the setup page opens on it running, with Pause and Cancel; the manifest
+//   - the single available model starts automatically on an eligible device. With a
+//     catalog the user chooses before downloading, with Pause and Cancel. The manifest
 //     names no model host, and with the shipped permissions (no host at all) the download
 //     goes by CORS alone; the package carries lid.176.ftz;
 //   - download progress, speed and time left in setup and progress pushed to the toolbar
@@ -42,58 +42,60 @@
 //     in-browser engine left.
 //
 // The local server sends zeros for tests that stop partway through a download. With
-// `--real`, it also serves the pinned detector snapshot from ANAGRAM_MODELKIT. That run
-// verifies the files, scores a paragraph and deletes the model in a temporary profile.
+// `--real`, it serves a local detector snapshot from ANAGRAM_TEST_DETECTOR_DIR or
+// ANAGRAM_MODELKIT. ANAGRAM_TEST_DETECTOR_PIN may name a different release manifest
+// in the format of anagramd/detector-release.json. These runs require matching files.
 //
 //   npm run test:inbrowser             # builds output-test/chrome-mv3 when stale
-//   node test/inbrowser.mjs --real     # and the real download, load and score
-//   ANAGRAM_CHROME=<binary> npm run test:inbrowser   # the Native Messaging checks in that Chrome
-//                                      # too, e.g. Chrome for Testing 137, the manifest's minimum
-import { chromium } from "playwright";
+//   npm run build && node test/inbrowser.mjs --real-only   # production build, local snapshot
+//   ANAGRAM_CHROME=<binary> npm run test:inbrowser   # run the suite in that Chrome too
+//                                      # e.g. Chrome for Testing 137, the manifest's minimum
 import { createHash } from "node:crypto";
-import release from "../anagramd/detector-release.json" with { type: "json" };
-import puppeteer from "puppeteer-core";
+import { parseArgs } from "node:util";
+import { DEVTOOLS_PORT, engineWorker } from "./webengine/harness.mjs";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { uiLanguage } from "./harness.mjs";
+import { launchUnpacked, loadUnpacked, setupAfterInstall, uiLanguage, waitForRegistration } from "./harness.mjs";
 import { deviceBuild } from "./test-build.mjs";
 import { DEVICES } from "./pw/devices.mjs";
 import { TEST_PDF } from "./pdf-fixture.mjs";
-import { DOWNLOAD_BYTES, WEIGHTS, modelServer, realFiles } from "./webengine/model-server.mjs";
+import { DOWNLOAD_BYTES, WEIGHTS, localDetector, modelServer } from "./webengine/model-server.mjs";
 import { STATES, scriptEngine } from "./webengine/scripted-engine.mjs";
 import { LID } from "../scripts/webengine.mjs";
 
-// Partial-download tests stop inside the largest file. Put it first in a private copy
-// so the offline server needs no real tokenizer or other preceding, hash-verified files.
-// The zero-filled server can't supply a verified backbone config for the worker's
-// memory check. Simulate a worker without deviceMemory in these partial tests only.
-// The full-model run uses an ordinary worker and checks the config-first path.
-const partialBuilds = mkdtempSync(join(tmpdir(), "anagram-partial-download-"));
-process.on("exit", () => rmSync(partialBuilds, { recursive: true, force: true }));
-function partialBuild(name) {
-  const dir = join(partialBuilds, name);
-  cpSync(deviceBuild(name, DEVICES[name]), dir, { recursive: true });
-  const worker = join(dir, "vendor", "engine", "worker.min.mjs");
-  const order = `Object.defineProperty(self.navigator, "deviceMemory", { value: undefined });
-  self.addEventListener("message", ({ data }) => {
-    if (data.type === "init") data.pin.files.sort((a, b) => b.size_bytes - a.size_bytes);
-  }, { once: true });`;
-  writeFileSync(worker, order + "\n" + readFileSync(worker, "utf8"));
-  return dir;
-}
-const EXT = partialBuild("apple-silicon");
+// Every download uses the ordinary worker. For partial transfers the local server
+// offers an offline detector through the same catalogue as an upstream release.
 // --measure-webgpu uses the actual adapter, requires hardware WebGPU and records its identity.
-const MEASURE_GPU = process.argv.includes("--measure-webgpu");
-const MEASURE_SCANS = MEASURE_GPU || process.argv.includes("--measure-scans");
-const REAL_ONLY = MEASURE_GPU || process.argv.includes("--real-only");
-const REAL = REAL_ONLY || MEASURE_SCANS || process.argv.includes("--real");
+const { values } = parseArgs({ options: {
+  real: { type: "boolean" }, "real-only": { type: "boolean" },
+  "measure-webgpu": { type: "boolean" }, "measure-scans": { type: "boolean" },
+} });
+const MEASURE_GPU = values["measure-webgpu"];
+const MEASURE_SCANS = MEASURE_GPU || values["measure-scans"];
+const REAL_ONLY = MEASURE_GPU || values["real-only"];
+const REAL = REAL_ONLY || MEASURE_SCANS || values.real;
+const snapshot = REAL && localDetector();
+const shipping = join(import.meta.dirname, "..", "output", "chrome-mv3");
+const EXT = REAL_ONLY && !MEASURE_SCANS ? shipping : deviceBuild("apple-silicon", DEVICES["apple-silicon"]);
 const HUGGING_FACE = /^(huggingface\.co|[\w.-]+\.hf\.co)$/;
 
-// Setup reads these two catalog endpoints to label the recommended release and its size.
-const catalog = new Set(["refs", "revision/default"].map(path => `/api/models/${release.repository}/${path}`));
-const catalogRequest = request => request.host === "huggingface.co" && catalog.has(request.path);
-const onlyCatalogRequests = (server, since = 0) => server.requests.slice(since).every(catalogRequest);
+// A catalogue lookup may read the three small JSON declarations once per
+// revision. An extra read, a tokenizer or any weights signal a transfer.
+function onlyCatalogRequests(server, since = 0) {
+  const requests = server.requests.slice(since);
+  const lookups = requests.filter(r => r.catalog === "revision").length;
+  const reads = new Map();
+  for (const r of requests) {
+    if (!r.catalog) return false;
+    if (r.catalog === "metadata") {
+      const n = (reads.get(r.file) ?? 0) + 1;
+      if (n > lookups) return false;
+      reads.set(r.file, n);
+    }
+  }
+  return true;
+}
 const installerDigest = createHash("sha256").update(readFileSync(new URL("../install.sh", import.meta.url))).digest("hex");
 const hasPinnedInstaller = command => !!command && command.endsWith(`install.sh' '${installerDigest}'`) &&
   ["sha256sum -c", "shasum -a 256 -c"].some(check => command.includes(`${check} - && sh "$f"`));
@@ -137,32 +139,16 @@ const until = async (fn, timeout = 15000, step = 200) => {
  *  close() keeps the profile only when asked, for a restart. */
 async function launch(lang, server, profile = mkdtempSync(join(tmpdir(), "anagram-inbrowser-")), extension = EXT, executablePath = undefined, args = []) {
   const localized = lang === "en" ? {} : uiLanguage(lang);
-  const context = await chromium.launchPersistentContext(profile, {
-    headless: true, ...(executablePath ? { executablePath } : { channel: "chromium" }), ...localized, viewport: { width: 1100, height: 900 },
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, "--no-first-run", "--no-default-browser-check", ...server.args, ...(localized.args ?? []), ...args],
+  const { context, sw } = await launchUnpacked(profile, extension, {
+    headless: true, executablePath, ...localized, viewport: { width: 1100, height: 900 },
+    args: [...server.args, ...(localized.args ?? []), ...args],
   });
-  let [sw] = context.serviceWorkers();
-  if (!sw) sw = await context.waitForEvent("serviceworker", { timeout: 15000 }).catch(() => null);
   return {
     context, sw, profile,
     close: async ({ keep = false } = {}) => {
       await context.close().catch(() => {});
       if (!keep) rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     },
-  };
-}
-
-/** The in-browser engine's worker, which Playwright does not reach, over the DevTools protocol
- *  of a browser launched with DEVTOOLS_PORT: evaluate(expression) in it. */
-const DEVTOOLS_PORT = "--remote-debugging-port=0";
-async function engineWorker(profile) {
-  const port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
-  const browser = await puppeteer.connect({ browserURL: `http://127.0.0.1:${port}`, defaultViewport: null });
-  const target = await browser.waitForTarget((t) => t.url().endsWith("/vendor/engine/worker.min.mjs"), { timeout: 20000 });
-  const session = await target.createCDPSession();
-  return {
-    evaluate: async (expression) => (await session.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value,
-    close: () => browser.disconnect(),
   };
 }
 
@@ -190,6 +176,27 @@ const updated = (sw) => sw.evaluate(() => chrome.runtime.onInstalled.dispatch({ 
 const saveData = (sw, on) => sw.evaluate((on) => Object.defineProperty(navigator, "connection", { configurable: true, value: { saveData: on } }), on);
 
 if (!REAL_ONLY) {
+// No catalog and no engine choice. The pinned model starts automatically.
+// Return a bad file so even the failure path must honor the package's hashes.
+{
+  const server = await modelServer({ files: {} });
+  const run = await launch("en", server);
+  try {
+    const setup = await setupAfterInstall(run);
+    const failure = await until(async () => {
+      const { data } = await engine(setup, "status");
+      return data?.download?.status === "failed" && data.download.error;
+    }, 20_000);
+    const files = server.requests.filter(r => r.file && !r.preflight);
+    check("single model: setup starts automatically and rejects corrupt metadata before weights",
+      failure === `Checksum or size mismatch for ${files[0]?.file}` && files.length > 0 && files.every(r => r.file !== WEIGHTS) &&
+      (await engine(setup, "status")).data?.storage.models_bytes === 0, JSON.stringify({ failure, files }));
+  } finally {
+    await run.close();
+    await server.close();
+  }
+}
+
 // ---- as shipped: no host granted at all -----------------------------------------------------------
 
 // The test build requires every site (test/test-build.mjs), which lets the extension read any
@@ -208,13 +215,16 @@ if (!REAL_ONLY) {
     const extId = new URL(run.sw.url()).host;
     const granted = await run.sw.evaluate(() => chrome.permissions.getAll());
     check("shipped: nothing is granted but the required permissions, no host at all", (granted.origins ?? []).length === 0, JSON.stringify(granted));
+    const setup = await setupAfterInstall(run);
+    await setup.locator("#engine-pick-inbrowser").waitFor();
+    check("shipped: multiple releases wait for the user to choose before downloading",
+      await setup.locator("#setup-model option").count() > 1 && onlyCatalogRequests(server));
+    await setup.click("#engine-pick-inbrowser");
     const first = await until(async () => server.requests.find((r) => !r.preflight && r.file === WEIGHTS), 20000);
-    check("shipped: the download starts by itself, a CORS request from the extension's own origin", first?.host === "huggingface.co" && first.origin === `chrome-extension://${extId}`, JSON.stringify(first));
+    check("shipped: the download is a CORS request from the extension's own origin", first?.host === "huggingface.co" && first.origin === `chrome-extension://${extId}`, JSON.stringify(first));
     const cdn = await until(async () => server.requests.find((r) => r.host.endsWith(".hf.co") && r.file === WEIGHTS));
     check("shipped: the redirect to Hugging Face's CDN is followed with an opaque origin, which it answers with *", cdn?.origin === "null", JSON.stringify(cdn));
-    const setup = run.context.pages().find((p) => p.url().endsWith("/onboarding.html")) ??
-      await run.context.waitForEvent("page", { predicate: (p) => p.url().endsWith("/onboarding.html"), timeout: 20000 }).catch(() => null);
-    const bytes = setup && await until(async () => {
+    const bytes = await until(async () => {
       const reply = await engine(setup, "status");
       return reply?.data?.download?.status === "running" && reply.data.download.bytes_received > 20e6 ? reply.data.download.bytes_received : null;
     }, 20000);
@@ -244,7 +254,7 @@ const grantInWorker = (sw) => sw.evaluate(() => { chrome.permissions.contains = 
 const engineOf = async (page) => (await page.evaluate(() => chrome.runtime.sendMessage({ action: "getEngine" })))?.engine ?? null;
 const shown = (page, selector) => page.evaluate((s) => { const el = document.querySelector(s); return !!el && !el.hidden && el.getClientRects().length > 0; }, selector);
 
-const CHOICE = partialBuild("linux-cpu");
+const CHOICE = deviceBuild("linux-cpu", DEVICES["linux-cpu"]);
 for (const lang of ["en", "zh-CN"]) {
   const w = words(lang);
   const server = await modelServer({ rate: 15e6 });
@@ -255,8 +265,7 @@ for (const lang of ["en", "zh-CN"]) {
     const extId = new URL(sw.url()).host;
     const language = await sw.evaluate(() => chrome.i18n.getUILanguage());
     if (!language.toLowerCase().startsWith(lang.split("-")[0])) { console.log(`SKIP  ${lang}: the browser came up in ${language}`); continue; }
-    const setup = context.pages().find((p) => p.url().endsWith("/onboarding.html")) ??
-      await context.waitForEvent("page", { predicate: (p) => p.url().endsWith("/onboarding.html"), timeout: 20000 }).catch(() => null);
+    const setup = await setupAfterInstall(run).catch(() => null);
     check(`${lang} choice: installing opens the setup page`, setup);
     if (!setup) continue;
     watch(setup, "onboarding.html", problems);
@@ -339,11 +348,11 @@ for (const lang of ["en", "zh-CN"]) {
 for (const [name, want] of [["linux-nvidia", "nvidia"], ["linux-2gb", "cannot"], ["linux-4gb", "tight"], ["linux-4gb-f16", "tight"]]) {
   const w = words("en");
   const server = await modelServer({ rate: 15e6 });
-  const run = await launch("en", server, undefined, partialBuild(name));
+  const run = await launch("en", server, undefined, deviceBuild(name, DEVICES[name]));
   try {
-    const setup = run.context.pages().find((p) => p.url().endsWith("/onboarding.html")) ??
-      await run.context.waitForEvent("page", { predicate: (p) => p.url().endsWith("/onboarding.html"), timeout: 20000 }).catch(() => null);
+    const setup = await setupAfterInstall(run).catch(() => null);
     if (want === "nvidia") {
+      await setup.click("#engine-pick-inbrowser");
       const selected = await until(async () => (await engineOf(setup)) === "inbrowser", 15000);
       check("Linux with usable WebGPU selects the browser engine", selected && !(await shown(setup, "#engine-pick-native")));
     } else if (want === "cannot") {
@@ -353,7 +362,7 @@ for (const [name, want] of [["linux-nvidia", "nvidia"], ["linux-2gb", "cannot"],
         (await setup.evaluate(() => document.getElementById("engineTitle")?.textContent)) === w("engineCannotTitle") &&
         onlyCatalogRequests(server) && (await engineOf(setup)) === null && !(await shown(setup, ".engine-choice")), said);
     } else if (want === "tight") {
-      if (name === "linux-4gb") await setup.locator("#engine-pick-inbrowser").click();
+      await setup.locator("#engine-pick-inbrowser").click();
       const note = await until(() => textOf(setup, ".engine-tight"), 20000);
       check(`${name}: the FP32 engine sets up with the low-memory notice`, note === w("engineTight") &&
         (await until(async () => server.requests.find((r) => !r.preflight && r.file === WEIGHTS), 20000)), note);
@@ -369,7 +378,7 @@ for (const [name, want] of [["linux-nvidia", "nvidia"], ["linux-2gb", "cannot"],
 // ---- Native Messaging: optional, and kept across an update from a release that required it -------
 
 // A profile installs the test build as it was (Native Messaging required, as 0.7.0 shipped it),
-// then the browser comes back with the same extension where it is optional: the browser takes
+// then updates the same extension to a build where it is optional: the browser takes
 // it as optional without a warning, the grant is kept, the local engine stays the one in use,
 // and its host answers. Taken back, it is gone: the local engine cannot be reached, and asking
 // again is the browser's prompt. In Playwright's Chromium, and in ANAGRAM_CHROME when set.
@@ -391,19 +400,46 @@ async function nativeOptional(label, executablePath) {
     return JSON.stringify(manifest);
   };
   cpSync(EXT, extension, { recursive: true });
-  rmSync(join(extension, "test-device.json"));
+  writeFileSync(join(extension, "test-device.json"), "{}");
   writeFileSync(join(extension, "manifest.json"), manifestOf(true));
-  let run = await launch("en", server, profile, extension, executablePath);
+  const run = await launch("en", server, profile, extension, executablePath);
   try {
     const extId = new URL(run.sw.url()).host;
     const version = await run.sw.evaluate(() => /Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? "?");
     label = `${label} (Chrome ${version})`;
     registerTestHost(join(run.profile, "NativeMessagingHosts", `${HOST_NAME}.json`), fixture, "chrome", extId);
     const before = await run.sw.evaluate(async () => await chrome.permissions.contains({ permissions: ["nativeMessaging"] }));
-    await run.close({ keep: true });
-    writeFileSync(join(extension, "manifest.json"), manifestOf(false));
-    run = await launch("en", server, run.profile, extension, executablePath);
-    const after = await run.sw.evaluate(async () => ({ granted: await chrome.permissions.contains({ permissions: ["nativeMessaging"] }), optional: chrome.runtime.getManifest().optional_permissions }));
+    // Keep one real document open through replacement of its extension world.
+    // A visible chip alone can be an orphan from the old world. Check that
+    // the worker can still talk to its owner and that each article has one.
+    await waitForRegistration(run.sw);
+    const story = await run.context.newPage();
+    const url = "https://open-tab.test/story";
+    await story.route(url, route => route.fulfill({ contentType: "text/html",
+      body: `<!doctype html><main><article><p>${PARA(1)}</p></article></main>` }));
+    await story.goto(url);
+    await story.bringToFront();
+    const tab = await run.sw.evaluate(async url => (await chrome.tabs.query({ url }))[0]?.id, url);
+    const scored = (ext, expected) => until(async () => {
+      const state = await ext.evaluate(id => chrome.tabs.sendMessage(id, { action: "getTabState" }, { frameId: 0 }), tab);
+      return state?.scored === expected && state.unavailable === 0 && await story.evaluate(n => {
+        const articles = [...document.querySelectorAll("article")];
+        return articles.length === n && articles.every(el => el.querySelectorAll('[data-anagram="host"]').length === 1);
+      }, expected);
+    });
+    check(`${label}: one paragraph is scored before the update`, await scored(run.sw, 1));
+    // Across browser restarts CDP produces a fresh install and drops the grant.
+    // Updating in place fires onInstalled("update") and preserves user choices.
+    const update = manifestOf(false);
+    writeFileSync(join(extension, "manifest.json"), update);
+    const updatedId = await loadUnpacked(run.context, extension);
+    const page = await extPage(run.context, extId, "options.html", []);
+    const after = await page.evaluate(async () => ({
+      granted: await chrome.permissions.contains({ permissions: ["nativeMessaging"] }),
+      optional: chrome.runtime.getManifest().optional_permissions,
+      version: chrome.runtime.getManifest().version,
+    }));
+    check(`${label}: the same extension was upgraded`, updatedId === extId && after.version === JSON.parse(update).version, JSON.stringify(after));
     // What chrome://extensions lists under the extension's errors: an optional permission the
     // browser does not take as one is dropped with a warning there.
     const manager = await run.context.newPage();
@@ -412,11 +448,19 @@ async function nativeOptional(label, executablePath) {
     const warnings = await manager.evaluate((id) => chrome.developerPrivate.getExtensionInfo(id).then((info) => [...(info.installWarnings ?? []), ...(info.manifestErrors ?? []).map((e) => e.message)]), extId);
     await manager.close();
     check(`${label}: nativeMessaging is taken as an optional permission, without a warning`, after.optional.includes("nativeMessaging") && warnings.length === 0, JSON.stringify(warnings));
-    const page = await extPage(run.context, extId, "options.html", []);
     const health = await until(async () => { const s = await page.evaluate(() => chrome.runtime.sendMessage({ action: "getBackendStatus", probe: true })); return s?.active === "server" ? s : null; }, 20000);
     check(`${label}: an update keeps Native Messaging granted, the local engine stays in use and connectNative reaches its host`,
       before === true && after.granted === true && (await engineOf(page)) === "native" && health?.engine === "native",
       JSON.stringify({ before, after, health }));
+    await story.bringToFront();
+    check(`${label}: the same tab reconnects without a reload or duplicate marks`, await scored(page, 1));
+    await story.evaluate(text => {
+      const next = document.createElement("article");
+      next.appendChild(document.createElement("p")).textContent = text;
+      document.querySelector("main").append(next);
+    }, PARA(2));
+    check(`${label}: new writing on the updated tab is also scored`, await scored(page, 2));
+    await story.close();
     const removed = await page.evaluate(async () => chrome.permissions.remove({ permissions: ["nativeMessaging"] }));
     const gone = await until(async () => (await engineOf(page)) === null, 10000);
     const status = await page.evaluate(() => chrome.runtime.sendMessage({ action: "getBackendStatus", probe: true }));
@@ -429,7 +473,7 @@ async function nativeOptional(label, executablePath) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-await nativeOptional("Chromium");
+await nativeOptional("Chromium", null);
 if (process.env.ANAGRAM_CHROME) await nativeOptional("ANAGRAM_CHROME", process.env.ANAGRAM_CHROME);
 
 // ---- Settings: to the local engine and back ------------------------------------------------------
@@ -441,10 +485,12 @@ if (process.env.ANAGRAM_CHROME) await nativeOptional("ANAGRAM_CHROME", process.e
   const problems = [];
   try {
     const extId = new URL(run.sw.url()).host;
-    const setup = run.context.pages().find((p) => p.url().endsWith("/onboarding.html")) ??
-      await run.context.waitForEvent("page", { predicate: (p) => p.url().endsWith("/onboarding.html"), timeout: 20000 });
-    await until(async () => (await engine(setup, "status"))?.data?.download?.bytes_received > 5e6, 20000);
-    await engine(setup, "models.pause");
+    const setup = await setupAfterInstall(run);
+    await setup.click("#engine-pick-inbrowser");
+    const partial = await until(async () => (await engine(setup, "status"))?.data?.download?.bytes_received > 5e6, 20000);
+    if (!partial || !(await engine(setup, "models.pause"))?.ok) {
+      throw new Error("Could not pause the test download: " + JSON.stringify((await engine(setup, "status"))?.data?.download));
+    }
     await setup.close();
     await grantInWorker(run.sw);
     const settings = await extPage(run.context, extId, "options.html", problems, (p) => answerPrompt(p, true));
@@ -459,6 +505,18 @@ if (process.env.ANAGRAM_CHROME) await nativeOptional("ANAGRAM_CHROME", process.e
     check("Settings: it offers to delete what the in-browser engine left, and deletes nothing by itself",
       /^Delete in-browser model \(\d+ MB\)$/.test(left ?? "") &&
       (await settings.evaluate(async () => { try { await (await navigator.storage.getDirectory()).getDirectoryHandle("anagram-engine"); return true; } catch { return false; } })), left);
+    // Simulate an interrupted state write with the browser engine closed. Reopening
+    // Settings must still offer the same files for removal without resuming the download.
+    await settings.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("anagram-engine");
+      const state = await dir.getFileHandle("state.json");
+      const writer = await state.createWritable();
+      await writer.write("{");
+      await writer.close();
+    });
+    await settings.reload();
+    const recovered = await until(() => textOf(settings, "#engine-delete-leftover"), 10000);
+    check("Settings: damaged download metadata does not hide leftover files", !!left && recovered === left, recovered);
     await settings.click("#engine-manage");
     await settings.click("#engine-delete-leftover");
     const deleted = await until(async () => !(await shown(settings, "#engine-delete-leftover")) &&
@@ -468,9 +526,9 @@ if (process.env.ANAGRAM_CHROME) await nativeOptional("ANAGRAM_CHROME", process.e
     check("Settings: the local engine in use offers the in-browser one", back === w("engineSwitchToInBrowser"), back);
     const before = server.requests.length;
     await settings.click("#engine-switch");
-    const downloading = await until(async () => (await statusOf(settings)) === w("engineDownloading"), 20000);
+    const downloading = await until(async () => server.requests.slice(before).some(r => r.file === WEIGHTS && !r.preflight)
+      && (await statusOf(settings)) === w("engineDownloading"), 20000);
     check("Settings: switching back starts the in-browser engine's setup", downloading && (await engineOf(settings)) === "inbrowser" &&
-      server.requests.slice(before).some((r) => r.file === WEIGHTS && !r.preflight) &&
       (await textOf(settings, "#engineLabel")) === w("engineTitle"), await statusOf(settings));
     await engine(settings, "models.delete", { confirm: true });
     check("Settings: no errors in the pages", problems.length === 0, problems.join(" | "));
@@ -503,21 +561,23 @@ for (const lang of ["en", "zh-CN"]) {
       !worker.granted && worker.connectNative === "undefined", JSON.stringify(worker.manifest.permissions));
     check(`${lang}: the manifest names no model host`, !/huggingface|hf\.co|fbaipublicfiles/.test(JSON.stringify(worker.manifest)), JSON.stringify(worker.manifest.optional_host_permissions));
 
-    // Installed: the download started by itself, and the setup page opened on it.
-    let setup = context.pages().find((p) => p.url().endsWith("/onboarding.html")) ??
-      await context.waitForEvent("page", { predicate: (p) => p.url().endsWith("/onboarding.html"), timeout: 20000 }).catch(() => null);
+    // The recommendation is one of several detector releases.
+    let setup = await setupAfterInstall(run).catch(() => null);
     check(`${lang}: installing opens the setup page`, setup, context.pages().map((p) => p.url()).join(" "));
     if (!setup) continue;
     watch(setup, "onboarding.html", problems);
     await setup.bringToFront();
+    await setup.click("#engine-pick-inbrowser");
     const running = await until(async () => (await statusOf(setup)) === w("engineDownloading"), 20000);
-    check(`${lang}: the setup page opens on the download already running, with Pause and Cancel`, running &&
+    check(`${lang}: the selected download runs with Pause and Cancel`, running &&
       (await textOf(setup, "#component-primary")) === w("componentPauseDownload") && (await textOf(setup, "#engine-cancel")) === w("engineCancelDownload"),
       `${await statusOf(setup)} · ${await textOf(setup, "#component-primary")} · ${await textOf(setup, "#engine-cancel")}`);
     check(`${lang}: its card is the in-browser engine's`, (await setup.evaluate(() => document.querySelector("#componentSettings")?.closest(".card")?.querySelector("h2")?.textContent)) === w("engineTitle"));
-    const first = server.requests.find((r) => !r.preflight && !catalogRequest(r));
-    check(`${lang}: the first file requested is the model, without a click`, first?.host === "huggingface.co" && first.file === WEIGHTS, JSON.stringify(first));
     const cdn = await until(async () => server.requests.find((r) => r.host.endsWith(".hf.co") && r.file === WEIGHTS));
+    const weights = server.requests.findIndex(r => r.host === "huggingface.co" && r.file === WEIGHTS && !r.preflight);
+    const preceding = server.requests.slice(0, weights).map(r => r.file);
+    check(`${lang}: setup fetched the configuration and tokenizer before the weights`,
+      weights > 0 && preceding.includes("backbone/config.json") && preceding.includes("tokenizer/tokenizer.json"), JSON.stringify(preceding));
     check(`${lang}: Hugging Face's redirect to its CDN is followed`, cdn, JSON.stringify(server.requests.slice(0, 4)));
     check(`${lang}: nothing is asked of any host but Hugging Face's`, server.requests.every((r) => HUGGING_FACE.test(r.host) && r.file !== "lid.176.ftz"),
       JSON.stringify(server.requests.filter((r) => !HUGGING_FACE.test(r.host))));
@@ -671,6 +731,7 @@ for (const lang of ["en", "zh-CN"]) {
     const opened = context.waitForEvent("page", { timeout: 10000 }).catch(() => null);
     await popup2.click("#action");
     const setupTab = await opened;
+    await setupTab?.waitForURL(`chrome-extension://${extId}/onboarding.html`, { timeout: 10000 });
     check(`${lang}: the popup's button opens the setup page`, setupTab?.url().endsWith("/onboarding.html"), setupTab?.url());
     await setupTab?.close();
     if (!popup2.isClosed()) await popup2.close();
@@ -719,7 +780,7 @@ for (const lang of ["en", "zh-CN"]) {
     // The engine goes away during the download Retry started, as it does when the browser
     // closes: its offscreen document is closed. Nothing starts it again by itself. On an
     // update the background resumes the download, unless the browser asks to save data.
-    // (A relaunch with --load-extension fires onInstalled "install" every time, which a
+    // (Reloading an unpacked extension can fire onInstalled "install" again, which a
     // browser that installed the extension once never does; so the worker's own events
     // stand in for the restart and the update.)
     const bytesOnDisk = await (async () => {
@@ -844,9 +905,9 @@ for (const lang of ["en", "zh-CN"]) {
   const problems = [];
   let worker;
   try {
-    const setup = run.context.pages().find((p) => p.url().endsWith("/onboarding.html")) ??
-      await run.context.waitForEvent("page", { predicate: (p) => p.url().endsWith("/onboarding.html"), timeout: 20000 });
+    const setup = await setupAfterInstall(run);
     watch(setup, "onboarding.html", problems);
+    await setup.click("#engine-pick-inbrowser");
     let onDisk = 0;
     for (const refusal of ["thrown", "counted"]) {
       await until(async () => (await engine(setup, "status"))?.data?.download?.bytes_received > onDisk + 40e6, 30000);
@@ -879,13 +940,21 @@ for (const lang of ["en", "zh-CN"]) {
       check(`full disk (${refusal}): what arrived stays on disk`, data.storage.models_bytes > onDisk + 40e6 && data.storage.models_bytes === data.download.bytes_received,
         JSON.stringify(data.storage));
       onDisk = data.storage.models_bytes;
-      // Room again: Retry asks for the rest of the file, from the bytes on disk.
+      // Resume the interrupted file at its own offset, excluding completed files.
+      const partialBytes = await setup.evaluate(async () => {
+        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("anagram-engine");
+        const sizes = [];
+        for await (const [name, file] of dir.entries()) {
+          if (name.endsWith(".part")) sizes.push((await file.getFile()).size);
+        }
+        return sizes.length === 1 ? sizes[0] : null;
+      });
       await worker.evaluate("self.__diskFull = null");
       const before = server.requests.length;
       await setup.click("#component-primary");
       const resumed = await until(async () => server.requests.slice(before).find((r) => r.file === WEIGHTS && !r.preflight)?.range, 15000);
       const running = await until(async () => (await statusOf(setup)) === w("engineDownloading"), 15000);
-      check(`full disk (${refusal}): with room again, Retry carries on from the bytes on disk`, resumed === `bytes=${onDisk}-` && running, resumed);
+      check(`full disk (${refusal}): with room again, Retry carries on from the bytes on disk`, partialBytes > 0 && resumed === `bytes=${partialBytes}-` && running, resumed);
     }
     await engine(setup, "models.delete", { confirm: true });
     check("full disk: no errors in the pages", problems.length === 0, problems.join(" | "));
@@ -900,12 +969,7 @@ for (const lang of ["en", "zh-CN"]) {
 
 // ---- once, with the real files: the whole way to Ready, a score and deletion --------------------
 
-if (REAL) {
-  const files = realFiles(process.env.ANAGRAM_MODELKIT ?? join(homedir(), "anagram-bench", "bench", "model"));
-  if (MEASURE_SCANS && (process.env.CI || !files)) throw new Error("Run the scan benchmark locally with ANAGRAM_MODELKIT pointing to the pinned detector snapshot");
-  if (process.env.CI || !files) console.log("SKIP  the real download — run locally with ANAGRAM_MODELKIT pointing to the pinned detector snapshot");
-  else await realRun(files);
-}
+if (REAL) await realRun(snapshot);
 
 /** Simulate a quota failure after OPFS accepts bytes, without filling the test machine's disk. */
 async function checkFailedPreferenceSave(run, setup) {
@@ -942,17 +1006,19 @@ async function checkFailedPreferenceSave(run, setup) {
   } finally { await worker.close(); }
 }
 
-async function realRun(files) {
+async function realRun({ files, pin }) {
   const w = words("en");
-  const server = await modelServer({ files });
-  const extension = MEASURE_GPU ? deviceBuild("hardware", {}) : deviceBuild("linux-cpu", DEVICES["linux-cpu"]);
+  const bytes = pin.files.reduce((sum, f) => sum + f.size_bytes, 0);
+  const server = await modelServer({ files, pin });
+  // The scan benchmark reads inside on-page badges on a granted test site.
+  // The ordinary model check runs the production package with its usual grants.
+  const extension = MEASURE_SCANS ? deviceBuild("hardware", {}) : shipping;
   const run = await launch("en", server, undefined, extension, undefined, [DEVTOOLS_PORT]);
   const problems = [];
   try {
     const began = Date.now();
     const extId = new URL(run.sw.url()).host;
-    const setup = run.context.pages().find((p) => p.url().endsWith("/onboarding.html")) ??
-      await run.context.waitForEvent("page", { predicate: (p) => p.url().endsWith("/onboarding.html"), timeout: 20000 });
+    const setup = await setupAfterInstall(run);
     watch(setup, "onboarding.html", problems);
     await setup.bringToFront();
     let adapter = null;
@@ -975,33 +1041,54 @@ async function realRun(files) {
     check("real: setup downloads, verifies and loads the pinned files", ready === w("componentReady"), `${ready}: ${await textOf(setup, "#componentSettings .component-error")}`);
     // Ask exactly as the toolbar does, without a manual retry or extra wait.
     const immediate = await setup.evaluate(() => chrome.runtime.sendMessage({ action: "getBackendStatus" }));
-    check("real: Ready immediately enables analysis", immediate?.active === "server" && !!immediate.model, JSON.stringify(immediate));
-    if (await setup.evaluate(() => navigator.deviceMemory > 0)) {
-      const first = server.requests.find(r => !r.preflight && r.file);
-      check("real: a device reporting its memory downloads the configuration before weights", first?.file === "backbone/config.json", first?.file);
+    check("real: Ready immediately enables the requested detector", immediate?.active === "server" &&
+      immediate.model?.id === pin.release && immediate.model.ver.startsWith(pin.revision), JSON.stringify(immediate));
+    if (!MEASURE_SCANS) {
+      const origins = await setup.evaluate(async () => (await chrome.permissions.getAll()).origins);
+      check("real: analysis requires no website grants", origins.length === 0, JSON.stringify(origins));
     }
+    const requests = server.requests.filter(r => !r.preflight && r.file).map(r => r.file);
+    const config = requests.indexOf("backbone/config.json");
+    check("real: the configuration precedes the weights", config >= 0 && config < requests.indexOf(WEIGHTS), requests);
     check("real: the language identifier came from the package, not the network", server.requests.every((r) => HUGGING_FACE.test(r.host) && r.file !== "lid.176.ftz"),
       JSON.stringify(server.requests.map((r) => `${r.host}${r.path}`)));
     const where = await textOf(setup, "#componentSettings .engine-where");
 
     const status = await engine(setup, "status");
     const stored = status?.data?.storage?.models_bytes;
-    check("real: the engine accounts for its installed model files", stored >= DOWNLOAD_BYTES && size(stored) === size(DOWNLOAD_BYTES), String(stored));
+    check("real: the engine accounts for its installed model files", stored >= bytes && size(stored) === size(bytes), String(stored));
     const runtime = status?.data?.runtime;
     const active = runtime?.active_id ?? runtime?.selected_id;
     const device = runtime?.candidates?.find((c) => c.id === active)?.device;
     if (MEASURE_GPU && device !== "gpu") throw new Error("The detector did not load on hardware WebGPU");
     const deviceLabel = device === "gpu" ? "engineOnGpu" : device === "cpu" ? "engineOnCpu" : null;
     check("real: setup names the device that actually loaded the detector", deviceLabel && where === w(deviceLabel), JSON.stringify({ active, where }));
-    const wasm = runtime?.candidates?.find((c) => c.id === "wasm:fp32");
-    check("real: the offscreen document is cross-origin isolated (WASM threads)", /\b[2-9] threads\b/.test(wasm?.label ?? ""), wasm?.label);
+    const worker = await engineWorker(run.profile);
+    try {
+      check("real: the actual engine worker can use shared memory",
+        await worker.evaluate("self.crossOriginIsolated && typeof SharedArrayBuffer === 'function'"));
+    } finally { await worker.close(); }
     check("real: the setup page offers to try a paragraph once ready", await setup.evaluate(() => !document.getElementById("tryParagraph").hidden));
-    // A score through the ordinary pipeline.
-    const paste = await extPage(run.context, extId, "paste.html", problems);
-    await paste.fill("#text", `${PARA(1)} ${PARA(2)}`);
-    await paste.click("#analyze");
-    const verdict = await until(() => paste.evaluate(() => !document.getElementById("results").hidden && document.getElementById("summary").textContent), 120_000, 500);
-    check("real: the paste page scores with the downloaded model", !!verdict, verdict);
+    const sample = await setup.locator("#tryParagraph").getAttribute("href");
+    const paste = await extPage(run.context, extId, sample.replace(/^\//, ""), problems);
+    const analyze = async () => {
+      await paste.click("#analyze");
+      return until(() => paste.evaluate(() => !document.getElementById("results").hidden && {
+        score: document.getElementById("score").textContent,
+        summary: document.getElementById("summary").textContent,
+      }), 120_000, 500);
+    };
+    const verdict = await analyze();
+    check("real: the onboarding sample gets a numeric result", /^(?:\.\d\d|1\.0)$/.test(verdict?.score), JSON.stringify(verdict));
+    // The fitted scorer rejects the repeated fixture that used to pass this
+    // test merely by producing a nonempty summary. Older scorers lack this filter.
+    if (immediate?.model?.ver.includes("-fit040")) {
+      await paste.click("#clear");
+      await paste.fill("#text", `${PARA(1)} ${PARA(2)}`);
+      const excluded = await analyze();
+      check("real: repetitive text gets an explanation and no score",
+        excluded?.score === "" && excluded.summary === w("bandInapplicable"), JSON.stringify(excluded));
+    }
     if (MEASURE_SCANS) {
       const { measureScanLatency } = await import("./webengine/scan-latency.mjs");
       const backend = await setup.evaluate(() => chrome.runtime.sendMessage({ action: "getBackendStatus", probe: true }));
@@ -1024,7 +1111,7 @@ async function realRun(files) {
     await managing.click("#engine-manage");
     await checkFailedPreferenceSave(run, managing);
     await managing.click("#engine-delete");
-    check("real: the delete confirmation shows the installed size", (await textOf(managing, "#component-confirm-text")) === w("engineDeleteConfirm", size(DOWNLOAD_BYTES)));
+    check("real: the delete confirmation shows the installed size", (await textOf(managing, "#component-confirm-text")) === w("engineDeleteConfirm", size(bytes)));
     await managing.click("#engine-confirm");
     await managing.waitForFunction(() => document.querySelector("#engine-delete").hidden);
     await managing.close();

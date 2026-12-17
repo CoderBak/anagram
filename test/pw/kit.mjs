@@ -10,12 +10,22 @@
 //   popupOver(page)      the toolbar menu as it opens over that page's tab (test/harness.mjs);
 //                        menuReport(popup) reads what its report says
 import { test as base, expect as baseExpect } from "./fixtures.mjs";
-import { BADGE_SEL, popupOver, menuReport } from "../harness.mjs";
+import { BADGE_SEL, popupOver, menuReport, settledChips } from "../harness.mjs";
 
-export { BADGE_SEL, popupOver, menuReport };
+export { BADGE_SEL, popupOver, menuReport, settledChips };
 
 /** A chip waits on a batch, a batch on a host under whatever else this machine runs. */
 export const expect = baseExpect.configure({ timeout: 20_000 });
+
+/** Terminate the MV3 worker without navigating the tab or closing offscreen documents. */
+export async function stopReadingWorker(page, extension) {
+  await extension.worker().evaluate(() => { globalThis.priorWorker = true; });
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send("ServiceWorker.enable");
+    await cdp.send("ServiceWorker.stopAllWorkers");
+  } finally { await cdp.detach(); }
+}
 
 /** A settled score on a chip: ".42" or "1.0". */
 export const SCORE = /^(\.\d\d|1\.0)$/;
@@ -62,22 +72,24 @@ export const test = base.extend({
   },
 });
 
-/** The chips under `scope` (every chip without one) that carry their verdict. */
-export const settledChips = (page, scope = "") => page.locator(`${scope} ${BADGE_SEL} .pill:not(.pending)`.trim());
-
-/** How many chips the page shows, and how many of them are still "analyzing…". */
+/** "Unavailable" also ends the spinner. It must never count as a successful verdict. */
 export const chipCounts = (page, scope = "") =>
   page.evaluate(
     ({ sel, scope }) => {
       const pills = [...document.querySelectorAll(`${scope} ${sel}`.trim())].map((h) => h.shadowRoot?.querySelector(".pill")).filter(Boolean);
-      return { chips: pills.length, pending: pills.filter((p) => p.classList.contains("pending")).length };
+      return {
+        chips: pills.length,
+        scored: pills.filter(p => p.matches(".scored")).length,
+        pending: pills.filter(p => p.matches(".pending")).length,
+        unavailable: pills.filter(p => p.matches(".band-unknown:not(.pending)")).length,
+      };
     },
     { sel: BADGE_SEL, scope },
   );
 
 /** Wait until exactly `n` chips (under `scope`) carry a verdict and none is pending. */
 export const chipsSettle = (page, n, scope = "") =>
-  expect.poll(() => chipCounts(page, scope), { message: `${n} settled chips${scope ? ` in ${scope}` : ""}` }).toEqual({ chips: n, pending: 0 });
+  expect.poll(() => chipCounts(page, scope), { message: `${n} settled chips${scope ? ` in ${scope}` : ""}` }).toEqual({ chips: n, scored: n, pending: 0, unavailable: 0 });
 
 /** Every range the page's marks are drawn over, as text. */
 export const marked = async (page) => {

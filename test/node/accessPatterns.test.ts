@@ -9,6 +9,7 @@ import {
   ALL_SITES,
   browsingOrigins,
   isAllSitesPattern,
+  matcher,
   matchesAny,
   sitePattern,
   summarize,
@@ -150,5 +151,28 @@ describe("does a granted pattern cover this tab", () => {
 
   it("never throws on a pattern it cannot parse", () => {
     expect(matchesAny(["nonsense", "https://*"], "https://example.com/")).toBe(false);
+  });
+
+  it("checks the parsed address even for a bare origin, an IDN or a nonstandard port", () => {
+    const permitted = matcher(["https://example.com/*", sitePattern("https://例え.jp/")!]);
+    expect(permitted("https://EXAMPLE.com")).toBe(true);
+    expect(permitted("https://例え.jp:1234/news")).toBe(true);
+    expect(permitted("https://example.com@other.com/news")).toBe(false);
+    expect(permitted("https://other.com/?url=https://example.com/")).toBe(false);
+    expect(permitted("https://example.com:65536/news")).toBe(false);
+    expect(matchesAny(ALL_SITES, "https://bad host/article")).toBe(false);
+  });
+
+  it("supports browser-provided wildcards without leaking to other schemes or siblings", () => {
+    const allowed = matcher(["bad", "*://*.papers.test/*", "https://exact.test/News/*", "file:///*"]);
+    expect(allowed("http://papers.test")).toBe(true);
+    expect(allowed("https://www.papers.test:8080/")).toBe(true);
+    expect(allowed("https://notpapers.test/")).toBe(false);
+    expect(allowed("https://exact.test/News/one")).toBe(true);
+    expect(allowed("https://exact.test/news/one")).toBe(false);
+    expect(allowed("file:///tmp/a.pdf")).toBe(true);
+    expect(allowed("ftp://papers.test/")).toBe(false);
+    expect(matchesAny(["<all_urls>"], "chrome://extensions/")).toBe(false);
+    expect(matchesAny(["https://*.*.test/*"], "https://a.b.test/")).toBe(false);
   });
 });

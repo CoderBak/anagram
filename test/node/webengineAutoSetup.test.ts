@@ -4,8 +4,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { blockedBy, startSetupByItself, wantsDownload, type SavedSetup } from "../../lib/webengine/autoSetup";
+import { blockedBy, startSetupByItself, storedModelBytes, wantsDownload, type SavedSetup } from "../../lib/webengine/autoSetup";
 import { Engine } from "../../lib/webengine/engine";
+import { defaultRelease } from "../../lib/detectorReleases";
 import { pinnedFiles } from "../../lib/webengine/pin";
 import { sha256Hex } from "../../lib/webengine/sha256";
 import { MemoryStore } from "../../lib/webengine/storage";
@@ -45,8 +46,8 @@ describe("whether the download is wanted", () => {
 const MODEL = new Uint8Array(4096).map((_, i) => i % 251);
 const TOKENIZER = new TextEncoder().encode("{}");
 const tiny = [
-  { name: "model.onnx", size_bytes: MODEL.length, sha256: sha256Hex(MODEL), url: "https://example.test/model.onnx" },
-  { name: "tokenizer.json", size_bytes: TOKENIZER.length, sha256: sha256Hex(TOKENIZER), url: "https://example.test/tokenizer.json" },
+  { name: "model.onnx", size_bytes: MODEL.length, sha256: sha256Hex(MODEL), url: "https://huggingface.co/model.onnx" },
+  { name: "tokenizer.json", size_bytes: TOKENIZER.length, sha256: sha256Hex(TOKENIZER), url: "https://huggingface.co/tokenizer.json" },
 ];
 const candidates = (): Candidate[] => [{ id: "wasm:fp32", label: "CPU", device: "cpu", runtime: "onnxruntime-web/wasm", precision: "fp32", experimental: false, available: true, reason: null }];
 
@@ -127,6 +128,20 @@ describe("starting it from the background", () => {
     expect(request).toHaveBeenCalledWith("models.download");
   });
 
+  it("keeps a verified alternate release through the repository move and rejects unknown origins", async () => {
+    const release = {
+      ...defaultRelease, revision: "a".repeat(40), repository: "CoderBak/anagram-detectors",
+      files: defaultRelease.files.map(f => ({ ...f, sha256: sha256Hex(new TextEncoder().encode(f.path)) })),
+    };
+    const verified = Object.fromEntries(release.files.map(f => [f.sha256, f.sha256]));
+    const request = vi.fn(async () => ok);
+    browserWith({ "state.json": JSON.stringify({ pending_release: release, verified }) });
+    expect(await startSetupByItself(request)).toBe("not_wanted");
+    browserWith({ "state.json": JSON.stringify({ release: { ...release, repository: "other/repo" } }) });
+    expect(await startSetupByItself(request)).toBe("unreadable");
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("asks for nothing while the browser asks to save data, or without room", async () => {
     const request = vi.fn(async () => ok);
     browserWith(null, { saveData: true });
@@ -141,6 +156,14 @@ describe("starting it from the background", () => {
     browserWith({ "state.json": JSON.stringify({ models_deleted: true, verified: {} }) });
     expect(await startSetupByItself(request)).toBe("not_wanted");
     browserWith({ "state.json": "{not json" });
+    expect(await startSetupByItself(request)).toBe("unreadable");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(["{truncated", "[]", '{"release":{}}'])("keeps cleanup available with damaged state %s", async (state) => {
+    const request = vi.fn(async () => ok);
+    browserWith({ "state.json": state, "model.part": "partial", "tokenizer.json": "{}" });
+    expect(await storedModelBytes()).toBe(9);
     expect(await startSetupByItself(request)).toBe("unreadable");
     expect(request).not.toHaveBeenCalled();
   });

@@ -2,7 +2,7 @@
 // (Chrome) and unevictable storage — and offer Native Messaging, for the local engine, and
 // website access as optional grants. Firefox clipboard access is optional; Chrome needs no
 // clipboard permission. Manifest assertions require a build newer than wxt.config.ts.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ALL_SITES } from "../../lib/access/patterns";
@@ -160,13 +160,16 @@ describe("the test build cannot be mistaken for the store package", () => {
     expect(requires(shipping.manifest)).toBe(false);
   });
 
-  it("`wxt zip` refuses to run with ANAGRAM_TEST_GRANT_ALL set", () => {
-    // The guard lives in wxt.config.ts, which cannot be imported here (it is the build's
-    // own config and would run WXT's plugin machinery), so what is pinned is that the
-    // refusal is still there and still reads both the variable and the zip command.
-    const config = readFileSync(DECIDES, "utf8");
-    expect(config).toMatch(/if \(TEST_GRANT_ALL && process\.argv\.slice\(2\)\.includes\("zip"\)\)/);
-    expect(config).toMatch(/would package the TEST build/);
+  it("`wxt zip` refuses to run with ANAGRAM_TEST_GRANT_ALL set", async () => {
+    const original = process.argv;
+    vi.stubEnv("ANAGRAM_TEST_GRANT_ALL", "1");
+    try {
+      process.argv = [process.execPath, "wxt", "zip", "-b", "chrome"];
+      await expect(import("../../wxt.config")).rejects.toThrow(/ANAGRAM_TEST_GRANT_ALL=1/);
+    } finally {
+      process.argv = original;
+      vi.unstubAllEnvs();
+    }
   });
 });
 

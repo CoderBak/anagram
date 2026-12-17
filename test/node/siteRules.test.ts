@@ -1,6 +1,6 @@
 // test/node/siteRules.test.ts — a per-site rule covers the SITE: the exact hostname, then
-// each parent domain, most specific first, with a leading "www." absent on both sides.
-// Rules already in storage (any spelling) keep deciding what they always decided.
+// each parent domain, most specific first, within the same registrable site.
+import fc from "fast-check";
 import { describe, expect, it, beforeEach } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import {
@@ -82,6 +82,28 @@ describe("site rules", () => {
     // One level below a guarded suffix is an ordinary site, subdomains included.
     await stored({ "example.co.uk": "off" });
     expect(await enabledForSite("shop.example.co.uk")).toBe(false);
+  });
+
+  it.each(["s3.us-west-2.amazonaws.com", "pages.dev", "com.br", "ac.uk", "substack.com", "school.sch.uk"])(
+    "stops inheritance at the provider or public suffix %s, including a tenant named www", async (suffix) => {
+      await stored({ [suffix]: "off", ["alice." + suffix]: "on" });
+      expect(await effectiveRule(suffix)).toEqual({ host: suffix, mode: "off" });
+      expect(await effectiveRule("www." + suffix)).toBeNull();
+      expect(await effectiveRule("another." + suffix)).toBeNull();
+      expect(await effectiveRule("www.alice." + suffix)).toEqual({ host: "alice." + suffix, mode: "on" });
+      await stored({ ["www." + suffix]: "off" });
+      expect(await effectiveRule(suffix)).toBeNull();
+      expect(await effectiveRule("shop.www." + suffix)).toEqual({ host: "www." + suffix, mode: "off" });
+    },
+  );
+
+  it("a wildcard exception and a tenant have independent parents at any depth", async () => {
+    await stored({ "kawasaki.jp": "off", "city.kawasaki.jp": "on", "group.kawasaki.jp": "off" });
+    await fc.assert(fc.asyncProperty(fc.array(fc.stringMatching(/^[a-z][a-z0-9-]{0,15}[a-z]$/), {minLength: 1, maxLength: 3}), async (labels) => {
+      const prefix = labels.join(".");
+      expect(await effectiveRule(prefix + ".city.kawasaki.jp")).toEqual({ host: "city.kawasaki.jp", mode: "on" });
+      expect(await effectiveRule(prefix + ".group.kawasaki.jp")).toBeNull();
+    }));
   });
 
   it("matches IP addresses and localhost exactly and nothing else", async () => {

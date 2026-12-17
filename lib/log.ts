@@ -1,11 +1,13 @@
 // lib/log.ts — tiny namespaced debug logger, gated by settings.debug.
+import { contextAlive } from "./messaging/client";
 import { settings } from "./settings/settings";
 
 let _enabled = false;
 let _subscribed = false;
 
 function ensureSubscribed(): void {
-  if (_subscribed) return;
+  // An extension page may finish importing just as Chrome reloads the extension.
+  if (_subscribed || !contextAlive()) return;
   _subscribed = true;
   void settings.debug.getValue().then((v) => {
     _enabled = v;

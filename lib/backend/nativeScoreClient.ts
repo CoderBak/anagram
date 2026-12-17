@@ -78,8 +78,14 @@ export class NativeScoreClient implements ScoreClient {
           // Both engines can report engine_loading when they will wait for the model.
           const code = reply.error?.code;
           const active = code === "engine_idle" ? "idle" : code === "engine_loading" ? "loading" : "down";
-          this.current = {active,model:active === "down" ? null : this.current.model,
-            server:{ok:false,checkedAt:Date.now(),minWords:active === "down" ? undefined : this.current.server.minWords,reason:result && !result.ok ? result.reason : "unreachable",
+          // The in-browser host can outlive the background worker. Its idle
+          // reply includes the last health record only for the same configuration.
+          const prior = active === "idle" && reply.data !== undefined ? parseHealth(reply.data) : undefined;
+          const known = prior?.ok ? prior.health : null;
+          if (known) this.observeModel(known.model);
+          const keep = active !== "down" && !prior;
+          this.current = {active, model:known?.model ?? (keep ? this.current.model : null),
+            server:{ok:false,checkedAt:Date.now(),minWords:known?.min_words ?? (keep ? this.current.server.minWords : undefined),reason:result && !result.ok ? result.reason : "unreachable",
               contract:result && !result.ok ? result.contract : undefined,code:reply.error?.code,error:reply.error?.message}};
         }
       } catch (error) {

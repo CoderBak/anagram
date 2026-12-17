@@ -64,7 +64,7 @@ test("the Docs reading overlay re-reads the document in place, and a failed re-r
         hosts: document.querySelectorAll("#anagram-docs-overlay").length,
         bars: sr ? sr.querySelectorAll(".bar").length : 0,
         // Count only the chips in the document body.
-        chips: paper ? [...paper.querySelectorAll(sel)].filter((h) => h.shadowRoot?.querySelector(".pill:not(.pending)")).length : 0,
+        chips: paper ? [...paper.querySelectorAll(sel)].filter((h) => h.shadowRoot?.querySelector(".pill.scored")).length : 0,
         v1: !!paper?.textContent.includes("DOCVERSION1"),
         v2: !!paper?.textContent.includes("DOCVERSION2"),
         title: sr?.querySelector(".bar .t")?.textContent ?? "",

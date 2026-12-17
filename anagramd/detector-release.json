@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "repository": "CoderBak/anagram-detectors",
+  "repository": "cal-data-audit/anagram-detector",
   "release": "2026-11-14-400m-research",
-  "revision": "7ab191a18cd77354d0462d9ad2c1335d1ad1580e",
+  "revision": "854a894b47b747bb512b66ee65439afda8d02c54",
   "files": [
     {
-      "path": "model.json",
+      "path": "config.json",
       "size_bytes": 671,
       "sha256": "a5c8127c3b6e46a8da1d745afa99af8c044a0ca6c7eb03e8486da2f6436b6b19"
     },

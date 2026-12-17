@@ -5,11 +5,8 @@
 // activeTab separately via Chrome's toolbar action in scenarios-controls. Most
 // tests need to exercise automatic reading on sites the reader has already granted.
 //
-// So the suites load the TEST VARIANT: the same code, built with ANAGRAM_TEST_GRANT_ALL=1,
-// where the two optional site patterns are REQUIRED host permissions instead. The same
-// runtime registration runs — it simply finds everything granted — and nothing else
-// differs. It lives in output-test/, so `npm run build` is always the shipping build and
-// test/node/permissions.test.ts can pin what that one asks for.
+// scripts/buildTest.mjs builds the pregranted variant with inspection and simulation
+// hooks in output-test/. Tests of the initial grants and closed badges load output/.
 //
 // The variant is built HERE when it is missing or was built from other sources than those
 // on disk (its stamp, scripts/buildStamp.mjs), so a suite run straight from a checkout — or
@@ -70,7 +67,8 @@ function derivedBuild(from, to, edit, extra = {}) {
     for (const entry of readdirSync(join(from, dir), { withFileTypes: true })) {
       const rel = join(dir, entry.name);
       if (entry.isDirectory()) link(rel);
-      else if (rel !== "manifest.json") linkSync(join(from, rel), join(to, rel));
+      // Files replaced below must never alias the shared base build.
+      else if (rel !== "manifest.json" && !Object.hasOwn(extra, rel)) linkSync(join(from, rel), join(to, rel));
     }
   };
   link("");

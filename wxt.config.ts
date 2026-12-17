@@ -197,6 +197,8 @@ export default defineConfig({
   },
   // A dev build is never shipped, and WXT's reloader pulls in code no shipping build has.
   vite: ({ command }) => ({
+    // Keep large imported strings (including the PSL) once per bundle.
+    build: { rolldownOptions: { optimization: { inlineConst: false } } },
     css: { postcss: { plugins: [pageComponents()] } },
     // The test build reads a stand-in device (lib/ui/deviceInputs.ts); the shipping one has no such code.
     define: { "import.meta.env.ANAGRAM_TEST_BUILD": JSON.stringify(TEST_GRANT_ALL ? "1" : ""), "import.meta.env.ANAGRAM_INSTALLERS": JSON.stringify(nativeRelease.installers) },

@@ -36,6 +36,7 @@ interface Tab {
   script?: boolean;
   /** Refuse an injection, the way a browser page does. */
   closed?: boolean;
+  discarded?: boolean;
   /** The addresses of its subframes, as webNavigation reports them. */
   frames?: string[];
   /** Firefox reports frame numbers without document IDs. */
@@ -131,8 +132,8 @@ function environment(tabs: Tab[] = [], origins: string[] = [], opts: { refuseMai
   };
   const tabsApi = {
     query: async (info: { url?: string[] }) => {
-      if (!info.url) return tabs.map((t) => ({ id: t.id, url: t.url }));
-      return tabs.filter((t) => matchesAny(info.url!, t.url)).map((t) => ({ id: t.id, url: t.url }));
+      const selected = info.url ? tabs.filter((t) => matchesAny(info.url!, t.url)) : tabs;
+      return selected.map(({ id, url, discarded }) => ({ id, url, discarded }));
     },
     sendMessage: async (tabId: number, message: { action: string }, target?: {frameId?: number; documentId?: string}) => {
       calls.sent.push({ tabId, action: message.action, ...target });
@@ -367,6 +368,26 @@ describe("the registration follows the grant", () => {
     env.events.onStartup.emit();
     await settle();
     expect(env.calls.register).toHaveLength(3);
+  });
+
+  it("restores only still-granted documents after an update, without reviving discarded tabs or one-off access", async () => {
+    const env = environment([
+      { id: 1, url: "https://read.test/story" },
+      { id: 2, url: "https://other.test/", frames: ["https://other.test/ad", "https://read.test/thread"] },
+      { id: 3, url: "https://read.test/old", discarded: true },
+      { id: 4, url: "https://once.test/", script: true },
+    ], ["https://read.test/*"]);
+    installAccess();
+    env.events.onStartup.emit();
+    await settle();
+    expect(env.calls.injected).toEqual([]);
+    env.events.onInstalled.emit({ reason: "update" });
+    await settle();
+    expect(env.calls.injected).toEqual([
+      { tabId: 1, allFrames: true, func: false },
+      { tabId: 2, allFrames: false, frameIds: [2], func: false },
+    ]);
+    expect(env.calls.sent).toEqual([]);
   });
 });
 

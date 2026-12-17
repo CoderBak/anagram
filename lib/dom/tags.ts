@@ -3,6 +3,7 @@
 // v2 classifies inline-vs-block by COMPUTED DISPLAY (lib/dom/style.ts); tags are now
 // only (a) hard exclusions that no style can override and (b) the fallback inline
 // classification for contexts where computed style is unavailable.
+import { attr, domProperty } from "./element";
 import { countWords } from "./text";
 
 /**
@@ -39,13 +40,13 @@ export const INLINE_FALLBACK_TAGS = new Set<string>([
  * uppercase sets with the raw nodeName silently skipped ALL those exclusions.
  */
 export function tagOf(node: Node): string {
-  return node.nodeName.toUpperCase();
+  return domProperty(node, "nodeName").toUpperCase();
 }
 
 /** Heading DECLARATION (topic boundaries — never scored, never merged across). Whether
  *  the element really is one is `isHeadingLabel`. */
 export function isHeading(el: Element): boolean {
-  return /^H[1-6]$/.test(tagOf(el)) || el.getAttribute("role") === "heading";
+  return /^H[1-6]$/.test(tagOf(el)) || attr(el, "role") === "heading";
 }
 
 /**

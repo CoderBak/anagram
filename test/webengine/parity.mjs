@@ -21,17 +21,21 @@
 // and the token count exactly; the `tokens` counts must equal the native engine's. Then
 // the product's shapes (1×160, 8×160, 4×448, 32×512 tokens) are timed through the score
 // operation, and the browser's processes are watched for their peak resident memory.
-// Skips when a path is missing or CI is set; never part of CI (the data is gated).
+// Run locally only (the data is gated). Each requested runtime must actually score the sample.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initFor, launchChromium, launchFirefox, ROOT, serve, watchMemory } from "./harness.mjs";
+import { MODEL_ORIGIN } from "./model-server.mjs";
+import { LID } from "../../scripts/webengine.mjs";
+import { parseArgs } from "node:util";
 
-const argv = process.argv.slice(2);
-const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i < 0 ? fallback : argv[i + 1]; };
-const flag = (name) => argv.includes(`--${name}`);
+const { values } = parseArgs({ options: {
+  runtimes: { type: "string" }, report: { type: "string" }, clean: { type: "boolean" },
+  firefox: { type: "string" }, tier: { type: "string" },
+} });
 const CUTS = [1 / 6, 1 / 2, 5 / 6];
-const TIER = opt("tier", process.env.ANAGRAM_PARITY_TIER ?? "fp32");
+const TIER = values.tier ?? process.env.ANAGRAM_PARITY_TIER ?? "fp32";
 if (!["fp32", "fp16"].includes(TIER)) { console.log(`FAIL  --tier ${TIER}: fp32 or fp16`); process.exit(2); }
 const FP16 = TIER === "fp16";
 const TOLERANCE = FP16 ? 0.07 : 1e-4;
@@ -41,38 +45,43 @@ const level = (score) => CUTS.filter((cut) => score >= cut).length;
 const median = (a) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 const profile = join(tmpdir(), FP16 ? "anagram-webengine-parity-profile-fp16" : "anagram-webengine-parity-profile");
-if (flag("clean")) { rmSync(profile, { recursive: true, force: true }); console.log("removed", profile); process.exit(0); }
+if (values.clean) { rmSync(profile, { recursive: true, force: true }); console.log("removed", profile); process.exit(0); }
 if (process.env.CI) { console.log("SKIP  web engine parity — never in CI"); process.exit(0); }
 const kit = process.env.ANAGRAM_MODELKIT, lid = process.env.ANAGRAM_LID_MODEL, samplePath = process.env.ANAGRAM_PARITY_SAMPLE;
 const missing = [["ANAGRAM_MODELKIT", kit], ["ANAGRAM_LID_MODEL", lid], ["ANAGRAM_PARITY_SAMPLE", samplePath]].filter(([, v]) => !v).map(([k]) => k);
-if (missing.length) { console.log(`SKIP  web engine parity — set ${missing.join(", ")}`); process.exit(0); }
+if (missing.length) throw new Error(`Set ${missing.join(", ")} to run web engine parity`);
 const MODEL_ENTRY = FP16 ? "onnx/model_fp16.onnx" : "onnx/model.onnx";
 const MODEL_NAME = FP16 ? "model_fp16.onnx" : "model.onnx";
 const modelPath = FP16 && process.env.ANAGRAM_FP16_MODEL ? process.env.ANAGRAM_FP16_MODEL : join(kit, MODEL_ENTRY);
 for (const path of [modelPath, join(kit, "tokenizer.json"), lid, samplePath]) {
-  if (!existsSync(path)) { console.log(`SKIP  web engine parity — missing ${path}`); process.exit(0); }
+  if (!existsSync(path)) throw new Error(`Missing parity input: ${path}`);
 }
 const modelkit = JSON.parse(readFileSync(join(ROOT, "anagramd", "modelkit.json"), "utf8"));
 const entry = (path) => modelkit.files.find((f) => f.path === path);
-const LID_SHA = "8f3472cfe8738a7b6099e8e999c3cbfae0dcd15696aac7d7738a8039db603e83";
 for (const [path, file] of [[MODEL_ENTRY, modelPath], ["tokenizer.json", join(kit, "tokenizer.json")]]) {
-  if (statSync(file).size !== entry(path).size_bytes) { console.log(`SKIP  web engine parity — ${file} is not the pinned size`); process.exit(0); }
+  if (statSync(file).size !== entry(path).size_bytes) throw new Error(`${file} is not the pinned size`);
 }
 const sample = JSON.parse(readFileSync(samplePath, "utf8"));
-const runtimes = opt("runtimes", FP16 ? "webgpu" : "webgpu,wasm").split(",").filter(Boolean);
+if (!Array.isArray(sample) || !sample.length) throw new Error("Empty parity sample");
+const runtimes = (values.runtimes ?? (FP16 ? "webgpu" : "webgpu,wasm")).split(",");
+if (runtimes.some(r => r !== "wasm" && r !== "webgpu")) throw new Error("Expected webgpu or wasm in --runtimes");
 if (FP16 && runtimes.some((r) => r !== "webgpu")) { console.log("FAIL  the FP16 tier runs on WebGPU only"); process.exit(2); }
 mkdirSync(profile, { recursive: true });
 
-const firefox = opt("firefox");
+const firefox = values.firefox;
 // One port every time: the profile keeps the model in the OPFS of this origin, port included.
-const { base, close: closeServer } = await serve({ "/kit/": kit, "/lid/": join(lid, ".."), "/model/": join(modelPath, "..") }, { pageCsp: !firefox, port: firefox ? 0 : FP16 ? 47614 : 47613 });
+const { base, close: closeServer } = await serve({
+  "/kit/tokenizer.json": join(kit, "tokenizer.json"),
+  "/lid.bin": lid,
+  [`/model/${MODEL_NAME}`]: modelPath,
+}, { models: true, pageCsp: !firefox, port: firefox ? 0 : FP16 ? 47614 : 47613 });
 const pin = {
   tier: TIER,
   files: [
-    { name: MODEL_NAME, size_bytes: entry(MODEL_ENTRY).size_bytes, sha256: entry(MODEL_ENTRY).sha256, url: `${base}/model/${MODEL_NAME}` },
-    { name: "tokenizer.json", size_bytes: entry("tokenizer.json").size_bytes, sha256: entry("tokenizer.json").sha256, url: `${base}/kit/tokenizer.json` },
+    { name: MODEL_NAME, size_bytes: entry(MODEL_ENTRY).size_bytes, sha256: entry(MODEL_ENTRY).sha256, url: `${MODEL_ORIGIN}/model/${MODEL_NAME}` },
+    { name: "tokenizer.json", size_bytes: entry("tokenizer.json").size_bytes, sha256: entry("tokenizer.json").sha256, url: `${MODEL_ORIGIN}/kit/tokenizer.json` },
   ],
-  lid: { name: "lid.176.ftz", size_bytes: 938013, sha256: LID_SHA, url: `${base}/lid/${lid.split("/").pop()}` },
+  lid: { ...LID, url: `${base}/lid.bin` },
   model: { id: FP16 ? "editlens_roberta-large-fp16" : "editlens_roberta-large", calibration: "editlens-4bucket-cosine(0.03,0.15)" },
   license: modelkit.license,
 };
@@ -112,7 +121,12 @@ try {
     report.runtimes[runtime] = out;
     report.memory_peak_gib_startup ??= await memory.stop();
     memory = watchMemory(firefox ? browser.profile : profile);
-    if (!status.data.runtime.candidates.some((c) => c.id === id && c.available)) { out.skipped = "not available"; console.log(`SKIP  ${id} — not available here`); continue; }
+    if (!status.data.runtime.candidates.some((c) => c.id === id && c.available)) {
+      out.skipped = "not available";
+      console.log(`FAIL  ${id} — requested runtime unavailable`);
+      failed = true;
+      continue;
+    }
     // A cold start of this runtime in a fresh worker (WebAssembly memory never shrinks, so
     // the previous runtime's would count against this one): stop, end the worker, start
     // another, resume, so the load is measured from disk.
@@ -173,6 +187,7 @@ try {
       rows.push({ text_id: t.text_id, tokens: t.length, official: t.official, browser: r.probs, native: t.native, max_abs_diff: diff, bucket: [officialBucket, r.bucket], level: [level(officialScore), level(r.score)], ok });
     });
     const compared = sample.length - gated;
+    if (!compared) throw new Error(`${id}: no eligible texts for comparison`);
     Object.assign(out, { compared, gated, rounded_identical: exact, max_prob_diff: dp, max_score_diff: ds, bucket_agreement: bucket / compared, verdict_agreement: verdict / compared, verdicts_equal: verdict, flags_equal: flags, counts_identical: tokens, failures: failures.length, texts: rows });
     const nativeDiff = Math.max(...rows.map((r) => Math.max(...r.browser.map((p, i) => Math.abs(p - r.native[i])))));
     out.max_prob_diff_vs_native = nativeDiff;
@@ -233,7 +248,7 @@ try {
   await browser.close({ keepProfile: !firefox });
   await closeServer();
 }
-const reportPath = opt("report");
+const reportPath = values.report;
 if (reportPath) writeFileSync(reportPath, JSON.stringify(report, null, 1));
 console.log(failed ? "FAIL  web engine parity" : `PASS  web engine parity — ${runtimes.join(", ")}; profile kept at ${profile} (remove with --clean)`);
 process.exit(failed ? 1 : 0);

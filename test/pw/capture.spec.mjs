@@ -42,7 +42,7 @@ const test = base.extend({
 async function openPost(page, pages) {
   pages.serve({ "/post.html": PAGE });
   await page.goto(pages.url("/post.html"), { waitUntil: "load" });
-  await page.waitForFunction(() => !!document.querySelector('#body [data-anagram="host"]')?.shadowRoot?.querySelector(".pill:not(.pending)"));
+  await page.waitForFunction(() => !!document.querySelector('#body [data-anagram="host"]')?.shadowRoot?.querySelector(".pill.scored"));
 }
 
 test("counts and times rewritten in place cost no walk; the same length of new text in a read paragraph is read again", async ({ page, pages, nativeHost, drains }) => {

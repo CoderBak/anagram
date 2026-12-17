@@ -38,6 +38,7 @@
 // v1's hard 1000-char mid-paragraph split is gone: a long paragraph is ONE unit
 // end-to-end (the HF-abstract "underline stops mid-paragraph" bug); a unit that does not
 // fit the model's window is read in windows (lib/capture/windows.ts), never cut here.
+import { query, queryAll, attr, hasAttr, matches, closest, domProperty, elementOf, parentOf, composedParent } from "./element";
 import { NO_SCORE_TAGS, INLINE_FALLBACK_TAGS, isHeading, isHeadingLabel, tagOf } from "./tags";
 import { findConsentBanners, isBoilerplate, isConsentBanner, isNoTranslate, pageTextSize } from "./boilerplate";
 import {
@@ -91,7 +92,7 @@ import { WINDOW_CHARS } from "../capture/windows";
 // a DOM anywhere (lib/plan/group.ts, lib/pdf/units.ts). What stays here is what only a
 // walk can say: which runs stand beside each other, and in whose voice.
 import { clearsFloor, fitsWindow, groupWords, modelSized, orphanHome } from "../plan/group";
-import { siblingParagraphs } from "./siblings";
+import { PARAGRAPH, siblingParagraphs, soleParent, speaker } from "./siblings";
 import { MARK_ATTR } from "../types";
 import type { LeftOut } from "../stats/model";
 
@@ -116,7 +117,7 @@ const MATH_CLASS_RE =
 
 function isMathContainer(el: Element, tag: string): boolean {
   if (tag === "MATH" || tag === "MJX-CONTAINER") return true;
-  const cls = el.getAttribute("class");
+  const cls = attr(el, "class");
   return !!cls && MATH_CLASS_RE.test(cls);
 }
 
@@ -144,13 +145,13 @@ const CITED_YEAR_RE = /(?<![\p{L}\p{N}])(?:1[5-9]|20)\d\d[a-z]?(?![\p{L}\p{N}])/
 
 function isCitationMarker(el: Element, tag: string): boolean {
   if (tag !== "SUP" && tag !== "CITE") return false;
-  const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+  const text = (domProperty(el, "textContent") ?? "").replace(/\s+/g, " ").trim();
   if (text === "") return false;
   const numbers = MARK_NUMBERS_RE.test(text);
   if (numbers && text.startsWith("[")) return true;
   // A year with a name, or in parentheses: an author–year citation.
   if (CITED_YEAR_RE.test(text) && (/\p{L}{2}/u.test(text) || text.startsWith("("))) return false;
-  const cls = el.getAttribute("class") ?? "";
+  const cls = attr(el, "class") ?? "";
   if (MARK_CLASS_RE.test(cls)) return true;
   if (numbers) return CITE_CLASS_RE.test(cls) || (tag === "SUP" && (isLinkMark(el, text) || followsWord(el)));
   // [a] · [note 1] · [citation needed] · [Knu84]: labels, not a phrase.
@@ -165,14 +166,14 @@ const MARKED_WORD = 3;
 /** A raised number right after a word ("report⁴", "change.¹⁻⁴"): a note's or a citation's
  *  mark, linked or not. */
 function followsWord(el: Element): boolean {
-  const before = el.previousSibling?.textContent ?? "";
+  const before = domProperty(el, "previousSibling")?.textContent ?? "";
   return (/(\p{L}+)[.,;:!?)\]’”"']*\s*$/u.exec(before)?.[1]!.length ?? 0) >= MARKED_WORD;
 }
 
 /** A mark that is a link, or the whole text of one (`<a href="#fn1"><sup>1</sup></a>`). */
 function isLinkMark(el: Element, text: string): boolean {
-  if (el.querySelector("a")) return true;
-  const parent = el.parentElement;
+  if (query(el, "a")) return true;
+  const parent = parentOf(el);
   return parent !== null && tagOf(parent) === "A" && (parent.textContent ?? "").trim() === text;
 }
 
@@ -182,7 +183,7 @@ const DROP_CAP_CHARS = 12;
 /** A drop cap or a raised initial word — `T`, `“T`, `Once` — begins the sentence it floats
  *  beside. A float of several words is a note beside it. */
 function isDropCap(el: Element): boolean {
-  const text = (el.textContent ?? "").trim();
+  const text = (domProperty(el, "textContent") ?? "").trim();
   return text.length <= DROP_CAP_CHARS && countWords(text) <= 1;
 }
 
@@ -254,8 +255,10 @@ export interface CollectOptions {
    * would mean reading the page a second time.
    */
   onShortText?: (nodes: Text[]) => void;
-  /** A container temporarily hidden by opacity may become readable without a DOM mutation. */
-  onTransparent?: (el: Element) => void;
+  /** CSS can reveal an existing passage without rewriting any of its text. */
+  onConcealed?: (el: Element, reason: "layout" | "paint") => void;
+  /** A paragraph still being written. Its observer will ask again once it settles. */
+  editing?: ReadonlySet<Element>;
   /**
    * Text the walk left out, by why and how many words, where it decides to (the reading log's
    * `leftOut`): runs mostly of links, of symbols or of names, code, a teaser the site cut,
@@ -306,7 +309,8 @@ const CARD_TEXT_WORDS = 20;
  */
 function inCardLink(r: Run): boolean {
   if (r.words < CARD_TEXT_WORDS || !endsLikeProse(r.text)) return false;
-  return r.container.parentElement?.closest("a[href]") != null;
+  const parent = parentOf(r.container);
+  return !!parent && closest(parent, "a[href]") !== null;
 }
 /** An out-of-flow element with at most this much text is a marker (page number,
  *  badge, anchor label), not content — skipped without breaking the sentence. */
@@ -425,16 +429,16 @@ function isTitleLink(h: Element): boolean {
  */
 function isTeaserCut(container: Element, text: string): boolean {
   if (!endsCut(text)) return false;
-  const card = container.closest("a[href]");
+  const card = closest(container, "a[href]");
   if (card !== null) return opensAnotherPage(card) && countWords(card.textContent ?? "") <= TEASER_CARD_WORDS;
   let box = container;
   for (let up = 0; up < TEASER_CARD_LEVELS; up++) {
-    const parent = box.parentElement;
-    if (!parent || parent === box.ownerDocument.body || tagOf(parent) === "MAIN") return false;
+    const parent = parentOf(box);
+    if (!parent || parent === domProperty(box, "ownerDocument").body || tagOf(parent) === "MAIN") return false;
     box = parent;
-    if (countWords(box.textContent ?? "") > TEASER_CARD_WORDS) return false;
-    for (const h of box.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')) if (!h.contains(container) && isTitleLink(h)) return true;
-    for (const a of box.querySelectorAll("a[href]")) if (isExpandLabel((a.textContent ?? "").trim()) && opensAnotherPage(a)) return true;
+    if (countWords(domProperty(box, "textContent") ?? "") > TEASER_CARD_WORDS) return false;
+    for (const h of queryAll(box, 'h1,h2,h3,h4,h5,h6,[role="heading"]')) if (!h.contains(container) && isTitleLink(h)) return true;
+    for (const a of queryAll(box, "a[href]")) if (isExpandLabel((a.textContent ?? "").trim()) && opensAnotherPage(a)) return true;
   }
   return false;
 }
@@ -472,13 +476,13 @@ export function inPageOrder(units: readonly Unit[]): Unit[] {
 function siblingIndex(): (node: Node) => number {
   const byParent = new Map<Node, Map<Node, number>>();
   return (node) => {
-    const parent = node.parentNode;
+    const parent = domProperty(node, "parentNode");
     if (!parent) return 0;
     let index = byParent.get(parent);
     if (!index) {
       index = new Map();
       let i = 0;
-      for (let c = parent.firstChild; c; c = c.nextSibling) index.set(c, i++);
+      for (const child of domProperty(parent, "childNodes")) index.set(child, i++);
       byParent.set(parent, index);
     }
     return index.get(node) ?? 0;
@@ -491,8 +495,8 @@ function composedPath(node: Node): Node[] {
   const path: Node[] = [];
   for (let at: Node | null = node; at; ) {
     path.push(at);
-    const slot: HTMLSlotElement | null = (at as Element | Text).assignedSlot;
-    const parent: Node | null = slot ?? at.parentNode;
+    const slot: HTMLSlotElement | null = domProperty(at as Element | Text, "assignedSlot");
+    const parent: Node | null = slot ?? domProperty(at, "parentNode");
     at = parent instanceof ShadowRoot ? parent.host : parent;
   }
   return path.reverse();
@@ -525,7 +529,7 @@ export function* collectUnitsInSlices(
   // Before anything climbs from it: a re-scan root past the depth the walk goes to has
   // nothing to read, and every ancestor of it is a step of the climbs below.
   if (rootEl && composedPath(rootEl).length > MAX_WALK_DEPTH) return [];
-  if (rootEl && isExcludedByAncestry(rootEl)) return [];
+  if (rootEl && isExcludedByAncestry(rootEl, opts.onConcealed)) return [];
 
   const plainTextDoc = document.contentType === "text/plain";
   const styles = createStyleCache();
@@ -542,13 +546,13 @@ export function* collectUnitsInSlices(
   yield;
   const consentBanners = findConsentBanners(startEl);
   // A consent box known by what it holds can stand around a re-scan's root (its second tab).
-  for (const banner of consentBanners) if (banner !== startEl && banner.contains(startEl)) return [];
+  for (const banner of consentBanners) if (banner !== startEl && Node.prototype.contains.call(banner, startEl)) return [];
   yield;
   const pageText = pageTextSize(document);
   yield;
   /** The elements a re-scan was asked about (CollectOptions.changed). */
   const changed = opts.changed?.flatMap((n) => {
-    const el = n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
+    const el = elementOf(n);
     return el ? [el] : [];
   }) ?? null;
   /** A block that is a voice scope of its own: one a re-scan passes by where nothing in it
@@ -564,7 +568,7 @@ export function* collectUnitsInSlices(
   /** The words of an element the walk does not go into, for the reading log. */
   const leftOutWhole = (el: Element, why: LeftOutReason): void => {
     if (!opts.onLeftOut) return;
-    const words = countWords((el.textContent ?? "").slice(0, MOST_LEFT_OUT_CHARS));
+    const words = countWords((domProperty(el, "textContent") ?? "").slice(0, MOST_LEFT_OUT_CHARS));
     if (words > 0) opts.onLeftOut(why, words, el);
   };
   /** The words of a run read and not kept. */
@@ -751,7 +755,7 @@ export function* collectUnitsInSlices(
   function heldBack(container: Element): boolean {
     const scope = scopes.of(container);
     let at: Element | null = container;
-    for (let up = 0; at && up <= CLAMP_BOX_LEVELS; up++, at = at.parentElement) {
+    for (let up = 0; at && up <= CLAMP_BOX_LEVELS; up++, at = parentOf(at)) {
       const cs = styles.get(at);
       if (cs && capsOwnText(at, cs)) return true;
       if (at === scope) break;
@@ -783,7 +787,7 @@ export function* collectUnitsInSlices(
     const r = lastRun;
     if (!r || r.truncated || !r.container.isConnected || scopes.of(r.container) !== scopes.of(control)) return false;
     let near = false;
-    for (let at: Element | null = control, up = 0; at && up <= CLAMP_BOX_LEVELS && !near; up++, at = at.parentElement) near = at.contains(r.container);
+    for (let at: Element | null = control, up = 0; at && up <= CLAMP_BOX_LEVELS && !near; up++, at = parentOf(at)) near = Node.prototype.contains.call(at, r.container);
     if (!near) return false;
     if (!carries && !ENDS_IN_ELLIPSIS_RE.test(r.text)) return false;
     // A text that ends in an ellipsis of its own behind a clamp is all in the page: the
@@ -797,18 +801,18 @@ export function* collectUnitsInSlices(
   function isControl(el: Element): boolean {
     const tag = tagOf(el);
     if (tag === "A" || tag === "BUTTON" || tag === "SUMMARY") return true;
-    const role = el.getAttribute("role");
+    const role = attr(el, "role");
     if (role === "button" || role === "link") return true;
-    if (el.hasAttribute("tabindex") || el.hasAttribute("onclick")) return true;
+    if (hasAttr(el, "tabindex") || hasAttr(el, "onclick")) return true;
     return styles.get(el)?.cursor === "pointer";
   }
 
   /** The control a text node is the whole label of, looked for through the wrappers that
    *  hold nothing but it (`div[role=button] > span > "See more"`). */
   function controlOf(tn: Text, label: string): Element | null {
-    let el = tn.parentElement;
-    for (let up = 0; el && up <= CLAMP_BOX_LEVELS; up++, el = el.parentElement) {
-      if ((el.textContent ?? "").trim() !== label) return null;
+    let el = parentOf(tn);
+    for (let up = 0; el && up <= CLAMP_BOX_LEVELS; up++, el = parentOf(el)) {
+      if ((domProperty(el, "textContent") ?? "").trim() !== label) return null;
       if (isControl(el)) return el;
     }
     return null;
@@ -834,7 +838,7 @@ export function* collectUnitsInSlices(
   function* visitChildren(el: Element, ctx: Ctx): Generator<void, void> {
     // An empty quote or subsection still separates the text on its two sides.
     // Keep that boundary even if CSS lays the element out as display:contents.
-    const separates = opts.passageStarts && el.matches("blockquote,section,article,aside,ul,ol,dl,figure,table,[role=region],[role=list],[role=blockquote],[data-author],[data-speaker]");
+    const separates = opts.passageStarts && matches(el, `blockquote,section,article,aside,ul,ol,dl,figure,table,[role=region],[role=list],[role=blockquote],${speaker}`);
     if (separates) { closeRun(); asm.barrier(el); }
     level++;
     for (const child of composedChildren(el, onShadowRoot)) yield* visit(child, ctx);
@@ -851,7 +855,7 @@ export function* collectUnitsInSlices(
       if (visitText(node as Text, ctx)) yield* splitPreservedText(node as Text, ctx);
       return;
     }
-    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (domProperty(node, "nodeType") !== Node.ELEMENT_NODE) return;
     const el = node as Element;
     if (level >= MAX_WALK_DEPTH) {
       closeRun();
@@ -864,13 +868,23 @@ export function* collectUnitsInSlices(
       return;
     }
     if (tag === "WBR") return; // word-break OPPORTUNITY — must not split the word
-    if (el.hasAttribute(MARK_ATTR)) return; // our own UI — transparent, mid-flow safe
+    if (hasAttr(el, MARK_ATTR)) return; // our own UI — transparent, mid-flow safe
+    if (opts.editing?.has(el)) {
+      closeRun();
+      asm.barrier(el);
+      lastRun = null;
+      return;
+    }
 
     const cs = styles.get(el);
     const flow = ctx.blockified && (INLINE_FALLBACK_TAGS.has(tag) || NO_SCORE_TAGS.has(tag)) && flowClassOf(el, cs) === "block" ? "inline" : flowClassOf(el, cs);
     // display:none takes NO space: the text around it reads as one sentence, so it
     // must never close the run (hidden template spans, lazy content, <script>…).
-    if (flow === "hidden") return;
+    if (flow === "hidden") {
+      if (opts.onConcealed && !NO_SCORE_TAGS.has(tag) && (domProperty(el, "firstChild") || shadowRootOf(el)))
+        opts.onConcealed(el, "layout");
+      return;
+    }
     if (opts.passageStarts && isHeading(el) && isHeadingLabel(el, true)) {
       closeRun();
       asm.barrier(el);
@@ -883,7 +897,7 @@ export function* collectUnitsInSlices(
       return;
     }
     if (tag === "BUTTON") {
-      const label = (el.textContent ?? "").trim();
+      const label = (domProperty(el, "textContent") ?? "").trim();
       if (isExpandLabel(label) && markCut(label, el)) {
         if (flow !== "inline" && flow !== "contents") closeRun();
         return;
@@ -900,7 +914,7 @@ export function* collectUnitsInSlices(
       return;
     }
     if (isCitationMarker(el, tag) || (cs && isVisuallyHidden(cs))) {
-      if (cs?.opacity === "0") opts.onTransparent?.(el);
+      if (cs?.opacity === "0") opts.onConcealed?.(el, "paint");
       leaveOut();
       return;
     }
@@ -928,8 +942,8 @@ export function* collectUnitsInSlices(
       (tag === "PRE" && !plainTextDoc && !isProsePre(el)) ||
       isNoTranslate(el) ||
       isTranslatedInPlace(el) ||
-      (el as HTMLElement).isContentEditable ||
-      el.getAttribute("aria-hidden") === "true" ||
+      domProperty(el as HTMLElement, "isContentEditable") ||
+      attr(el, "aria-hidden") === "true" ||
       (cs !== null && (cs as any).contentVisibility === "hidden") ||
       // The From / Sent / To / Subject block over a quoted mail message, and the "On … wrote:"
       // line over a quotation: the mail program's words (lib/dom/scope.ts).
@@ -937,18 +951,20 @@ export function* collectUnitsInSlices(
       // The name, the stars, the date and "Helpful" of a review whose text the page declares.
       scopes.furniture(el);
     if (excluded) {
+      if (cs?.contentVisibility === "hidden") opts.onConcealed?.(el, "paint");
       if (flow !== "inline" && flow !== "contents") closeRun();
       else leaveOut();
       if (opts.onLeftOut) {
         if (boiler || scopes.header(el) || scopes.furniture(el)) leftOutWhole(el, "chrome");
         else if (tag === "PRE" || tag === "CODE") leftOutWhole(el, "code");
-        else if (el.getAttribute("aria-hidden") === "true" || (cs !== null && (cs as any).contentVisibility === "hidden")) leftOutWhole(el, "hidden");
+        else if (attr(el, "aria-hidden") === "true" || (cs !== null && (cs as any).contentVisibility === "hidden")) leftOutWhole(el, "hidden");
       }
       if (boiler) asm.barrier(el); // page chrome separates sections — no merging across
       return;
     }
 
     const hidden = cs ? cs.visibility === "hidden" || cs.visibility === "collapse" : ctx.hidden;
+    if (hidden && !ctx.hidden) opts.onConcealed?.(el, "paint");
     const preserves = cs ? preservesNewlines(cs) : ctx.preserves;
 
     if (flow === "contents") {
@@ -1116,7 +1132,7 @@ export function* collectUnitsInSlices(
    */
   function hasBlockChildren(el: Element, display: string): boolean {
     const blockified = display === "inline-flex" || display === "inline-grid";
-    for (const c of el.children) {
+    for (const c of domProperty(el, "children")) {
       const ccs = styles.get(c);
       const d = ccs?.display ?? "";
       if (ccs && isOutOfFlow(ccs)) continue; // absolutely positioned helpers are not layout
@@ -1149,14 +1165,14 @@ function composedTextLength(root: Element, limit: number): number {
   const trees: (Element | ShadowRoot)[] = [root];
   for (let tree = trees.pop(); tree !== undefined; tree = trees.pop()) {
     // The light tree, in one native call and exactly as this rule always measured it.
-    total += (tree.textContent ?? "").trim().length;
+    total += (domProperty(tree, "textContent") ?? "").trim().length;
     if (total > limit) return total;
     // Then the shadow trees: the element's own — that is the Docs overlay — and the ones
     // hanging inside it. What a slot renders is the host's light children, already counted,
     // so only a shadow tree's own text is added to them.
     const own = tree instanceof Element ? shadowRootOf(tree) : null;
     if (own !== null) trees.push(own);
-    for (const el of tree.querySelectorAll("*")) {
+    for (const el of queryAll(tree, "*")) {
       const sr = shadowRootOf(el);
       if (sr !== null) trees.push(sr);
     }
@@ -1167,6 +1183,12 @@ function composedTextLength(root: Element, limit: number): number {
 /** Composed-tree children: shadow root replaces light children, closed ones included (see
  *  lib/dom/shadow.ts); slots resolve. */
 function composedChildren(el: Element, onShadowRoot?: (root: ShadowRoot) => void): Node[] {
+  // A closed disclosure still lays out its first summary. Its other
+  // descendants can have ordinary computed styles despite being hidden.
+  if (el.localName === "details" && !hasAttr(el, "open")) {
+    const shown = query(el, ":scope > summary");
+    return shown ? [shown] : [];
+  }
   const sr = shadowRootOf(el);
   if (sr) {
     onShadowRoot?.(sr);
@@ -1175,7 +1197,8 @@ function composedChildren(el: Element, onShadowRoot?: (root: ShadowRoot) => void
   if (typeof HTMLSlotElement !== "undefined" && el instanceof HTMLSlotElement) {
     return el.assignedNodes({ flatten: true });
   }
-  return Array.from(el.childNodes);
+  const children = domProperty(el, "childNodes");
+  return Array.from(children);
 }
 
 /**
@@ -1186,20 +1209,34 @@ function composedChildren(el: Element, onShadowRoot?: (root: ShadowRoot) => void
  * list: it asks this first, and only then re-runs the individual predicates to name which
  * of them fired. Read-only, like every predicate here.
  */
-export function isExcludedByAncestry(start: Element): boolean {
+export function isExcludedByAncestry(start: Element, onConcealed?: CollectOptions["onConcealed"]): boolean {
   const plainTextDoc = document.contentType === "text/plain";
   const pageText = pageTextSize(document);
+  // A partial walk can start inside a panel skipped by the full walk. Ask
+  // the browser first. Only inspect ancestor styles when we may be hidden.
+  // display:contents has no box but its children can still be readable.
+  const checkStyle = Element.prototype.checkVisibility?.call(start, { opacityProperty: true }) === false;
   let el: Element | null = start;
+  let child: Element | null = null;
   while (el) {
     const tag = tagOf(el);
+    if (child && tag === "DETAILS" && !hasAttr(el, "open") && query(el, ":scope > summary") !== child) return true;
     if (NO_SCORE_TAGS.has(tag)) return true;
+    if (checkStyle) {
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.opacity === "0" || style.contentVisibility === "hidden") {
+        onConcealed?.(el, style.display === "none" ? "layout" : "paint");
+        return true;
+      }
+    }
     if (tag === "PRE" && !plainTextDoc && !isProsePre(el)) return true;
-    if (el.hasAttribute(MARK_ATTR)) return true;
+    if (hasAttr(el, MARK_ATTR)) return true;
     if (isNoTranslate(el) || isTranslatedInPlace(el)) return true;
-    if ((el as HTMLElement).isContentEditable) return true;
-    if (el.getAttribute("aria-hidden") === "true") return true;
+    if (domProperty(el as HTMLElement, "isContentEditable")) return true;
+    if (attr(el, "aria-hidden") === "true") return true;
     if (isBoilerplate(el, pageText) || isConsentBanner(el)) return true;
-    el = el.parentElement ?? ((el.getRootNode() as ShadowRoot).host ?? null);
+    child = el;
+    el = composedParent(el);
   }
   return false;
 }
@@ -1239,12 +1276,12 @@ const CODE_CLASS_RE =
 const CODE_WRAPPER_LEVELS = 3;
 
 function hasCodeMarkup(el: Element): boolean {
-  if (el.querySelector(CODE_MARKUP_SELECTOR) !== null) return true;
+  if (query(el, CODE_MARKUP_SELECTOR) !== null) return true;
   let cur: Element | null = el;
-  for (let up = 0; cur && up < CODE_WRAPPER_LEVELS; up++, cur = cur.parentElement) {
+  for (let up = 0; cur && up < CODE_WRAPPER_LEVELS; up++, cur = parentOf(cur)) {
     if (up > 0 && tagOf(cur) === "CODE") return true;
-    if (cur.hasAttribute("data-lang") || cur.hasAttribute("data-language")) return true;
-    const hay = `${(cur as HTMLElement).id ?? ""} ${cur.getAttribute("class") ?? ""}`;
+    if (hasAttr(cur, "data-lang") || hasAttr(cur, "data-language")) return true;
+    const hay = `${(cur as HTMLElement).id ?? ""} ${attr(cur, "class") ?? ""}`;
     if (hay.trim() !== "" && CODE_CLASS_RE.test(hay)) return true;
   }
   return false;
@@ -1337,7 +1374,7 @@ function readsAsProse(raw: string): boolean {
  */
 export function isProsePre(el: Element): boolean {
   if (hasCodeMarkup(el)) return false;
-  return readsAsProse(el.textContent ?? "");
+  return readsAsProse(domProperty(el, "textContent") ?? "");
 }
 
 // ---- e-mail quotations ---------------------------------------------------------------
@@ -1393,21 +1430,6 @@ interface Assembler {
 }
 
 /**
- * LaTeXML, which renders arXiv's HTML papers, sets every paragraph in a `div.ltx_para` of
- * its own, so two paragraphs of one section — or a theorem's statement and the paragraph
- * before it — are cousins, never siblings, and a paper's short paragraphs were never read
- * with their neighbours: 12% of the prose of 50 papers went unread that the same papers'
- * PDFs read. The wrapper stands for the paragraph it holds, and in a list the item
- * (`li.ltx_item`) holding that wrapper does, so a list's items are siblings as in any list.
- */
-function paragraphBox(el: Element): Element {
-  const parent = el.parentElement;
-  if (!parent?.classList.contains("ltx_para")) return el;
-  const item = parent.parentElement;
-  return item?.classList.contains("ltx_item") ? item : parent;
-}
-
-/**
  * Merge compatibility: same container (BR-split halves), sibling containers (the
  * paragraphs of one post, <li>s), or a block and the child of its sibling. Anything further
  * apart is a different section and must not merge — except by list markup (`outsideLists`).
@@ -1421,14 +1443,14 @@ function compatible(a: Element, b: Element): boolean {
 
 function near(a: Element, b: Element): boolean {
   if (a === b) return true;
-  a = paragraphBox(a);
-  b = paragraphBox(b);
-  if (a === b) return true;
-  const ap = a.parentElement;
-  const bp = b.parentElement;
+  const ap = parentOf(a);
+  const bp = parentOf(b);
   if (ap && ap === bp) return true;
-  if (ap && bp && (ap === bp.parentElement || bp === ap.parentElement)) return true;
-  return false;
+  if (ap && bp && (ap === parentOf(bp) || bp === parentOf(ap))) return true;
+  // Separately wrapped paragraphs can be part of the same template even if
+  // one sits in a deeper section. Keep unlike boxes (columns, widgets) apart.
+  return !!ap && !!bp && a.localName === b.localName && ap.localName === bp.localName &&
+    attr(ap, "class") === attr(bp, "class") && siblingParagraphs(a, b);
 }
 
 /** Markup that sets an item a level deeper than the text around it without taking it out
@@ -1444,7 +1466,7 @@ const LIST_MARKUP = new Set(["UL", "OL", "LI", "DL", "DT", "DD"]);
  */
 function outsideLists(el: Element): Element {
   let at = el;
-  for (let up = at.parentElement; up && LIST_MARKUP.has(tagOf(up)); up = up.parentElement) at = up;
+  for (let up = parentOf(at); up && LIST_MARKUP.has(tagOf(up)); up = parentOf(up)) at = up;
   return at;
 }
 
@@ -1471,8 +1493,8 @@ function scopesOfScan(): Scopes {
 /** `root` holds `el` in the COMPOSED tree: contains() alone stops at a shadow root. */
 function composedContains(root: Element, el: Element): boolean {
   for (let cur: Element | null = el; cur; ) {
-    if (root.contains(cur)) return true;
-    const shadow = cur.getRootNode();
+    if (Node.prototype.contains.call(root, cur)) return true;
+    const shadow: Node = Node.prototype.getRootNode.call(cur);
     cur = shadow instanceof ShadowRoot ? shadow.host : null;
   }
   return false;
@@ -1496,13 +1518,8 @@ const LAYOUT_WRAPPERS = new Set(["DIV", "SPAN"]);
 function unwrapped(el: Element, scope: Element | null): Element {
   let at = el;
   for (let hops = 0; hops < LAYOUT_WRAPPER_HOPS; hops++) {
-    const parent = at.parentElement;
-    if (!parent || parent === scope || parent.childElementCount !== 1 || !LAYOUT_WRAPPERS.has(tagOf(parent))) break;
-    let alone = true;
-    for (let n = parent.firstChild; n && alone; n = n.nextSibling) {
-      if (n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "") alone = false;
-    }
-    if (!alone) break;
+    const parent = soleParent(at);
+    if (!parent || parent === scope || !LAYOUT_WRAPPERS.has(tagOf(parent))) break;
     at = parent;
   }
   return at;
@@ -1513,8 +1530,8 @@ function unwrapped(el: Element, scope: Element | null): Element {
 function sameBody(a: Element, b: Element): boolean {
   return (
     a !== b &&
-    a.parentElement !== null &&
-    a.parentElement === b.parentElement &&
+    parentOf(a) !== null &&
+    parentOf(a) === parentOf(b) &&
     a.tagName === b.tagName &&
     (a.getAttribute("class") ?? "") === (b.getAttribute("class") ?? "")
   );
@@ -1818,12 +1835,12 @@ function createAssembler(
    * author wrote, and it cuts nothing.
    */
   function amongTheText(f: Frame, label: Element): boolean {
-    const home = label.parentElement;
+    const home = parentOf(label);
     return f.prose.some((r) => {
       const at = r.container.parentElement;
       if (at === home) return true;
       const tag = tagOf(r.container);
-      return (tag === "LI" || tag === "DT" || tag === "DD") && at !== null && at.parentElement === home;
+      return (tag === "LI" || tag === "DT" || tag === "DD") && at !== null && parentOf(at) === home;
     });
   }
 
@@ -2138,7 +2155,7 @@ function createAssembler(
       return;
     }
     if (passageStarts) {
-      const explicit = r.container.matches("p,li,[role=paragraph],[role=listitem]");
+      const explicit = matches(r.container, PARAGRAPH);
       if (r.truncated || (!explicit && r.words < minWords && shortRole(r.text) !== "prose")) {
         if (r.truncated) leftOut([r], "teaser");
         previousParagraph = null;

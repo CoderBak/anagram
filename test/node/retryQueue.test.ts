@@ -8,9 +8,9 @@ describe("passage retries", () => {
   it("gives each passage its own delay with one timer for the document", () => {
     const ready: string[] = [];
     const queue = createRetryQueue<string>(id => ready.push(id));
-    expect(queue.defer("second attempt", 1)).toBe(true);
+    expect(queue.defer("second attempt", 1)).toBe("pending");
     vi.advanceTimersByTime(250);
-    expect(queue.defer("first attempt", 0)).toBe(true);
+    expect(queue.defer("first attempt", 0)).toBe("pending");
     vi.advanceTimersByTime(500);
     queue.defer("first attempt", 0); // duplicate, keep its original deadline
     expect(vi.getTimerCount()).toBe(1);
@@ -43,11 +43,90 @@ describe("passage retries", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("cancels removed work and never schedules exhausted or refused requests", () => {
+  it("continues with increasingly spaced checks and caps the interval", () => {
     const ready = vi.fn();
     const queue = createRetryQueue<string>(ready);
-    expect(queue.defer("persistent", 2)).toBe(false);
+    for (const [attempt, ms] of [[2, 15000], [3, 60000], [4, 300000], [27, 300000]] as const) {
+      expect(queue.defer("unfinished", attempt)).toBe("recheck");
+      vi.advanceTimersByTime(ms - 1);
+      expect(ready).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(ready).toHaveBeenCalledExactlyOnceWith("unfinished");
+      ready.mockClear();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("rechecks long waits on return, coalesces wake events and never retries a hidden page", () => {
+    const ready = vi.fn();
+    const queue = createRetryQueue<string>(ready);
+    queue.defer("long", 7);
+    queue.defer("short", 0);
+    queue.pause();
+    queue.wake();
+    vi.advanceTimersByTime(50);
+    expect(ready).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    queue.resume();
+    queue.wake();
+    expect(ready).not.toHaveBeenCalled(); // the page may still edit its text on resume
+    vi.advanceTimersByTime(0);
+    expect(ready).toHaveBeenCalledExactlyOnceWith("long");
+    queue.defer("long", 8);
+    queue.wake();
+    vi.advanceTimersByTime(950);
+    expect(ready.mock.calls).toEqual([["long"], ["short"]]);
+    vi.advanceTimersByTime(5000);
+    queue.wake();
+    vi.advanceTimersByTime(0);
+    expect(ready).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("honors elapsed wall time even when the laptop suspended its timers", () => {
+    const ready = vi.fn();
+    const queue = createRetryQueue<string>(ready);
+    queue.defer("sleep", 1);
+    vi.setSystemTime(Date.now() + 8 * 3_600_000);
+    queue.wake();
+    vi.advanceTimersByTime(0);
+    expect(ready).toHaveBeenCalledExactlyOnceWith("sleep");
+    queue.defer("clock-change", 1);
+    vi.setSystemTime(Date.now() - 3_600_000);
+    queue.wake();
+    vi.advanceTimersByTime(0);
+    expect(ready).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not mistake a health probe for a return, but remembers a return during an outage", () => {
+    const ready = vi.fn();
+    const queue = createRetryQueue<string>(ready);
+    queue.defer("interrupted", 3);
+    queue.pause();
+    queue.resume();
+    vi.advanceTimersByTime(10_000);
+    expect(ready).not.toHaveBeenCalled();
+    queue.pause();
+    queue.wake();
+    vi.advanceTimersByTime(10_000);
+    expect(ready).not.toHaveBeenCalled();
+    queue.resume();
+    vi.advanceTimersByTime(0);
+    expect(ready).toHaveBeenCalledExactlyOnceWith("interrupted");
+    queue.defer("removed", 5);
+    queue.pause();
+    queue.wake();
+    queue.clear();
+    queue.resume();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("cancels removed work and never schedules refused requests", () => {
+    const ready = vi.fn();
+    const queue = createRetryQueue<string>(ready);
     expect(queue.defer("refused", Infinity)).toBe(false);
+    queue.wake();
     expect(vi.getTimerCount()).toBe(0);
     queue.defer("edited", 0);
     queue.drop("edited");

@@ -136,6 +136,12 @@ await sleep(1200);
 await sweep(page);
 
 const badgeCount = () => page.evaluate((sel) => document.querySelectorAll(sel).length, BADGE_SEL);
+// The host can also contain a spinner, a refusal or an error.
+const waitForScores = (p, scope, count, timeout = 10_000) =>
+  waitFor(p, ({ selector, count }) => {
+    const hosts = document.querySelectorAll(selector);
+    return hosts.length === count && [...hosts].every(h => h.shadowRoot?.querySelector(".pill.scored"));
+  }, { arg: { selector: (scope + " " + BADGE_SEL).trim(), count }, timeout });
 {
   let last = -1;
   const deadline = Date.now() + 25000;
@@ -293,13 +299,13 @@ const clickIn = (id) =>
 await clickIn("#tabbtn");
 check(
   "hidden tab is chipped after the class-flip reveal",
-  await waitFor(page, (sel) => document.querySelectorAll(`#tabpanel ${sel}`).length >= 1, { timeout: 10000, arg: BADGE_SEL }),
+  await waitForScores(page, "#tabpanel", 1),
 );
 
 await clickIn("#details summary");
 check(
   "<details> content is chipped after it is opened",
-  await waitFor(page, (sel) => document.querySelectorAll(`#detailswrap ${sel}`).length >= 1, { timeout: 10000, arg: BADGE_SEL }),
+  await waitForScores(page, "#detailswrap", 1),
 );
 
 const beforeRemove = await badgeCount();
@@ -479,7 +485,7 @@ const renderPdfPages = async (page) => {
   const scored = rendered &&
     (await waitFor(p, (sel) => {
       const pills = [...document.querySelectorAll(sel)].filter((h) => h.shadowRoot?.querySelector(".pill"));
-      return pills.length >= 3 && !pills.some((h) => h.shadowRoot.querySelector(".pill.pending"));
+      return pills.length >= 3 && pills.every(h => h.shadowRoot.querySelector(".pill.scored"));
     }, { timeout: 30000, arg: BADGE_SEL }));
   const pdf = arrived
     ? await p.evaluate((sel) => {
@@ -610,6 +616,30 @@ const para = (tag, i = 0) => `${tag}-${i} ` + Array.from({ length: 84 }, (_, k) 
 const html = (title, body, lang = "en") => `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${title}</title></head><body style="max-width:720px;margin:24px auto;font:15px/1.6 system-ui">${body}</body></html>`;
 const sentSince = (mark, marker) => fixture.textsSince(mark).filter((t) => t.includes(marker)).length;
 const chipsIn = (p, css) => p.evaluate(({ css, sel }) => document.querySelectorAll(`${css} ${sel}`).length, { css, sel: BADGE_SEL });
+
+// Gecko has no paint visibility notifications. The only signal after the
+// attribute change is the end of the transition. Do not scroll or rescan.
+{
+  PAGES["/transitions.html"] = html("Delayed panels", `<style>
+    section { transition: opacity 100ms 650ms, visibility 100ms 650ms }
+    #fade:not([data-open]) { opacity: 0 }
+    #cover:not([data-open]) { visibility: hidden }
+    </style><main><p id="lead">${para("LEAD")}</p>
+    <section id="fade"><p>${para("PANEL", 1)}</p></section>
+    <section id="cover"><p>${para("PANEL", 2)}</p></section></main>`);
+  const p = await browser.newPage();
+  await setViewportSafe(p);
+  const before = fixture.textMark();
+  await p.goto(server.url("/transitions.html"), { waitUntil: "load" });
+  const ready = await waitForScores(p, "#lead", 1);
+  const deferred = sentSince(before, "PANEL-") === 0;
+  await p.evaluate(() => document.querySelectorAll("section").forEach(el => el.toggleAttribute("data-open")));
+  const read = await waitForScores(p, "section", 2);
+  check("panels score after a delayed CSS transition without a scroll",
+    ready && deferred && read && [1, 2].every(i => sentSince(before, "PANEL-" + i) === 1),
+    JSON.stringify({ ready, deferred, read, sent: sentSince(before, "PANEL-") }));
+  await p.close();
+}
 
 // The page-world script (entrypoints/shadow.content.ts) is registered in the MAIN world,
 // and a shadow root attached after the walk — open, or closed — is read.
@@ -774,10 +804,7 @@ for (const how of ["lang", "ids"]) {
 </script>`, "de");
   const p = await browser.newPage();
   await p.goto(server.url(path), { waitUntil: "load" });
-  const settled = await waitFor(p, (sel) => {
-    const hosts = [...document.querySelectorAll(sel)];
-    return hosts.length === 2 && hosts.every((h) => !h.shadowRoot?.querySelector(".pill.pending"));
-  }, { timeout: 15000, arg: BADGE_SEL });
+  const settled = await waitForScores(p, "", 2, 15_000);
   const before = fixture.textMark();
   await p.evaluate(() => window.__translate());
   await sleep(3000);
@@ -955,10 +982,10 @@ await page
   const p = await browser.newPage();
   await setViewportSafe(p);
   await p.goto(pageUrl, { waitUntil: "load" });
-  await sleep(7000); // no scrolling at all
+  const scored = await waitForScores(p, "", snapshot.badgeTotal, 7000); // no scrolling at all
   const n = await p.evaluate((sel) => document.querySelectorAll(sel).length, BADGE_SEL);
   await p.close();
-  check("a page that is never scrolled is scored whole by the idle lane", n === snapshot.badgeTotal, `${n} of ${snapshot.badgeTotal}`);
+  check("a page that is never scrolled is scored whole by the idle lane", scored && n === snapshot.badgeTotal, `${n} of ${snapshot.badgeTotal}`);
 }
 
 // ── 12) A recoverable miss, then an outage in flight. Neither is a verdict. ──
@@ -984,11 +1011,7 @@ if (QUICK) {
       document.body.prepend(el);
       window.scrollTo(0, 0);
     }, id);
-  const settledIn = (id, timeout) =>
-    waitFor(p, ({ sel, pid }) => {
-      const pill = document.querySelector(`#${pid} ${sel}`)?.shadowRoot?.querySelector(".pill");
-      return !!pill && !pill.classList.contains("pending");
-    }, { timeout, arg: { sel: BADGE_SEL, pid: id } });
+  const settledIn = (id, timeout) => waitForScores(p, "#" + id, 1, timeout);
   const pendingIn = id => waitFor(p, ({sel, id}) =>
     !!document.querySelector(`#${id} ${sel}`)?.shadowRoot?.querySelector(".pill.pending"),
     {arg:{sel:BADGE_SEL, id}});
@@ -1034,14 +1057,7 @@ if (QUICK) {
   );
 
   await fixture.resume();
-  const back1 = await waitFor(p, ({ sel, pid }) => document.querySelectorAll(`#${pid} ${sel}`).length >= 1, {
-    timeout: 25000,
-    arg: { sel: BADGE_SEL, pid: "down2" },
-  });
-  const back2 = await waitFor(p, ({ sel, pid }) => {
-    const pill = document.querySelector(`#${pid} ${sel}`)?.shadowRoot?.querySelector(".pill");
-    return !!pill && !pill.classList.contains("band-unknown") && !pill.classList.contains("pending");
-  }, { timeout: 25000, arg: { sel: BADGE_SEL, pid: "down1" } });
+  const [back1, back2] = await Promise.all(["down1", "down2"].map(id => settledIn(id, 25000)));
   const counterUp = (await tabState(downUrl))?.unavailable;
   check(
     "fixture back: waiting paragraphs are re-queued without flashing Unavailable",

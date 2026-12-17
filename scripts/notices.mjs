@@ -26,6 +26,7 @@ const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
 const json = (rel) => JSON.parse(read(rel));
 /** The installed version of an npm package: the notices follow what is really built. */
 const npm = (name) => json(`node_modules/${name}/package.json`).version;
+const detectorUrl = `https://huggingface.co/${json("anagramd/detector-release.json").repository}`;
 const pdfjsPin = () => json("vendor/pdfjs/upstream.json");
 const workerPin = () => json("vendor/document-worker/upstream.json");
 const confusablesPin = () => json("lib/dom/confusables.json");
@@ -110,6 +111,20 @@ const GROUPS = [
       { name: "idb", version: npm("idb"), url: "https://github.com/jakearchibald/idb",
         licence: "ISC", copyright: "Copyright (c) 2016, Jake Archibald",
         where: "The score cache's IndexedDB wrapper.", notice: ["node_modules/idb/LICENSE"], packages: ["idb"] },
+      { name: "WebExt Core Match Patterns", version: npm("@webext-core/match-patterns"), url: "https://github.com/aklinker1/webext-core/tree/main/packages/match-patterns",
+        licence: "MIT", copyright: "Copyright (c) 2022 Aaron",
+        where: "Browser-provided website access patterns.", notice: { compose: "MIT" }, packages: ["@webext-core/match-patterns"] },
+      { name: "tldts", version: npm("tldts"), url: "https://github.com/remusao/tldts",
+        licence: "MIT", copyright: "Copyright (c) 2017 Thomas Parisot, 2018 Rémi Berson",
+        where: `tldts and tldts-core ${npm("tldts-core")}: site preferences, link classification, request limits and reading statistics.`,
+        notice: ["node_modules/tldts/LICENSE"], packages: ["tldts", "tldts-core"] },
+      { name: "Public Suffix List", version: `as distributed with tldts ${npm("tldts")}`, url: "https://publicsuffix.org/list/",
+        licence: "MPL-2.0", copyright: "Public Suffix List contributors",
+        where: "Site boundaries in tldts. Source data at https://publicsuffix.org/list/public_suffix_list.dat." },
+      { name: "noble-hashes", version: npm("@noble/hashes"), url: "https://github.com/paulmillr/noble-hashes",
+        licence: "MIT", copyright: "Copyright (c) 2022 Paul Miller",
+        where: "SHA-256 verification, cache keys and HMAC-SHA-256 for the reading log.",
+        notice: ["node_modules/@noble/hashes/LICENSE"], packages: ["@noble/hashes"] },
       { name: "Valibot", version: npm("valibot"), url: "https://github.com/open-circle/valibot",
         licence: "MIT", copyright: "Copyright (c) Fabian Hiller",
         where: "Validation of messages and replies.", notice: ["node_modules/valibot/LICENSE.md"], packages: ["valibot"] },
@@ -211,11 +226,11 @@ const GROUPS = [
       {"name": "punycode.js", "version": "2.3.1", "url": "https://github.com/mathiasbynens/punycode.js", "licence": "MIT", "copyright": "See the bundled license below.", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/punycode.js/LICENSE-MIT.txt"], "packages": ["punycode.js"], "chunk": "filter.min.mjs"},
       {"name": "entities", "version": "8.1.0", "url": "https://github.com/fb55/entities", "licence": "BSD-2-Clause", "copyright": "Copyright (c) Felix Böhm", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/entities/LICENSE"], "packages": ["entities"], "chunk": "filter.min.mjs"},
       {"name": "entities", "version": "7.0.1", "url": "https://github.com/fb55/entities", "licence": "BSD-2-Clause", "copyright": "Copyright (c) Felix Böhm", "where": "The browser detector uses this package to extract and map retained prose.", "notice": ["node_modules/htmlparser2/node_modules/entities/LICENSE"], "packages": ["entities"], "chunk": "filter.min.mjs"},
-      { name:"Anagram training-input filter", version:"0.4.0 (3c1c990)", url:"https://huggingface.co/CoderBak/anagram-detectors/tree/3c1c9908066659bf5f99b6766495c0dbb7bf7352", licence:"MIT (parser adaptations)", copyright:"ExecutableBookProject, Vitaly Puzrin and Alex Kocharin", where:"The native preprocessing source and the browser Markdown source-position adapter.", notice:["anagramd/anagram_filter/THIRD_PARTY_NOTICES"] },
+      { name:"Anagram training-input filter", version:"0.4.0 (3cddedc)", url:`${detectorUrl}/tree/3cddedc8c302557c3f4d5c8ec6ae6ce8092f8a34`, licence:"MIT (parser adaptations)", copyright:"ExecutableBookProject, Vitaly Puzrin and Alex Kocharin", where:"The native preprocessing source and the browser Markdown source-position adapter.", notice:["anagramd/anagram_filter/THIRD_PARTY_NOTICES"] },
       { name: "hash-wasm", version: npm("hash-wasm"), url: "https://github.com/Daninet/hash-wasm",
         licence: "MIT", copyright: "Copyright (c) 2020 Dani Biró",
         where: "The browser engine worker uses its packaged SHA-256 implementation to verify streamed model files.",
-        notice: ["node_modules/hash-wasm/LICENSE"] },
+        notice: ["node_modules/hash-wasm/LICENSE"], packages: ["hash-wasm"], chunk: "sha256.min.mjs" },
       { name: "ONNX Runtime Web", version: npm("onnxruntime-web"), url: "https://github.com/microsoft/onnxruntime",
         licence: "MIT", copyright: "Copyright (c) Microsoft Corporation",
         where: "The one pin of the npm package (scripts/webengine.mjs), unmodified: its JSPI build, which carries the native WebGPU execution provider and the CPU one (vendor/engine/ort.jspi.min.mjs, ort-wasm-simd-threaded.jspi.mjs and ort-wasm-simd-threaded.jspi.wasm), with this licence beside them as vendor/engine/LICENSE.onnxruntime-web. The WebAssembly build links third-party libraries whose notices Microsoft publishes with ONNX Runtime; those of this version's tag ship verbatim as vendor/engine/ThirdPartyNotices.onnxruntime-web.txt. The PDF reader's document-worker runs the same build: its JavaScript is bundled into vendor/document-worker/worker.js, and it reads the one WebAssembly binary above.",
@@ -330,7 +345,7 @@ const GROUPS = [
       { name: "Python and the engine's Python packages", version: "locked in anagramd/uv.lock", url: "https://pypi.org/",
         licence: "Each package's own", copyright: "Their respective authors",
         where: "A Python runtime from uv's distributions and the packages anagramd/pyproject.toml names (MLX on Apple silicon, PyTorch and Transformers on Windows and on Linux with an NVIDIA GPU, ONNX Runtime, tokenizers, fastText and others), installed from PyPI by uv at the exact versions of anagramd/uv.lock." },
-      { name: "Anagram detector releases", version: "selected in Settings, initially pinned in anagramd/detector-release.json", url: "https://huggingface.co/CoderBak/anagram-detectors",
+      { name: "Anagram detector releases", version: "selected in Settings, initially pinned in anagramd/detector-release.json", url: detectorUrl,
         licence: "See the selected model release", copyright: "See the selected model release",
         where: "Downloaded separately by the selected engine and verified against the release’s SHA-256 hashes. Settings links to the exact revision." },
       { name: "EditLens RoBERTa-large", version: "pinned in anagramd/modelkit.json", url: "https://huggingface.co/pangram/editlens_roberta-large",

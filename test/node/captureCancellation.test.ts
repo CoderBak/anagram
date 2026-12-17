@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeObservers } from "./fakeObservers";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import type { ScoreBatchRequest } from "../../lib/contract";
 import type { Unit, Lane } from "../../lib/types";
@@ -35,9 +36,10 @@ vi.mock("../../lib/capture/scheduler", () => ({createScheduler: (options: {send:
   calls.sends.push(options.send);
   return {enqueue() {}, withdraw() {}, bumpEpoch() {}, stop() {}, pause() {}, resume() {}, pendingCount: () => 0};
 }}));
-vi.mock("../../lib/capture/observers", () => ({PLACE_WAIT_MS: 1000, createObservers: () => ({
-  start() {}, stop() {}, observeUnit() {}, observeRoot() {}, dropUnit() {}, reobserve: calls.reobserve, placed: () => true,
-})}));
+vi.mock(import("../../lib/capture/observers"), async original => ({
+  ...await original(),
+  createObservers: () => fakeObservers({ reobserve: calls.reobserve }),
+}));
 vi.mock("../../lib/render/badge", () => ({createBadgeLayer: () => ({
   remove: calls.remove, teardownAll() {}, resetTheme() {},
 })}));

@@ -15,10 +15,13 @@ export interface AccessSender {
 }
 export type CallerRole = "content" | "reader" | "popup" | "options" | "onboarding" | "paste" | "stats";
 export const SESSION_PORT = "anagram-document";
+/** Only a request rejected before dispatch can be replayed after a new handshake. */
+export const SESSION_REQUIRED = "session_required";
 /** How long a document's session port has to say its session, on both sides of it: the
  *  document gives up on it, and the worker closes it, after this. */
 export const SESSION_HANDSHAKE_MS = 2000;
 export const SESSION_KEY = "__anagramDocumentSession";
+export const ONE_PAGE_SESSION = "__anagramOnePageSession";
 export const SessionSchema = v.pipe(v.string(), v.regex(/^[a-f0-9-]{36}$/));
 const viewNumber = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 export const ScoringViewUpdate = v.strictObject({session: SessionSchema, scoringView: viewNumber});

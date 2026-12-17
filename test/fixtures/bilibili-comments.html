@@ -10,8 +10,8 @@
   (bili-comment-action-buttons-renderer: div#pubdate, like, reply)`; the text is
   `bili-rich-text` → (shadow) `p#contents`, display inline, white-space pre-line, so the
   block that owns the text is `div#content`. Avatar, name and date each sit in a shadow root
-  of their own, where a structural survey of the document cannot see them: this is what the
-  two tag names in lib/dom/scope.ts are for. Written as declarative shadow DOM.
+  of their own, where a structural survey of the document cannot see them. Written as
+  declarative shadow DOM.
 
     alice  a short, a full, a short and a full paragraph (blank lines in one pre-line <p>) →
            ONE unit ×4 (it was two: ×3, ×1)

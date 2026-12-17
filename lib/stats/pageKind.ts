@@ -30,11 +30,13 @@
 // The rule is asked again with each message, and costs a few selector queries and a look at
 // the first paragraphs found. What it looked at is kept with the visit (KindSignals), so the
 // rule can be checked on a labelled sample, or another tried, afterwards (kindFrom).
+import { closest } from "../dom/element";
+import { pageDeclarations } from "../dom/structuredData";
 import type { Unit } from "../types";
 import type { KindSignals, PageKind } from "./model";
 import { DEFAULT_KIND_RULE, type KindRule } from "./lens";
 
-/** Hosts whose pages are feeds whatever their markup says (with their subdomains). */
+/** Feed fallback for pages without a stronger declaration. */
 const FEED_HOSTS = [
   "x.com", "twitter.com", "facebook.com", "instagram.com", "threads.net", "threads.com", "bsky.app",
   "linkedin.com", "mastodon.social", "tumblr.com", "weibo.com", "weibo.cn", "reddit.com", "tiktok.com",
@@ -46,48 +48,27 @@ const FORUM_ADDRESS = /[/?](?:questions?|comments|threads?|t|discussions?)\/[^/]
 /** Forum software as a page's generator meta names it. */
 const FORUM_SOFTWARE = /discourse|vbulletin|phpbb|xenforo|mybb|\bsmf\b|simple machines|ubb\.threads|invision|nodebb|flarum|vanilla/i;
 const FORUM_HOST = /^(?:forums?|community|discuss)\./i;
-const FORUM_TYPES = /"@type"\s*:\s*\[?\s*"(?:QAPage|DiscussionForumPosting)"/;
-const ARTICLE_TYPES = /"@type"\s*:\s*\[?\s*"(?:Article|NewsArticle|BlogPosting|Report|ScholarlyArticle|TechArticle)"/;
-
 /** A post of a feed or a thread, where the markup marks one (lib/dom/scope.ts, DECLARED); the
  *  recorder files paragraphs by it too (lib/stats/recorder.ts). */
 export const POST = 'article, [role="article"], [aria-posinset], [role="listitem"]:not(li)';
 /** How many paragraphs are looked at: the first found, in the walk's order, are the page's own. */
 export const KIND_SAMPLE = 64;
-/** How much of the page's JSON-LD is looked at, at most. */
-const LD_CHARS = 20_000;
-
 function hostIn(host: string, list: readonly string[]): boolean {
   const h = host.toLowerCase().replace(/^www\./, "");
   return list.some((d) => h === d || h.endsWith(`.${d}`));
 }
 
-function structuredData(doc: Document): string {
-  let text = "";
-  for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
-    text += script.textContent ?? "";
-    if (text.length >= LD_CHARS) break;
-  }
-  return text.slice(0, LD_CHARS);
-}
-
-function declares(doc: Document, types: RegExp, itemtypes: RegExp): boolean {
-  for (const el of doc.querySelectorAll("[itemtype]")) if (itemtypes.test(el.getAttribute("itemtype") ?? "")) return true;
-  return types.test(structuredData(doc));
-}
-
 /** What a page says about itself and how its first paragraphs read stand, for the rule. */
 export function kindSignals(doc: Document, address: { hostname: string; pathname: string; search?: string }, units: readonly Unit[]): KindSignals {
-  const forumDeclared = declares(doc, FORUM_TYPES, /schema\.org\/(?:QAPage|DiscussionForumPosting)\b/);
+  const { article: articleTyped, forum: forumDeclared } = pageDeclarations(doc);
   const og = doc.querySelector('meta[property="og:type"]')?.getAttribute("content")?.trim().toLowerCase();
-  const articleTyped = declares(doc, ARTICLE_TYPES, /schema\.org\/(?:Article|NewsArticle|BlogPosting|Report|ScholarlyArticle|TechArticle)\b/);
   const articleDeclared = og === "article" || articleTyped;
   const generator = doc.querySelector('meta[name="generator" i]')?.getAttribute("content") ?? "";
   const sample = units.slice(0, KIND_SAMPLE);
   const posts = new Map<Element, number>();
   let inPosts = 0;
   for (const unit of sample) {
-    const post = unit.topElement.closest(POST);
+    const post = closest(unit.topElement, POST);
     if (!post) continue;
     inPosts++;
     posts.set(post, (posts.get(post) ?? 0) + unit.wordCount);
@@ -123,16 +104,18 @@ export function kindSignals(doc: Document, address: { hostname: string; pathname
 /** The kind the signals make, by `rule`: forum, feed, article or other (a document is the
  *  caller's to say). */
 export function kindFrom(s: KindSignals, rule: KindRule = DEFAULT_KIND_RULE): PageKind {
-  if (s.declared === "forum" || s.forumPath || s.forumSoftware || s.forumHost) return "forum";
-  if (s.feedHost || s.feedRole) return "feed";
+  if (s.declared === "forum") return "forum";
+  if (s.declared === "article" && s.ogOnly === false) return "article";
+  if (s.forumPath || s.forumSoftware || s.forumHost) return "forum";
+  if (s.feedRole) return "feed";
   // A visit kept before the body was measured is filed as it was then.
   const body = s.body ?? Infinity;
   // Declared in og:type alone, an article has a body of text, where anything was read.
   if (s.declared === "article" && (!s.ogOnly || s.sample === 0 || body >= rule.ogBody)) return "article";
+  if (s.ogProduct && s.declared !== "article") return "other";
+  if (s.feedHost) return "feed";
   if (s.sample === 0) return "other";
   if (s.posts >= rule.manyVoices && s.inPosts * 2 > s.sample && s.largestShare < rule.onePost) return "feed";
-  // A product page declares no article (an og:type product with no Article type).
-  if (s.ogProduct && s.declared !== "article") return "other";
   // One author's text: most of the words read stand in one article, or in the page's main
   // with a body of text, or there is such a body.
   if (s.largestShare >= rule.articleShare) return "article";

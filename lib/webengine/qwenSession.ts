@@ -58,7 +58,11 @@ export class QwenSession {
           signal.throwIfAborted();
           const isHead = kind === "heads" && name !== "norm.weight";
           const tensor = (isHead ? heads : backbone).slice(kind === "heads" ? name : `layers.${index}.${name}`, shape);
-          externalData.push({path: name, data: isHead ? tensor : new Blob([(await widenBF16(tensor)).buffer])});
+          // ORT accepts a byte view. Re-wrapping each widened tensor in a Blob
+          // makes Chrome copy it and stream it back during session creation.
+          // Keep just one layer in JS while ORT takes ownership of its weights.
+          const bytes = isHead ? await tensor.arrayBuffer() : (await widenBF16(tensor)).buffer;
+          externalData.push({path: name, data: new Uint8Array(bytes)});
         }
         const bytes = Uint8Array.from(atob(spec.model), c => c.charCodeAt(0));
         const gpuProvider = kind === "linear_attention"

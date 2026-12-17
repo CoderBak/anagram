@@ -20,20 +20,24 @@
 import { launch } from "puppeteer-core";
 import { DOWNLOAD_BYTES } from "./model-server.mjs";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
+import { parseArgs } from "node:util";
 import { join } from "node:path";
 import { deviceBuild } from "../test-build.mjs";
 import { DEVICES } from "../pw/devices.mjs";
 import { firefoxVersion } from "../firefox-harness.mjs";
 
 const firefox = process.env.ANAGRAM_FIREFOX;
-if (!firefox) { console.log("SKIP  Firefox engines — set ANAGRAM_FIREFOX to a Firefox 153+ binary"); process.exit(0); }
+if (!firefox) throw new Error("Set ANAGRAM_FIREFOX to a Firefox 153+ binary");
 const { major, version } = firefoxVersion(firefox);
-if (major < 153) { console.log(`SKIP  Firefox engines — the extension needs Firefox 153 or later, this is ${version}`); process.exit(0); }
+if (!(major >= 153)) throw new Error(`Firefox 153 or later is required, found ${version}`);
 const GECKO_ID = "anagram@coderbak.dev";
 const UUID = "7c1f3d2a-8b4e-4a6f-9d21-5e0c8a7b3f14";
-const HF = process.argv.includes("--hf");
-const REAL_HOSTS = join(homedir(), "Library", "Application Support", "Mozilla", "NativeMessagingHosts", "dev.coderbak.anagram.json");
+const { values: { hf: HF } } = parseArgs({ options: { hf: { type: "boolean" } } });
+// macOS Firefox resolves Application Support from the account, even when HOME
+// points at the disposable test directory. Windows uses the user's registry.
+const usesRealHost = process.platform === "win32" || process.platform === "darwin" &&
+  existsSync(join(userInfo().homedir, "Library", "Application Support", "Mozilla", "NativeMessagingHosts", "dev.coderbak.anagram.json"));
 
 const results = [];
 const check = (name, ok, note = "") => { results.push({ name, ok: !!ok }); console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` — ${note}`}`); };
@@ -98,8 +102,8 @@ await withFirefox(deviceBuild("linux-cpu", DEVICES["linux-cpu"], { browser: "fir
   check("the in-browser engine is offered alongside terminal installation", offered && seen.oneClick, JSON.stringify(seen));
   check("nothing chosen, and Native Messaging not granted, before a pick",
     (await engineOf(setup)) === null && !(await setup.evaluate(() => browser.permissions.contains({ permissions: ["nativeMessaging"] }))));
-  if (process.platform === "darwin" && existsSync(REAL_HOSTS)) {
-    console.log(`SKIP  the local engine's pick — Firefox would reach the host registered in ${REAL_HOSTS}`);
+  if (usesRealHost) {
+    console.log("SKIP  the local engine's pick — Firefox could reach the user's registered host");
     return;
   }
   await setup.click("#engine-pick-native");

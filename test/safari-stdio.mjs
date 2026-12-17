@@ -102,9 +102,17 @@ func ready() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { ready() }
             return
         }
-        let text = "I got the call around six, right when the rice was starting to catch on the bottom of the pan. My brother never rings on weeknights, so I turned the burner off and sat on the floor to listen. He talked for twenty minutes about a dog he was thinking of adopting and never mentioned the thing we both knew he had rung to say. Afterwards the rice was ruined and I ate it anyway."
+        let text = ${JSON.stringify(readFileSync("test/fixtures/detector-passage.txt", "utf8").trim())}
         request("score", ["v": "3.0", "blocks": [["id": "real", "text": text]]]) { result in
-            guard let rows = result["results"] as? [[String: Any]], rows.count == 1, rows[0]["bucket"] is NSNumber else { print(result); exit(1) }
+            guard let rows = result["results"] as? [[String: Any]], rows.count == 1,
+                  let row = rows.first, row["id"] as? String == "real",
+                  let tokens = row["tokens"] as? Int, tokens > 0,
+                  let probabilities = row["probs"] as? [Double],
+                  let bucket = row["bucket"] as? Int, probabilities.indices.contains(bucket),
+                  probabilities.allSatisfy({ (0...1).contains($0) }),
+                  abs(probabilities.reduce(0, +) - 1) < 0.001,
+                  ["insufficient", "degraded", "unsupported"].allSatisfy({ row[$0] as? Bool != true })
+            else { print(result); exit(1) }
             print("Real model through sandboxed XPC → stdio:", result)
             connection.invalidate()
             exit(0)

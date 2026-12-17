@@ -1,8 +1,8 @@
-// scripts/check.mjs — every check CI runs, on this machine, in one command: `npm run check`.
+// scripts/check.mjs — run the local checks with `npm run check`.
 //
 // The suites live in several runners (tsc, vitest, Playwright, plain node and sh scripts,
 // Python's unittest), and running some of them by hand let one go stale unnoticed for days
-// (test/native-browser.mjs). This runs them all in CI's order and ends with one line per
+// (test/native-browser.mjs). This runs them in order and ends with one line per
 // suite. A suite this machine cannot run — no POSIX shell, no Python with the engine's
 // packages — is named and said why, never left out in silence.
 //
@@ -13,17 +13,21 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 
 const ROOT = join(import.meta.dirname, "..");
 const posix = process.platform !== "win32";
 const python = process.env.ANAGRAMD_PYTHON ?? (existsSync(join(ROOT, "anagramd/.venv/bin/python")) ? join(ROOT, "anagramd/.venv/bin/python") : null);
 const workers = process.env.PW_WORKERS ?? "4";
+if (!/^[1-9]\d*%?$/.test(workers)) throw new Error("Set PW_WORKERS to a positive worker count or percentage");
 
 /** name, command, and why it cannot run here (null: it can). */
 const SUITES = [
   ["typecheck", "npm run typecheck", null],
-  ["build", "npm run build", null],
-  ["unit (vitest)", "npx vitest run", null],
+  // Vitest checks the output of each target. A missing build skips its assertions.
+  ["build", "npm run build && npm run build:firefox && npm run build:safari && npm run build:test", null],
+  ["unit (vitest)", "npm run test:node", null],
+  ["PDF codecs", "node test/pdf-codecs-check.mjs", null],
   ["walker (test/unit.mjs)", "node test/unit.mjs", null],
   ["installer", "sh test/installer.sh", posix ? null : "needs a POSIX shell"],
   // Needs the network (PyPI and uv's Python builds), and says SKIP without it.
@@ -35,7 +39,11 @@ const SUITES = [
   ["backend (Python)", "sh test/backend.sh", !posix ? "needs a POSIX shell" : python ? null : "set ANAGRAMD_PYTHON to a Python with the engine's locked packages (anagramd/uv.lock)"],
 ];
 
-const from = process.argv.includes("--from") ? process.argv[process.argv.indexOf("--from") + 1] : null;
+const { values: { from = null } } = parseArgs({ options: { from: { type: "string" } } });
+if (from !== null && (!from || !SUITES.some(([name]) => name.startsWith(from)))) {
+  console.error("Choose a starting suite with --from", SUITES.map(([name]) => name).join(", "));
+  process.exit(2);
+}
 let started = from === null;
 const results = [];
 for (const [name, command, cannot] of SUITES) {
@@ -49,4 +57,6 @@ for (const [name, command, cannot] of SUITES) {
 }
 console.log("\n=== summary");
 for (const [name, outcome] of results) console.log(`${outcome.startsWith("FAILED") ? "✗" : outcome.startsWith("skipped") ? "–" : "✓"} ${name}: ${outcome}`);
-process.exit(results.some(([, outcome]) => outcome.startsWith("FAILED")) ? 1 : 0);
+const ran = results.some(([, outcome]) => !outcome.startsWith("skipped"));
+if (!ran) console.error("No checks ran.");
+process.exit(!ran || results.some(([, outcome]) => outcome.startsWith("FAILED")) ? 1 : 0);

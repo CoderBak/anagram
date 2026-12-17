@@ -79,7 +79,8 @@ describe("EngineHost", () => {
     h.postMessage({ id: "a" });
     const first = FakeWorker.all[0]!;
     first.emit({ type: "ready" });
-    first.emit({ type: "idle" });
+    const snapshot = {configuration:"same-pin", health:{model:{id:"previous"}}};
+    first.emit({ type: "idle", snapshot });
     expect(first.terminated).toBe(false);
     first.emit({ type: "reply", reply: { id: "a" }, idle: true });
     expect(first.terminated).toBe(true);
@@ -87,7 +88,7 @@ describe("EngineHost", () => {
     expect(disconnects()).toBe(0);
     h.postMessage({ id: "b" });
     const second = FakeWorker.all[1]!;
-    expect(second.posted[0]).toMatchObject({ type: "init", idle: true });
+    expect(second.posted[0]).toMatchObject({ type: "init", idle: true, idleSnapshot:snapshot });
     second.emit({ type: "ready" });
     second.emit({ type: "reply", reply: { id: "b" }, idle: true });
     expect(second.terminated).toBe(false);
@@ -95,6 +96,7 @@ describe("EngineHost", () => {
     h.disconnect();
     h.postMessage({ id: "c" });
     expect(FakeWorker.all[2]!.posted[0]).toMatchObject({ type: "init", idle: false });
+    expect(FakeWorker.all[2]!.posted[0]).not.toHaveProperty("idleSnapshot", snapshot);
   });
 
   it("keeps a worker that a request woke before the idle notice was acted on", () => {

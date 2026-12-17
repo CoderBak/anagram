@@ -3,7 +3,7 @@
 The browser launches `native_host.py --home INSTALLATION_DIRECTORY` through Native
 Messaging: length-prefixed JSON on stdin/stdout, no HTTP server or separate daemon. One
 host owns one installation. The installer registers `dev.coderbak.anagram`
-for the exact extension ID and prepares the selected [Anagram detector](https://huggingface.co/CoderBak/anagram-detectors)
+for the exact extension ID and prepares the selected [Anagram detector](https://huggingface.co/cal-data-audit/anagram-detector)
 and fastText language identifier. The component runs the FP32 encoder and CRF locally using ONNX Runtime on the CPU.
 The terminal command `anagram download` resumes preparation for the selected commit.
 Settings can switch the model independently of the component version.

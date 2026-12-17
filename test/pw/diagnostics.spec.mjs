@@ -61,7 +61,7 @@ const articleRead = (page) =>
   page.waitForFunction(() => {
     const paragraphs = [...document.querySelectorAll("#story p")];
     return paragraphs.length > 0 && paragraphs.every((p) =>
-      [...p.querySelectorAll('[data-anagram="host"]')].some((h) => h.shadowRoot?.querySelector(".pill:not(.pending)")));
+      [...p.querySelectorAll('[data-anagram="host"]')].some((h) => h.shadowRoot?.querySelector(".pill.scored")));
   }, null, { timeout: 20000 });
 
 const test = base.extend({

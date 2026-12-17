@@ -60,6 +60,17 @@ const load = () => import("../../lib/backend/engines");
 const engineOf = (reply: NativeReply) => (reply.data as { engine: string }).engine;
 
 describe("the engine in use", () => {
+  it("keeps the chosen tier and revision when an installed detector changes repository", async () => {
+    const { defaultRelease } = await import("../../lib/detectorReleases");
+    const { engineTierChoice } = await import("../../lib/webengine/tierStore");
+    const { tierQuery, tierFromQuery } = await import("../../lib/webengine/tier");
+    const release = { ...defaultRelease, revision: "b".repeat(40), release: "2026-12-01-200m" };
+    const choice = { tier: "fp16", fallback: true, release };
+    await fakeBrowser.storage.local.set({ engineTier: { ...choice,
+      release: { ...release, repository: "CoderBak/anagram-detectors" } } });
+    expect(tierFromQuery(tierQuery(await engineTierChoice.getValue()))).toEqual(choice);
+  });
+
   it("is none before a choice, and every request is refused as unavailable", async () => {
     const { activeEngine, engineTransport } = await load();
     expect(await activeEngine()).toBeNull();
@@ -209,13 +220,19 @@ describe("what the one build carries", () => {
     expect(existsSync(join(firefox!, "engine.html"))).toBe(false);
   });
 
-  it.skipIf(!chrome)("never reads a stand-in device in the shipping build", () => {
-    expect(code(chrome!)).not.toContain("test-device.json");
-    expect(existsSync(join(chrome!, "test-device.json"))).toBe(false);
-  });
+  for (const target of ["chrome-mv3", "firefox-mv2", "safari-mv3"]) {
+    const path = built(target);
+    it.skipIf(!path)(`keeps device and PDF test controls out of ${target}`, () => {
+      const builtCode = code(path!);
+      expect(builtCode).not.toContain("test-device.json");
+      expect(builtCode).not.toContain("__anagramReaderCaps");
+      expect(existsSync(join(path!, "test-device.json"))).toBe(false);
+    });
+  }
 
-  it.skipIf(!test)("…while the test build does, from a file only a suite puts there", () => {
+  it.skipIf(!test)("the test build has inspection hooks and starts without device overrides", () => {
     expect(code(test!)).toContain("test-device.json");
-    expect(existsSync(join(test!, "test-device.json"))).toBe(false);
+    expect(code(test!)).toContain("__anagramReaderCaps");
+    expect(JSON.parse(readFileSync(join(test!, "test-device.json"), "utf8"))).toEqual({});
   });
 });

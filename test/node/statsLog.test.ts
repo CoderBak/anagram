@@ -636,6 +636,30 @@ describe("the kind of page", () => {
     expect(pageKindOf(plain, at("https://news.ycombinator.com/item"), [])).toBe("forum");
   });
 
+  it("uses a declared article across hosts and ignores unrelated types on linked items", () => {
+    const { document } = parseHTML(`<html><body><script type="application/ld+json">broken</script>
+      <script id="data" type="application/ld+json">{"@graph":[{"@type":"WebPage","mainEntity":{"@type":["CreativeWork","https://schema.org/TechArticle"]}}]}</script>
+      <main><article><p>Report</p></article></main></body></html>`);
+    const page = (url: string) => pageKindOf(document, at(url), unitsIn(document, "p"));
+    for (const url of ["https://example.org/a", "https://www.linkedin.com/a", "https://community.example.org/a"])
+      expect(page(url), url).toBe("article");
+    const data = document.getElementById("data")!;
+    data.textContent = JSON.stringify({ "@type": "ItemList", itemListElement: [{ "@type": "QAPage" }] });
+    expect(page("https://example.org/a")).toBe("article");
+    data.textContent = JSON.stringify({ "@type": ["WebPage", "QAPage"] });
+    expect(page("https://example.org/a")).toBe("forum");
+    data.textContent = '{"@type":"DiscussionForumPosting",';
+    expect(page("https://example.org/a")).toBe("article");
+  });
+
+  it("lets declared products and schema.org microdata override a host guess", () => {
+    const url = at("https://www.facebook.com/page");
+    const { document } = parseHTML(`<html><head><meta property="og:type" content="product"></head><body><p>x</p></body></html>`);
+    expect(pageKindOf(document, url, [])).toBe("other");
+    document.body.setAttribute("itemtype", "https://schema.org/CreativeWork https://schema.org/Article");
+    expect(pageKindOf(document, url, [])).toBe("article");
+  });
+
   it("tells a feed by its host, by role=feed, or by many posts", () => {
     const plain = parseHTML("<html><body><p>a</p></body></html>").document;
     expect(pageKindOf(plain, at("https://mobile.x.com/home"), [])).toBe("feed");

@@ -89,7 +89,7 @@ test("later streamed Gemini turns settle in a scrolling conversation with an act
   expect(nativeHost.textsSince().some(text => text.includes("UNSENT DRAFT"))).toBe(false);
 });
 
-test("a malformed score exhausts its retries while a later reply still finishes", async ({ page, pages, nativeHost }) => {
+test("a malformed score backs off while a later reply still finishes", async ({ page, pages, nativeHost }) => {
   pages.serve({ "/app": PAGE("Conversation", `<main><model-response><p>Mismatched reply. ${prose}</p></model-response></main>`) });
   await page.goto(pages.url("/app"));
   const attempts = () => nativeHost.textsSince().filter(text => text.startsWith("Mismatched reply.")).length;
@@ -108,8 +108,8 @@ test("a malformed score exhausts its retries while a later reply still finishes"
   const failed = page.locator("model-response").first();
   await failed.locator(".pill.band-unknown:not(.pending)").click();
   const card = failed.locator(".card:popover-open");
-  await expect(card.locator(".head .verdict")).toHaveText("Unavailable");
+  await expect(card.locator(".head .verdict")).toHaveText("Will retry");
   await expect(card.getByRole("button", { name: "Copy text" })).toBeVisible();
   await expect(card.locator(".big, .dist")).toHaveCount(0);
-  await expect(card.locator(".foot")).toHaveText("Open Anagram in the toolbar to try again.");
+  await expect(card.locator(".foot")).toHaveText("Anagram will try again automatically. To try now, choose Retry in the toolbar menu.");
 });

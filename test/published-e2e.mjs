@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright";
+import detector from "../anagramd/detector-release.json" with { type: "json" };
+import { launchUnpacked } from "./harness.mjs";
 
 const [mode, root] = process.argv.slice(2);
 assert.ok(["inbrowser", "command", "native"].includes(mode) && root, "Expected inbrowser|command|native and a scratch directory containing extension/");
@@ -28,16 +29,14 @@ if (mode === "command") {
 }
 
 async function open() {
-  return chromium.launchPersistentContext(profile, {
-    channel: "chromium", headless: true, locale: "en-US",
+  return launchUnpacked(profile, extension, {
+    headless: true, locale: "en-US",
     env: { ...process.env, HOME: home, XDG_CONFIG_HOME: config },
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, "--disable-gpu", "--no-first-run"],
+    args: ["--disable-gpu"],
   });
 }
 
-async function onboarding(context) {
-  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker", { timeout: 30000 });
-  const id = new URL(worker.url()).hostname;
+async function onboarding({ context, extId: id }) {
   const url = `chrome-extension://${id}/onboarding.html`;
   const page = context.pages().find(p => p.url() === url) ?? await context.newPage();
   if (page.url() !== url) await page.goto(url);
@@ -46,7 +45,7 @@ async function onboarding(context) {
 
 async function expectedModelRevision(setup) {
   if (browserOnly) {
-    const response = await fetch("https://huggingface.co/api/models/CoderBak/anagram-detectors/revision/default");
+    const response = await fetch(`https://huggingface.co/api/models/${detector.repository}/revision/default`);
     assert.ok(response.ok, `Anonymous default model lookup returned HTTP ${response.status}`);
     return (await response.json()).sha;
   }
@@ -92,9 +91,9 @@ async function score(context, setup, text) {
   console.log("Scored", await page.locator("#summary").innerText(), await page.locator("#score").textContent());
 }
 
-let context = await open();
+let run = await open();
 try {
-  let setup = await onboarding(context);
+  let setup = await onboarding(run);
   if (mode === "command") {
     await setup.locator("#install-preview").click();
     const command = await setup.locator("#install-cmd").innerText();
@@ -112,16 +111,16 @@ try {
     assert.equal(health?.model?.calibration, "anagram-detector/1");
     assert.ok(health.model.ver.startsWith(ref), JSON.stringify(health.model));
     console.log(mode, health.model.id, health.model.ver, installed.runtime.active_id, installed.storage.models_bytes, "stored bytes");
-    await score(context, setup, sample);
-    await context.close();
-    context = await open();
-    await context.setOffline(true);
-    setup = await onboarding(context);
+    await score(run.context, setup, sample);
+    await run.context.close();
+    run = await open();
+    await run.context.setOffline(true);
+    setup = await onboarding(run);
     await waitForModel(setup, false);
-    await score(context, setup, sample + " The caretaker later found the missing drawing folded inside a book.");
+    await score(run.context, setup, sample + " The caretaker later found the missing drawing folded inside a book.");
     console.log("PASS", mode, "scored new text after restart with browser networking offline");
   }
 } finally {
-  await context.close();
+  await run.context.close();
   if (browserOnly) await rm(profile, { recursive: true, force: true });
 }

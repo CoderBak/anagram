@@ -1,5 +1,5 @@
 // Local engine files, identified by release commit and SHA-256.
-import { defaultRelease, type DetectorRelease } from "../detectorReleases";
+import { defaultRelease, detectorRepo, type DetectorRelease } from "../detectorReleases";
 import { BUCKET_LABELS, CALIBRATION, LANGUAGE_ID, SUPPORTED_LANGUAGES } from "../contract";
 
 export interface PinnedFile {
@@ -46,7 +46,7 @@ export const LID_PATH = "/vendor/engine/lid.176.ftz";
 
 /** The files setup downloads for `tier`, with their addresses. */
 export function pinnedFiles(_tier: ModelTier = "fp32", release = defaultRelease): PinnedFile[] {
-  return release.files.map(f => ({...f, name: f.sha256, url: `https://huggingface.co/${release.repository}/resolve/${release.revision}/${f.path}`}));
+  return release.files.map(f => ({...f, name: f.sha256, url: `https://huggingface.co/${detectorRepo}/resolve/${release.revision}/${f.path}`}));
 }
 
 export const MODEL_ID = defaultRelease.release;

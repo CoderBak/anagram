@@ -1,4 +1,4 @@
-// test/pdf-codecs-check.mjs — can the PDF view really decode a JPEG2000 or JBIG2 image?
+// test/pdf-codecs-check.mjs — image decoding and recovery from broken font hints.
 //
 // The packaged upstream viewer uses PDF.js's WebAssembly image decoders. Exercise
 // both in the shipping extension so its actual CSP and local assets apply.
@@ -83,7 +83,10 @@ function imagePdf(filter, bytes, { colorSpace, bpc }) {
   );
   objects[catalog - 1] = `<< /Type /Catalog /Pages ${pageTree} 0 R >>`;
   objects[pageTree - 1] = `<< /Type /Pages /Kids [${page} 0 R] /Count 1 >>`;
+  return pdfFile(objects);
+}
 
+function pdfFile(objects) {
   let pdf = "%PDF-1.5\n";
   const offsets = [];
   objects.forEach((body, i) => {
@@ -93,11 +96,38 @@ function imagePdf(filter, bytes, { colorSpace, bpc }) {
   const startxref = Buffer.byteLength(pdf, "latin1");
   pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
   for (const off of offsets) pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${startxref}\n%%EOF\n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${startxref}\n%%EOF\n`;
   return Buffer.from(pdf, "latin1");
 }
 
+// A valid text layer with a missing TrueType hint function, as in ACL paper
+// 2026.findings-emnlp.239. Only change a private copy of the packaged font.
+const sentence = "The ledger lists the year in which each bridge was built.";
+function fontPdf() {
+  const font = readFileSync(join(EXT, "vendor/standard_fonts/LiberationSans-Regular.ttf"));
+  for (let i = 0; i < font.readUInt16BE(4); i++) {
+    const row = 12 + i * 16;
+    const tag = font.toString("ascii", row, row + 4);
+    if (tag !== "fpgm" && tag !== "prep") continue;
+    // No function definitions. The preparation program still calls function 32.
+    const code = tag === "fpgm" ? [0x22] : [0xb0, 32, 0x2b];
+    font.set(code, font.readUInt32BE(row + 8));
+    font.writeUInt32BE(code.length, row + 12);
+  }
+  const text = `BT /F1 14 Tf 24 240 Td (${sentence}) Tj ET`;
+  return pdfFile([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 560 320] /Resources << /Font << /F1 4 0 R >> >> /Contents 7 0 R >>",
+    "<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /Encoding /WinAnsiEncoding /FontDescriptor 5 0 R >>",
+    "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 /FontBBox [-560 -303 1302 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 688 /StemV 80 /FontFile2 6 0 R >>",
+    `<< /Length ${font.length} /Length1 ${font.length} >>\nstream\n${font.toString("latin1")}\nendstream`,
+    `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+  ]);
+}
+
 const DOCUMENTS = {
+  "/font.pdf": fontPdf(),
   "/jpx.pdf": imagePdf("/JPXDecode", JPX, { colorSpace: "/DeviceRGB", bpc: 8 }),
   "/jbig2.pdf": imagePdf("/JBIG2Decode", JBIG2, { colorSpace: "/DeviceGray", bpc: 1 }),
 };
@@ -164,6 +194,12 @@ async function draw(name) {
     )
     .then((h) => h.jsonValue())
     .catch(() => ({ share: 0, red: 0, total: 0 }));
+  if (name === "font.pdf") {
+    await page.waitForFunction(text =>
+      performance.getEntriesByName("anagram-structured").length &&
+      document.querySelector("#viewer .textLayer")?.textContent.includes(text),
+    sentence, {timeout: 20000}).catch(() => problems.push("missing text or structured reading"));
+  }
   const csp = await page.evaluate(() => window.__csp ?? []).catch(() => []);
   await page.close();
   return { ink, problems, csp };
@@ -193,11 +229,17 @@ record(
   JSON.stringify([...jbig2.csp, ...jbig2.problems].slice(0, 3)),
 );
 
+const font = await draw("font.pdf");
+record(
+  "the viewer and paragraph extractor read text with missing TrueType hints without a warning",
+  font.ink.share > 0 && font.csp.length === 0 && font.problems.length === 0,
+  JSON.stringify([...font.csp, ...font.problems]),
+);
 await context.close();
 
 // ---- summary ----------------------------------------------------------------------------
 
-console.log("\n=== PDF IMAGE DECODERS ===");
+console.log("\n=== PDF IMAGES AND FONTS ===");
 for (const r of results)
   console.log(`${r.status.padEnd(4)}  ${r.name}${r.note && r.status !== "PASS" ? `  —  ${r.note}` : ""}`);
 const fails = results.filter((r) => r.status === "FAIL");

@@ -8,26 +8,17 @@
 // known text, so a file handed over cannot be searched for what its owner read; and an export
 // re-keys them again for the file (lib/stats/export.ts), so two files can be told apart unless
 // the owner chose to make them linkable. Pure, and synchronous: the worker hashes as it writes.
-import { Sha256 } from "../webengine/sha256";
+import { hmac as mac } from "@noble/hashes/hmac.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { cyrb53 } from "../hash";
 import { countWords } from "../dom/text";
 
 const encoder = new TextEncoder();
 
-function hexBytes(hex: string): Uint8Array {
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return out;
-}
-
 /** HMAC-SHA-256 of `message` under `key`, as hex (RFC 2104). */
 export function hmac(key: Uint8Array, message: string): string {
-  let k = key.length > 64 ? hexBytes(new Sha256().update(key).digest()) : key;
-  if (k.length < 64) { const padded = new Uint8Array(64); padded.set(k); k = padded; }
-  const inner = new Uint8Array(64), outer = new Uint8Array(64);
-  for (let i = 0; i < 64; i++) { inner[i] = k[i]! ^ 0x36; outer[i] = k[i]! ^ 0x5c; }
-  const innerHash = new Sha256().update(inner).update(encoder.encode(message)).digest();
-  return new Sha256().update(outer).update(hexBytes(innerHash)).digest();
+  return bytesToHex(mac(sha256, key, encoder.encode(message)));
 }
 
 /** A text's, a site's or a title's salted hash: 64 bits of HMAC-SHA-256, as hex. One log of

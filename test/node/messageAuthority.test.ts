@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import { createDocumentAuthority } from "../../lib/access/authority";
-import { callerRole,parseWorkerMessage,permitsMessage,SESSION_PORT,type AccessSender } from "../../lib/access/messages";
+import { callerRole,ONE_PAGE_SESSION,parseWorkerMessage,permitsMessage,SESSION_PORT,type AccessSender } from "../../lib/access/messages";
 import { ACTIONS } from "../../lib/messaging/protocol";
 
 beforeEach(()=>{fakeBrowser.reset();vi.useFakeTimers();});
@@ -23,6 +23,115 @@ function sender(frameId=0,url="https://top.test/article",documentId:string|undef
   return {id:fakeBrowser.runtime.id,url,origin:new URL(url).origin,frameId,documentId,tab:{id:7,url:"https://top.test/article"}};
 }
 describe("document-scoped authorization",()=>{
+  it("invites a missing granted document to reconnect but authorizes it only after a handshake", async () => {
+    const {authority, open} = environment(), source = sender(), session = crypto.randomUUID();
+    expect(await authority.canReconnect(source, session)).toBe(true);
+    expect(await authority.authorize(source, session)).toBeNull();
+    const port = open(source, session);
+    const record = await authority.authorize(source, session);
+    expect(record).toMatchObject({documentId: source.documentId, session});
+    expect(await authority.canReconnect(source, session)).toBe(false);
+    expect(await authority.canReconnect(source, crypto.randomUUID())).toBe(false);
+    expect(await authority.canReconnect({...source, documentId: "replaced"}, session)).toBe(false);
+    expect(port.port.disconnect).not.toHaveBeenCalled();
+    port.close();
+    expect(await authority.canReconnect(source, session)).toBe(true);
+    open(source, session);
+    expect((await authority.authorize(source, session))?.documentKey).not.toBe(record!.documentKey);
+  });
+  it("never recovers foreign, inactive or ungranted senders, or an expired activeTab grant", async () => {
+    const {authority, open, withdraw} = environment(), source = sender(), session = crypto.randomUUID();
+    expect(await authority.canReconnect(source, undefined)).toBe(false);
+    for (const bad of [{...source, id: "foreign"}, {...source, documentLifecycle: "cached"},
+      {...source, origin: "null"}, {...source, frameId: undefined}, sender(1, "https://other.test/")])
+      expect(await authority.canReconnect(bad, session)).toBe(false);
+    withdraw("https://top.test/*");
+    expect(await authority.canReconnect(source, session)).toBe(false);
+    authority.grantOnce({tabId: 7, frameId: 0, documentId: source.documentId, url: source.url!, session});
+    expect(await authority.canReconnect(source, session)).toBe(true);
+    expect(await authority.canReconnect({...source, documentId: "later"}, session)).toBe(false);
+    open(source, session).close();
+    expect(await authority.canReconnect(source, session)).toBe(false);
+  });
+  it("rechecks access when a site is revoked during a reconnect", async () => {
+    const {authority, withdraw} = environment(), source = sender(), session = crypto.randomUUID();
+    const read = Promise.withResolvers<{origins: string[], permissions: []}>();
+    vi.mocked(fakeBrowser.permissions.getAll).mockImplementationOnce(() => read.promise);
+    const pending = authority.canReconnect(source, session);
+    withdraw("https://top.test/*");
+    read.resolve({origins: ["https://top.test/*"], permissions: []});
+    expect(await pending).toBe(false);
+    expect(await authority.canReconnect(source, session)).toBe(false);
+  });
+  it("shares a transient permission read retry and does not cache an outage as a denial", async () => {
+    const {authority} = environment(), source = sender(), session = crypto.randomUUID();
+    const read = vi.mocked(fakeBrowser.permissions.getAll);
+    const fail = async () => { throw new Error("permissions temporarily unavailable"); };
+    read.mockImplementationOnce(fail);
+    const check = () => authority.canReconnect(source, session);
+    expect(await Promise.all([check(), check(), check()])).toEqual([true, true, true]);
+    expect(read).toHaveBeenCalledTimes(2);
+    authority.grantsAdded();
+    read.mockImplementationOnce(fail).mockImplementationOnce(fail);
+    await expect(check()).rejects.toThrow("temporarily unavailable");
+    expect(await check()).toBe(true);
+  });
+  it("rechecks an ongoing one-page run once, in the exact browser document, before reconnecting", async () => {
+    const {authority, open} = environment([]), source = sender(), session = crypto.randomUUID();
+    const execute = vi.spyOn(fakeBrowser.scripting, "executeScript").mockImplementation(async () =>
+      [{documentId: source.documentId, frameId: 0, result: session}]);
+    const allowed = () => authority.canReconnect(source, session);
+    expect(await Promise.all([allowed(), allowed(), allowed()])).toEqual([true, true, true]);
+    expect(execute).toHaveBeenCalledExactlyOnceWith({
+      target: {tabId: 7, documentIds: ["doc-top"]}, func: expect.any(Function), args: [ONE_PAGE_SESSION],
+    });
+    expect(await authority.authorize(source, session)).toBeNull();
+    open(source, session);
+    expect(await authority.authorize(source, session)).not.toBeNull();
+    expect(execute).toHaveBeenCalledOnce();
+    authority.forget(7);
+    expect(authority.hasOnce(7)).toBe(false);
+  });
+  it("never substitutes another frame, session or document for the one the user invoked", async () => {
+    const {authority} = environment([]), source = sender(), session = crypto.randomUUID();
+    const valid = {documentId: source.documentId, frameId: 0, result: session};
+    const execute = vi.spyOn(fakeBrowser.scripting, "executeScript")
+      .mockImplementationOnce(async () => [{...valid, documentId: "different"}])
+      .mockImplementationOnce(async () => [{...valid, frameId: 2}])
+      .mockImplementationOnce(async () => [{...valid, result: crypto.randomUUID()}])
+      .mockImplementationOnce(async () => { throw new Error("activeTab ended"); });
+    expect(await authority.canReconnect({...source, documentId: undefined}, session)).toBe(false);
+    expect(execute).not.toHaveBeenCalled();
+    for (let i = 0; i < 4; i++) expect(await authority.canReconnect(source, session)).toBe(false);
+    expect(execute).toHaveBeenCalledTimes(4);
+    expect(authority.hasOnce(7)).toBe(false);
+  });
+  it.each(["navigation", "revocation"])("ignores a one-page check completed after %s", async change => {
+    const {authority, withdraw} = environment([]), source = sender(), session = crypto.randomUUID();
+    const pending = Promise.withResolvers<void>();
+    vi.spyOn(fakeBrowser.scripting, "executeScript").mockImplementationOnce(async () => {
+      await pending.promise;
+      return [{documentId: source.documentId, frameId: 0, result: session}];
+    });
+    const reply = authority.canReconnect(source, session);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fakeBrowser.scripting.executeScript).toHaveBeenCalledOnce();
+    if (change === "navigation") authority.forget(7); else withdraw("https://top.test/*");
+    pending.resolve();
+    expect(await reply).toBe(false);
+    expect(authority.hasOnce(7)).toBe(false);
+  });
+  it("will not let a delayed permission read replace another live document", async () => {
+    const {authority, open} = environment(), source = sender();
+    const read = Promise.withResolvers<{origins: string[], permissions: []}>();
+    vi.mocked(fakeBrowser.permissions.getAll).mockImplementationOnce(() => read.promise);
+    const pending = authority.canReconnect(source, crypto.randomUUID());
+    const other = {...source, documentId: "other"};
+    const current = open(other);
+    read.resolve({origins: ["https://top.test/*"], permissions: []});
+    expect(await pending).toBe(false);
+    expect(await authority.authorize(other, current.session)).not.toBeNull();
+  });
   it("tracks only injected tabs in a persistent Firefox background and forgets them on navigation", () => {
     const firefox = createDocumentAuthority(true);
     const worker = createDocumentAuthority(false);
@@ -153,8 +262,11 @@ describe("document-scoped authorization",()=>{
   });
   it("allows trusted pasted text without a tab, but not an arbitrary extension page",async()=>{
     const env=environment([]),paste={id:fakeBrowser.runtime.id,url:fakeBrowser.runtime.getURL("/paste.html")};
+    expect(await env.authority.canReconnect(paste, crypto.randomUUID())).toBe(true);
+    expect(await env.authority.canReconnect({...sender(),url:fakeBrowser.runtime.getURL("/reader.html")},crypto.randomUUID())).toBe(true);
     const p=env.open(paste);expect(await env.authority.authorize(paste,p.session)).not.toBeNull();
     const reader={...paste,url:fakeBrowser.runtime.getURL("/unexpected.html")};
+    expect(await env.authority.canReconnect(reader,crypto.randomUUID())).toBe(false);
     expect(callerRole(reader,fakeBrowser.runtime.id,fakeBrowser.runtime.getURL("/"))).toBeNull();
   });
 });

@@ -120,6 +120,19 @@ const results = await page.evaluate(() => {
   }
 
   // ---- walker: unit formation -------------------------------------------------------
+  // A form exposes its controls as properties, even over native DOM methods.
+  // Renaming unrelated controls must leave the reader's output unchanged.
+  for (const attribute of ["id", "name"]) {
+    const read = keys => collect(`<main><p>Before ${words(60)}</p><form>
+      ${keys.map(key => `<input type="hidden" ${attribute}="${key}">`).join("")}
+      <p>Inside ${words(60)}</p></form><p>After ${words(60)}</p></main>`, { passageStarts: new WeakSet() });
+    const reference = read(["search"]);
+    const result = read(["matches", "getAttribute", "hasAttribute", "classList", "closest", "nodeName",
+      "localName", "querySelector", "childNodes", "shadowRoot", "getRootNode"]);
+    check("form control " + attribute + "s leave the surrounding and enclosed passages intact",
+      reference.length === 3 && JSON.stringify(reference) === JSON.stringify(result), JSON.stringify(result));
+  }
+
   let u = collect(`<p>${words(80)}</p>`);
   check("long paragraph → one 1-part unit", u.length === 1 && u[0].parts === 1, JSON.stringify(u.map(x => [x.parts, x.words])));
 
@@ -185,6 +198,16 @@ const results = await page.evaluate(() => {
   check("paragraphs each in a wrapper of one template are one body of text", u.length === 1 && u[0].parts === 2, JSON.stringify(u.map(x => [x.parts, x.words])));
   u = collect(`<div class="layout"><div class="main"><p>${words(40)}</p></div><div class="side"><p>${words(40)}</p></div></div>`);
   check("…while two different boxes side by side are still two places", u.length === 0, JSON.stringify(u.map(x => [x.parts, x.words])));
+  for (const attribute of ["data-author", "data-speaker", "data-message-author-role", "itemscope"]) {
+    const block = (author, count) => `<div ${attribute}="${author}">${Array.from({ length: count },
+      (_, i) => `<p>${author} wrote ${words(40 + i)}.</p>`).join("")}</div>`;
+    for (const outer of ["section", "article"]) {
+      const units = collect(`<${outer}>${block("Alice", 2)}${block("Bob", 1)}${block("Carol", 1)}</${outer}>`);
+      check(`${outer}: only paragraphs within one ${attribute} declaration can be combined`,
+        units.length === 1 && units[0].parts === 2 && !/Bob|Carol/.test(units[0].text),
+        JSON.stringify(units.map(x => [x.parts, x.words])));
+    }
+  }
   u = collect(`<div class="thread"><div class="paragraph"><p>${words(40)}</p></div><div class="meta"><div class="who"><span>alice 2h</span></div></div><div class="paragraph"><p>${words(40)}</p></div></div>`);
   check("…and a name row between two such boxes still ends the text", u.length === 0, JSON.stringify(u.map(x => [x.parts, x.words])));
 
@@ -625,6 +648,19 @@ const results = await page.evaluate(() => {
       ...apart(`${REPLY}<div class="moz-cite-prefix">On 14/09/2026 09:12, Alice Moreau wrote:<br></div><blockquote type="cite" cite="mid:1@example.org">${QUOTED}</blockquote>`));
     check("mail: a quotation inside the history interrupts it without ending it",
       ...apart(`${REPLY}<div id="x_divRplyFwdMsg" dir="ltr"><font>${HEADER}</font></div><div>QUOTED-A ${sent(40)}</div><blockquote><p>INNER ${sent(20)}</p></blockquote><div>QUOTED-B ${sent(40)}</div>`));
+    check("mail: unstyled sender and recipient fields work across languages and inline wrappers",
+      ...apart(`${REPLY}<div><span>发件人：</span>Alice Moreau &lt;a@example.org&gt;<br>日期：2026-09-14<br>
+        收件人：Bob &lt;b@example.org&gt;<br>主题：Hall roof</div>${QUOTED}`));
+    // A border is a style choice. The same prose must survive a change of theme or export tool.
+    for (const style of ["", "border-top:solid #E1E1E1 1pt", "border-top:#b5c4df 1pt solid",
+      "padding-top:5px;border-top-color:rgb(229,229,229)"]) {
+      u = collect(`<article><div style="${style}"><p>ORDINARY ${sent(70)}</p></div></article>`);
+      check(`mail: article text survives ${style || "an unstyled box"}`,
+        u.length === 1 && u[0].text.includes("ORDINARY"), JSON.stringify(u));
+    }
+    u = collect(`<article><p>Office: staff@example.org<br>Backup: admin@example.org<br>Duties: ${sent(65)}</p></article>`);
+    check("mail: labeled rows with addresses can still hold a paragraph",
+      u.length > 0 && u.some(unit => unit.text.includes("Duties:")), JSON.stringify(u));
     // …and what is no mail history stays one voice.
     u = collect(`<div class="msg">${REPLY}<div style="border-top:1px solid #e1e1e1;padding-top:8px">${QUOTED}</div></div>`);
     check("mail: a page's own light-grey rule in pixels is no Outlook splitter", u.length === 1 && u[0].parts === 4, JSON.stringify(u.map(x => [x.parts, x.words])));
@@ -1738,6 +1774,24 @@ const results = await page.evaluate(() => {
     const item = (n) => `<li class="ltx_item"><span class="ltx_tag ltx_tag_item">1.</span> ${para(n)}</li>`;
     u = collect(`<section class="ltx_section">${para(80)}<ol class="ltx_enumerate">${item(40)}${item(40)}</ol></section>`);
     check("the short items of a paper's list are read together", u.length === 2 && u[1].parts === 2, JSON.stringify(u.map(x => [x.parts, x.words])));
+    for (const [prefix, together] of [
+      ["<strong>1.</strong>", true], ["<em>[2]</em>", true], ["<mark>٣)</mark>", true],
+      ['<b><a href="/author">1.</a></b>', false], ['<span role="button">1.</span>', false],
+      ['<span data-author="someone">1.</span>', false], ["<span>Chapter</span>", false],
+    ]) {
+      const row = `<li>${prefix}<div><p>${words(40)}.</p></div></li>`;
+      const units = collect(`<ol>${row}${row}</ol>`);
+      check("ordered list distinguishes formatting from separate content: " + prefix,
+        together ? units.length === 1 && units[0].parts === 2 : units.length === 0,
+        JSON.stringify(units.map(x => [x.parts, x.words])));
+    }
+    const paper = `<section>${para(40)}<div class="ltx_theorem">${para(40)}</div></section><ol>${item(40)}${item(40)}</ol>`;
+    const reference = collect(paper);
+    for (const layout of [paper.replaceAll("ltx_", "layout-"), paper.replace(/ class="[^"]+"/g, "")]) {
+      const actual = collect(layout);
+      check("removing or replacing a publisher's classes preserves the same text and boundaries",
+        reference.length > 0 && JSON.stringify(actual) === JSON.stringify(reference), JSON.stringify(actual.map(x => x.words)));
+    }
     // (Boxes of one template that hold nothing but their paragraph are read together on any
     // page — see "paragraphs each in a wrapper of one template" — so the guard is a box that
     // holds something besides its paragraph, where the next person's comment would stand.)
@@ -1800,6 +1854,16 @@ const results = await page.evaluate(() => {
     sandbox.querySelector("#ovl").attachShadow({ mode: "open" }).innerHTML = `<p>${words(80)}</p><p>${words(85)}</p>`;
     const inside = PW.collectUnits(sandbox).map((x) => ({ parts: x.parts.length, words: x.wordCount }));
     check("a fixed-position shadow host holding a document is walked", inside.length === 2 && inside[0].words === 80, JSON.stringify(inside));
+    sandbox.innerHTML = "<discussion-root></discussion-root>";
+    const thread = sandbox.firstElementChild.attachShadow({mode:"open"});
+    for (const name of ["first", "second"]) {
+      const entry = thread.appendChild(document.createElement("discussion-post"));
+      entry.attachShadow({mode:"open"}).innerHTML = `<div><p>${name} ${words(80)}</p><p>${name} ${words(85)}</p></div>`;
+    }
+    const posts = PW.collectUnits(sandbox);
+    check("nested components separate authors but keep each post together",
+      posts.length === 2 && posts.every(p => p.parts.length === 2 && !(p.text.includes("first") && p.text.includes("second"))),
+      JSON.stringify(posts.map(p => p.parts.length)));
     sandbox.innerHTML = `<div style="position:fixed;inset:0"><div id="deep"></div></div>`;
     sandbox.querySelector("#deep").attachShadow({ mode: "open" }).innerHTML = `<p>${words(80)}</p>`;
     const nested = PW.collectUnits(sandbox).map((x) => ({ parts: x.parts.length, words: x.wordCount }));
@@ -2978,18 +3042,24 @@ const abandon = (p) => { void p.close().catch(() => undefined); };
   const r = await rf.evaluate(async () => {
     const WORDS = "the quick brown fox jumps over a lazy dog while rain falls gently on rooftops and children read books near warm windows during long quiet evenings".split(" ");
     const words = (n) => Array.from({ length: n }, (_, i) => WORDS[i % WORDS.length]).join(" ") + ".";
-    document.body.innerHTML = `<div class="post"><div id="box" style="width:400px;height:150px;overflow:hidden"><div id="pad" style="height:0"></div><p id="first">${words(80)}</p><h3>A heading keeps the two apart</h3><p>${words(120)}</p></div></div>`;
+    document.body.innerHTML = `<div class="post"><div id="box" style="width:400px;overflow:hidden"><div id="pad" style="height:0"></div><p id="first">${words(80)}</p><h3>A heading keeps the two apart</h3><p>${words(120)}</p></div></div>`;
     const layer = window.PW_LAYER = PW.createBadgeLayer();
     const box = document.getElementById("box");
+    // Different default fonts wrap at different words. Start with the first
+    // paragraph visible and the second clipped, then move the first below the fold.
+    const first = document.getElementById("first");
+    const top = box.getBoundingClientRect().top;
+    box.style.height = Math.ceil(first.getBoundingClientRect().bottom - top + parseFloat(getComputedStyle(first).fontSize)) + "px";
+    const clipped = box.scrollHeight > box.clientHeight;
     const units = PW.collectUnits(document.body);
     for (const unit of units) {
       const result = { id: unit.id, bucket: 0, probs: [0.9, 0.06, 0.03, 0.01], score: 0.05 };
       layer.render(unit, PW.unitVerdict(unit.id, unit.text.length, [{ start: 0, end: unit.text.length, result }]));
     }
     const inFirst = document.querySelector('#first [data-anagram="host"]');
-    const before = { placedInsideBox: !!inFirst && box.contains(inFirst), units: units.length };
+    const before = { clipped, placedInsideBox: !!inFirst && box.contains(inFirst), units: units.length };
     // The page reflows under the chip: something above the paragraph grows.
-    document.getElementById("pad").style.height = "300px";
+    document.getElementById("pad").style.height = box.clientHeight + "px";
     await new Promise((done) => setTimeout(done, 400));
     return {
       ...before,
@@ -3000,7 +3070,7 @@ const abandon = (p) => { void p.close().catch(() => undefined); };
   });
   results.push({
     name: "a chip left inside a clipped box is moved out when the page reflows under it",
-    ok: r.placedInsideBox && !r.stillInsideBox && r.afterBox && r.chips === 2,
+    ok: r.clipped && r.placedInsideBox && !r.stillInsideBox && r.afterBox && r.chips === 2,
     note: JSON.stringify(r),
   });
   await rf.close();

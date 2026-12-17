@@ -24,7 +24,8 @@ import { CONTRACT_VERSION, PAGE_IN_FLIGHT, modelDim } from "../contract";
 import { collectUnitsInSlices, inPageOrder, type CollectOptions } from "../dom/walker";
 import { SLICE_MS, finishInSlices } from "../slices";
 import { restoreSplits } from "../dom/splits";
-import { paragraphBox, siblingParagraphs } from "../dom/siblings";
+import { PARAGRAPH, paragraphBox, siblingParagraphs } from "../dom/siblings";
+import { closest, matches, domProperty, elementOf, parentOf } from "../dom/element";
 import { detectorWordCount } from "../webengine/detectorScore";
 import { groupPassages } from "../plan/passages";
 import { detectorText, MIN_WORDS, partTextOf, isShortText, MAX_UNIT_TEXT_CHARS } from "../dom/text";
@@ -121,7 +122,7 @@ export interface Orchestrator {
   flaggedCount(): number;
   /** Number of units skipped as an unsupported language (popup GET_TAB_STATE). */
   unsupportedCount(): number;
-  /** Number of units left with a degraded "Unavailable" verdict (popup GET_TAB_STATE). */
+  /** Number of units still without a verdict that the toolbar can retry. */
   unavailableCount(): number;
   /** Document-specific action shown in the toolbar (Google Docs reading view etc.). */
   setPageAction(label: string | null, onAction?: () => void): void;
@@ -260,9 +261,8 @@ export interface OrchestratorOptions {
 }
 
 export function createOrchestrator(
-  // The context is part of the content-script contract and deliberately unused; the PDF
-  // reader runs the same pipeline from an extension page, where there is no context.
-  _ctx: ContentScriptContext | null,
+  // The PDF reader runs in an extension page without a content script.
+  ctx: ContentScriptContext | null,
   opts: OrchestratorOptions = {},
 ): Orchestrator {
   const toolbarOwner = opts.toolbarOwner ?? true;
@@ -410,7 +410,7 @@ export function createOrchestrator(
     learned(status) {
       learnDevice(status);
       // A user can repair the engine and press Retry in the popup or Settings
-      // after a different tab (including a PDF) has exhausted its two attempts.
+      // while a different tab (including a PDF) is waiting for a slower retry.
       // That tab learns of the click on its normal health check. No broadcast
       // or new work in healthy or hidden tabs.
       if (status?.retryAt && lastRetryAt !== status.retryAt) {
@@ -419,7 +419,7 @@ export function createOrchestrator(
         if (backend.down && status.active === "down") return;
         lastRetryAt = status.retryAt;
         if (!backend.down) return;
-        planningAttempts = 0;
+        if (Number.isFinite(planningAttempts)) planningAttempts = 0;
         retryUnavailable();
       }
     },
@@ -430,6 +430,7 @@ export function createOrchestrator(
   /** The tab is in the background: dispatch is paused until it is shown again. */
   let pageHidden = false;
   let inPageCache = false;
+  let suspended = false;
   /** The flagged unit the last jump parked on. Without it a second next-flagged press
    *  would re-pick the paragraph the first one centred, since "the next one past the
    *  scroll position" is that very paragraph. */
@@ -808,7 +809,8 @@ export function createOrchestrator(
         reading.trackShort(nodes);
       },
       onShadowRoot: observers.observeRoot,
-      onTransparent: observers.watchReveal,
+      onConcealed: observers.watchReveal,
+      editing: observers.editing,
       // What the walk left out, for the reading log; only while it records.
       ...(reading.running() ? { onLeftOut: reading.leftOut } : {}),
     };
@@ -828,8 +830,8 @@ export function createOrchestrator(
     const generation = captureGeneration;
     const floor = minimumWords;
     const passageStarts = new WeakSet<Unit>();
-    const leaf = root instanceof Element && (root.closest("p,li") ??
-      (root.matches("div,span") && !root.querySelector("p,li,div,section,article") ? root : null));
+    const leaf = root instanceof Element && (closest(root, PARAGRAPH) ??
+      (matches(root, "div,span") && !root.querySelector(`${PARAGRAPH},div,section,article`) ? root : null));
     const walkRoot = leaf ? paragraphBox(leaf).parentElement ?? root : root;
     const atoms = await walk(walkRoot, { ...options, claimFilter: undefined, minWords: floor, passageStarts });
     if (signal.aborted) return [];
@@ -843,6 +845,10 @@ export function createOrchestrator(
       const reply = await requestTokenCounts(texts, model?.id === "none" ? undefined : model ?? undefined, capture.signal);
       if (generation === captureGeneration) {
         backend.heard(reply.backend);
+        if (reply.backend === "refused") {
+          retries.drop("plan");
+          planningAttempts = Infinity;
+        }
       }
       return reply.counts;
     });
@@ -873,15 +879,20 @@ export function createOrchestrator(
 
   // An unrelated menu hover or animation should not search every passage on
   // the page. Remember ancestors, without keeping removed subtrees alive.
-  const passageParents = new WeakSet<Element>();
+  let passageParents = new WeakSet<Element>();
   function notePassagePath(el: Element | null): void {
-    for (let at = el; at && !passageParents.has(at); at = themeParent(at)) passageParents.add(at);
+    for (let at = el; at && !passageParents.has(at); at = themeParent(at)) {
+      passageParents.add(at);
+      observers.watchSurface(at);
+    }
   }
 
   /** Register freshly collected units: claim their nodes, observe, index. */
   function ingestUnits(units: Unit[]): void {
+    // The text may have changed while the walker waited for token counts.
+    const editing = observers.editing.size ? heldBy(observers.editing) : undefined;
     for (const u of units) {
-      if (unitsById.has(u.id)) continue;
+      if (unitsById.has(u.id) || (editing && u.parts.some(part => editing(part.container)))) continue;
       // Let a restated passage take over its reading time before the old unit retires.
       reading.track(u);
       // A node is one unit's: a unit minted on nodes another still holds (the PDF reader's,
@@ -893,8 +904,8 @@ export function createOrchestrator(
         }
       }
       unitsById.set(u.id, u);
-      if (!opts.placeBadge) notePassagePath(u.container);
       for (const part of u.parts) {
+        if (!opts.placeBadge) notePassagePath(part.container);
         for (const n of part.nodes) {
           nodeOwner.set(n, u);
           shortTexts.delete(n); // it found neighbours after all — it is read now
@@ -965,10 +976,11 @@ export function createOrchestrator(
    */
   /** A token count that meets a stopped engine pauses the same work as a
    * failed score. Both wait for the engine to come back before retrying. */
-  const countTokensFor = (generation: number) => async (texts: string[]) => {
+  const countTokensFor = (generation: number, denied?: () => void) => async (texts: string[]) => {
     if (generation !== captureGeneration) return null;
     const reply = await requestTokenCounts(texts, undefined, capture.signal);
     if (generation === captureGeneration) {
+      if (reply.backend === "refused") denied?.();
       backend.heard(reply.backend);
     }
     return reply.counts;
@@ -979,13 +991,14 @@ export function createOrchestrator(
     const timed = pace !== null && lane === "background";
     const began = performance.now();
     let chars = 0;
+    let refusedCount = false;
     const read = await readParagraphs(units, async (blocks, owners) => {
       if (!timed) return scoreBlocks(blocks, owners, lane, generation);
       const cached = new Set(blocks.filter((b) => cache.get(b.text)).map((b) => b.id));
       const out = await scoreBlocks(blocks, owners, lane, generation);
       chars += engineRead(blocks, cached, out).chars;
       return out;
-    }, countTokensFor(generation));
+    }, countTokensFor(generation, () => { refusedCount = true; }));
     if (timed && generation === captureGeneration) pace!.done(performance.now() - began, chars);
     if (generation !== captureGeneration) {
       // Clearing a cache leaves existing verdicts visible, but an abandoned batch
@@ -1003,7 +1016,11 @@ export function createOrchestrator(
     const out: UnitVerdict[] = [];
     for (const unit of units) {
       const windows = read.get(unit.id);
-      if (windows) out.push(unitVerdict(unit.id, unit.text.length, windows, unit.text));
+      if (windows) {
+        const verdict = unitVerdict(unit.id, unit.text.length, windows, unit.text);
+        if (refusedCount && verdict.result.degraded) attempts.set(unit, Infinity);
+        out.push(verdict);
+      }
       // Hard transport failure (extension reloaded/updated mid-flight): some window of
       // this unit was never answered — retire its pending chip instead of leaving
       // "analyzing…" stuck on the page forever.
@@ -1173,31 +1190,21 @@ export function createOrchestrator(
     return out;
   }
 
-  /**
-   * The extension context was invalidated under us (update/reload). Stop all
-   * observation, scheduling and timers WITHOUT tearing down rendered badges —
-   * the reader keeps what was analyzed; new content simply stops being scored.
-   */
+  // An extension update leaves the old script's DOM and callbacks alive. Only
+  // that script owns its marks and split text. Retire it on the next change,
+  // including a replacement reader adding its first chip. A sleeping worker
+  // leaves runtime.id intact and must keep the existing scores.
   let frozen = false;
   function freeze(): void {
     if (frozen) return;
     frozen = true;
-    cancelPendingPaint();
-    removePending();
-    retries.clear();
-    retireCapture();
-    try {
-      observers.stop();
-      scheduler.stop();
-      reading.stop(false); // no message can reach the worker any more
-    } catch {
-      /* observers may be half-dead — freezing must never throw */
-    }
-    unwatchUrl();
-    backend.halt();
-    unwatchVisibility();
-    pace?.watch(false);
-    fling.watch(false);
+    ctx?.notifyInvalidated();
+    stop();
+  }
+
+  function stillInstalled(): boolean {
+    if (ctx && !contextAlive()) freeze();
+    return !frozen;
   }
 
   // --- dispatch: held while the daemon is down or nobody can see the tab -----------------
@@ -1216,23 +1223,24 @@ export function createOrchestrator(
   /** A hidden tab asks the engine for nothing — no chip there can be read — and picks up
    *  where it was when it is shown again, as Firefox's full-page translation does. */
   function onVisibilityChange(): void {
-    pageHidden = inPageCache || document.visibilityState === "hidden";
+    if (!stillInstalled()) return;
+    const wasHidden = pageHidden;
+    pageHidden = inPageCache || suspended || document.visibilityState === "hidden";
     backend.setHidden(pageHidden);
-    if (!pageHidden && retryPlanning && !backend.down && !retries.has("plan")) {
+    if (!pageHidden && retryPlanning && !backend.down && !retries.has("plan") && planningAttempts !== Infinity) {
       // A deferred walk is not a request to retry unrelated failed scores.
       retryPlanning = false;
       refresh();
     }
     syncDispatch();
+    if (wasHidden && !pageHidden) retries.wake();
     if (!pageHidden) schedulePrefetch();
   }
 
-  // The document port closes on pagehide, even when Chrome saves this entire
-  // document for Back. Retire that work before its cancelled replies can paint
-  // a failure. send() returns interrupted units to the viewport observers.
-  function onPageHide(event: PageTransitionEvent): void {
-    if (!event.persisted) return;
-    inPageCache = true;
+  // A frozen tab can lose the worker while a request is in flight. Retire
+  // unfinished work before a late rejection can paint a failure. send() returns
+  // interrupted units to the observers. Scored units and their cards stay put.
+  function interrupt(): void {
     pageHidden = true;
     backend.setHidden(true);
     syncDispatch();
@@ -1240,9 +1248,33 @@ export function createOrchestrator(
     retireCapture();
   }
 
+  function onFreeze(event: Event): void {
+    if (!event.isTrusted || inPageCache || suspended) return;
+    suspended = true;
+    interrupt();
+    advanceScoringView();
+  }
+
+  function onResume(event: Event): void {
+    if (!event.isTrusted || !suspended) return;
+    suspended = false;
+    onVisibilityChange();
+  }
+
+  // A laptop can also wake with the same tab visible and no visibilitychange.
+  function onFocus(event: Event): void {
+    if (event.isTrusted && !pageHidden) retries.wake();
+  }
+
+  function onPageHide(event: PageTransitionEvent): void {
+    if (!event.persisted) return;
+    inPageCache = true;
+    if (!suspended) interrupt();
+  }
+
   function onPageShow(event: PageTransitionEvent): void {
     if (!event.persisted || !inPageCache) return;
-    inPageCache = false;
+    inPageCache = suspended = false;
     // The next message opens a fresh, authorized port. Even a completely
     // scored page needs to restore the tab's count and notice a model change.
     lastBadgeSent = -1;
@@ -1253,9 +1285,12 @@ export function createOrchestrator(
 
   function unwatchVisibility(): void {
     document.removeEventListener("visibilitychange", onVisibilityChange);
+    document.removeEventListener("freeze", onFreeze);
+    document.removeEventListener("resume", onResume);
+    window.removeEventListener("focus", onFocus);
     window.removeEventListener("pagehide", onPageHide, true);
     window.removeEventListener("pageshow", onPageShow);
-    inPageCache = false;
+    inPageCache = suspended = false;
   }
 
   // --- daemon down / back: lib/capture/backendWatch.ts --------------------------------
@@ -1291,8 +1326,8 @@ export function createOrchestrator(
     return false;
   }
 
-  /** Automatic retries are still pending work. Re-enter the viewport queue
-   * without removing the pending chip or touching any settled passages. */
+  /** Re-enter the viewport queue without replacing the chip. A slow recheck
+   * may replace a failed verdict, never a successful one. */
   function retryReady(item: Unit | "plan"): void {
     if (!started || frozen) return;
     if (item === "plan") {
@@ -1302,16 +1337,21 @@ export function createOrchestrator(
       refresh();
       return;
     }
-    if (unitsById.get(item.id) !== item || item.isScored || !stillCurrent(item)) return;
+    if (unitsById.get(item.id) !== item || !stillCurrent(item)) return;
+    if (item.isScored) {
+      if (!verdictsById.get(item.id)?.willRetry) return;
+      verdictsById.delete(item.id);
+      item.isScored = false;
+    }
     attempts.set(item, (attempts.get(item) ?? 0) + 1);
     observers.observeUnit(item);
     schedulePrefetch();
   }
 
-  /** A deliberate Retry gives exhausted passages a new budget. A request
+  /** A deliberate Retry skips the wait and restores the two short retries. A request
    * refused by the worker is never retried in response to another tab. */
   function retryUnavailable(thisPage = false): void {
-    if (retryPlanning && !pageHidden && !backend.down) {
+    if (retryPlanning && !pageHidden && !backend.down && (thisPage || Number.isFinite(planningAttempts))) {
       retries.drop("plan");
       retryPlanning = false;
       planningAttempts = 0;
@@ -1322,6 +1362,7 @@ export function createOrchestrator(
       if (!v.result.degraded) continue;
       const unit = unitsById.get(id);
       if (!unit || (!thisPage && attempts.get(unit) === Infinity) || !stillCurrent(unit)) continue;
+      retries.drop(unit);
       attempts.delete(unit);
       badges.remove(id);
       clearHighlight(id);
@@ -1355,16 +1396,14 @@ export function createOrchestrator(
     return true;
   }
 
-  /**
-   * The worker's caches were cleared, so this layer — which answers before them — has to go
-   * too. Nothing is re-scanned or repainted: the verdicts on the page were real when they
-   * were made, and the user cleared the caches to affect what happens NEXT. What was being
-   * scored is asked for again (see send()); the worker gave up its own share of that work
-   * when it cleared, before it said so (router.invalidate in lib/backend/router.ts).
-   */
+  /** Match the worker's cache clear without removing visible verdicts.
+   *  send() already retries scores cancelled by router.invalidate(). */
   function forgetCached(): void {
     retireCapture();
     cache.clear();
+    // An interrupted walk has no queued units yet. Repeat the walk with
+    // the live claims intact, so completed passages keep their scores.
+    if (pendingWalks) refresh();
   }
 
   /**
@@ -1378,11 +1417,15 @@ export function createOrchestrator(
       const unit = unitsById.get(v.id);
       if (!unit || unit.isScored) continue; // invalidated or already answered
       observers.dropUnit(unit);
-      // Until retries run out this is not a verdict. Keeping it out of the
-      // result map also keeps the report, history and repaints consistent.
-      if (v.result.degraded && retries.defer(unit, attempts.get(unit) ?? 0)) {
-        if (backend.down) badges.remove(unit.id);
-        continue;
+      // Only short waits show a busy chip. A longer interruption gets a
+      // quiet status with manual Retry still available in the toolbar.
+      if (v.result.degraded) {
+        const next = retries.defer(unit, attempts.get(unit) ?? 0);
+        if (next === "pending") {
+          if (backend.down) badges.remove(unit.id);
+          continue;
+        }
+        if (next === "recheck") v.willRetry = true;
       }
       verdictsById.set(v.id, v);
       unit.isScored = true;
@@ -1439,7 +1482,7 @@ export function createOrchestrator(
     for (const v of verdicts) {
       const unit = unitsById.get(v.id);
       if (!unit) continue;
-      if (v.result.degraded && retries.has(unit)) {
+      if (v.result.degraded && !v.willRetry && retries.has(unit)) {
         paintPending(unit);
         continue;
       }
@@ -1548,6 +1591,19 @@ export function createOrchestrator(
   // The observers follow the reader both ways; the idle prefetch only ever enqueues, so it
   // never pulls down a unit the reader is looking at.
   const observers: Observers = createObservers({
+    stillInstalled,
+    // Retire the old score before a pending response can land on new text.
+    // A replaced text node has already left the block by the time we get here.
+    onTextEdit: opts.collect ? undefined : (block, replaced) => {
+      if (!passageParents.has(block)) return;
+      const previous = replaced instanceof Text && nodeOwner.get(replaced);
+      if (previous) invalidateUnit(previous);
+      const text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+      for (let node = text.nextNode(); node; node = text.nextNode()) {
+        const owner = nodeOwner.get(node as Text);
+        if (owner) invalidateUnit(owner);
+      }
+    },
     onThemeChange(roots) {
       if (!roots) refreshHighlightTheme();
       else if (!opts.placeBadge && ![...roots].some(root => passageParents.has(root))) return;
@@ -1643,21 +1699,22 @@ export function createOrchestrator(
     const restore: UnitVerdict[] = [];
     const roots = computeScanRoots(nodes);
     const bases = nodes.flatMap((n) => {
-      const el = n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
-      return el?.isConnected ? [el] : [];
+      const el = elementOf(n);
+      return el && domProperty(el, "isConnected") ? [el] : [];
     });
     if (bases.length > 0) {
       // A part is touched where a base holds its container, or its container holds a base:
       // one climb from each, not a question of every base about every part.
       const underBase = heldBy(new Set(bases));
       const overBase = new Set<Node>();
-      for (const b of bases) for (let at: Node | null = b; at && !overBase.has(at); at = at.parentNode) overBase.add(at);
+      for (const b of bases) for (let at: Node | null = b; at && !overBase.has(at); at = domProperty(at, "parentNode")) overBase.add(at);
       for (const unit of [...unitsById.values()]) {
         const touched = unit.parts.some((p) => overBase.has(p.container) || underBase(p.container));
         if (!touched) continue;
         if (currentTextOf(unit) !== unit.text) invalidateUnit(unit, seedQueue);
         else if (!opts.collect && unit.parts.some(p => underBase(p.container) &&
-          ((p.container as HTMLElement).isContentEditable || p.container.closest('[aria-hidden="true"],[hidden]') || p.container.checkVisibility?.({ visibilityProperty: true }) === false))) {
+          (domProperty(p.container as HTMLElement, "isContentEditable") || closest(p.container, '[aria-hidden="true"],[hidden]') ||
+            Element.prototype.checkVisibility?.call(p.container, { opacityProperty: true, visibilityProperty: true }) === false))) {
           invalidateUnit(unit, seedQueue);
         } else if (!opts.collect && visible && !badges.placed(unit.id)) {
           // A Markdown renderer can reuse the same text nodes while replacing their
@@ -1713,21 +1770,26 @@ export function createOrchestrator(
     const pathChanged = new URL(lastHref).pathname !== new URL(location.href).pathname;
     lastHref = location.href;
     const live = unitsById.size;
+    const unfinished = pendingWalks > 0 || (retryPlanning && Number.isFinite(planningAttempts));
     purgeDisconnected();
     if (pathChanged) {
       // A new view can keep the old thread in the DOM. Retire work issued for it,
       // while keeping settled units until the new tree tells us which still belong.
       retireCapture();
       retries.clear();
+      retryPlanning = false;
+      planningAttempts = 0;
       advanceScoringView();
       scheduler.bumpEpoch();
-      for (const unit of unitsById.values()) if (!unit.isScored) invalidateUnit(unit);
+      for (const unit of unitsById.values()) {
+        if (!unit.isScored || verdictsById.get(unit.id)?.willRetry) invalidateUnit(unit);
+      }
       reading.newView(unitsById.values());
       routeRewritePending = kind === "rewrite";
     }
-    if (kind === "rewrite" && unitsById.size === live && (!pathChanged || (live > 0 && pendingWalks === 0))) {
-      // Feeds rewrite the URL as they scroll. A rewrite that interrupted a walk must
-      // read again even if the app already mounted the new content before changing the URL.
+    if (kind === "rewrite" && unitsById.size === live && (!pathChanged || (live > 0 && !unfinished))) {
+      // A feed can rewrite the URL on every scroll. Revisit a changed path
+      // if it interrupted a walk or cleared a scheduled grouping retry.
       updateToolbar();
       return;
     }
@@ -1776,7 +1838,7 @@ export function createOrchestrator(
   // --- lifecycle -----------------------------------------------------------------------
 
   function start(): void {
-    if (started) return;
+    if (started || frozen) return;
     if (!document.body) return;
     started = true;
     booted = false;
@@ -1785,6 +1847,9 @@ export function createOrchestrator(
     pageHidden = document.visibilityState === "hidden";
     backend.setHidden(pageHidden);
     document.addEventListener("visibilitychange", onVisibilityChange);
+    document.addEventListener("freeze", onFreeze);
+    document.addEventListener("resume", onResume);
+    window.addEventListener("focus", onFocus);
     window.addEventListener("pagehide", onPageHide, true);
     window.addEventListener("pageshow", onPageShow);
     pace?.watch(true);
@@ -1994,8 +2059,8 @@ export function createOrchestrator(
   function stop(): void {
     if (!started) return;
     // What was read goes out before the units it was read in are let go.
-    reading.stop();
-    unwatchStats?.();
+    reading.stop(!frozen);
+    if (!frozen) unwatchStats?.();
     unwatchStats = null;
     unwatchLeaving?.();
     unwatchLeaving = null;
@@ -2006,8 +2071,10 @@ export function createOrchestrator(
     // run is over and everything it drew is about to be taken down.
     gate.reset();
     observers.stop();
+    passageParents = new WeakSet();
     scheduler.stop();
-    backend.reset();
+    if (frozen) backend.halt();
+    else backend.reset();
     unwatchVisibility();
     pace?.watch(false);
     fling.watch(false);
@@ -2019,6 +2086,8 @@ export function createOrchestrator(
     restoreSplits();
     setHighlightsVisible(false);
     unwatchUrl();
+    // Storage unsubscription and messages throw once the extension is gone.
+    if (frozen) return;
     unwatchHighlights?.();
     unwatchHighlights = null;
     unwatchDisplay?.();
@@ -2172,7 +2241,7 @@ function intersectsViewport(el: Element): boolean {
 function dedupeRoots(all: Element[]): Element[] {
   const uniq = new Set(all.filter((el) => el.isConnected));
   const held = heldBy(uniq);
-  return [...uniq].filter((r) => !held(r.parentNode));
+  return [...uniq].filter((r) => !held(domProperty(r, "parentNode")));
 }
 
 /**
@@ -2182,7 +2251,7 @@ function dedupeRoots(all: Element[]): Element[] {
  * are: asking each holder about each node cost their product, and a page that changed
  * fifty thousand nodes at once held its main thread for minutes.
  */
-function heldBy(holders: ReadonlySet<Node>, parent: (node: Node) => Node | null = node => node.parentNode): (node: Node | null) => boolean {
+function heldBy(holders: ReadonlySet<Node>, parent: (node: Node) => Node | null = node => domProperty(node, "parentNode")): (node: Node | null) => boolean {
   const known = new Map<Node, boolean>();
   return (node) => {
     const path: Node[] = [];
@@ -2233,10 +2302,9 @@ const MAX_SCAN_ROOTS = 10;
 function computeScanRoots(nodes: Node[]): Element[] {
   const roots = new Set<Element>();
   for (const n of nodes) {
-    const base: Element | null =
-      n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
-    if (!base || !base.isConnected) continue;
-    roots.add(base.parentElement ?? base);
+    const base = elementOf(n);
+    if (!base || !domProperty(base, "isConnected")) continue;
+    roots.add(parentOf(base) ?? base);
   }
   return dedupeRoots([...roots]);
 }
@@ -2251,8 +2319,8 @@ function computeScanRoots(nodes: Node[]): Element[] {
 function boundRoots(roots: Element[]): Element[] {
   const top = document.body ?? document.documentElement;
   let all = roots;
-  while (all.length > MAX_SCAN_ROOTS && all.some((r) => r !== top && r.parentElement !== null)) {
-    all = dedupeRoots(all.map((r) => (r === top ? r : (r.parentElement ?? r))));
+  while (all.length > MAX_SCAN_ROOTS && all.some((r) => r !== top && parentOf(r) !== null)) {
+    all = dedupeRoots(all.map((r) => (r === top ? r : (parentOf(r) ?? r))));
   }
   return all;
 }

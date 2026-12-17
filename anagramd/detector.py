@@ -1,8 +1,9 @@
-"""Local three-class detector for dated anagram-detectors releases."""
+"""Local three-class detector for dated Anagram releases."""
 
 import datetime
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import threading
@@ -12,13 +13,15 @@ import unicodedata
 from fitted_releases import FITTED_RELEASES, labeled_character_bucket
 from inference_passes import PassQueue
 
-SOURCE = "CoderBak/anagram-detectors"
 LABELS = ["human", "ai_assisted", "ai_generated"]
 DEFAULT = Path(__file__).with_name("detector-release.json")
 RELEASE = re.compile(r"(\d{4}-\d{2}-\d{2})-((?:[1-9]\d*|0(?=\.))(?:\.\d+)?[mb])(?:-[a-z0-9]+(?:[._-][a-z0-9]+)*)?")
 SENTENCE = re.compile(r"""[.!?…]+["'”’)\]]*(?=\s|$)|\n\s*\n""")
 WORDS = re.compile(r"\b\w+(?:['’]\w+)*\b")
-FILES = {f["path"] for f in json.loads(DEFAULT.read_text())["files"]}
+_BUNDLED = json.loads(DEFAULT.read_text())
+_MIGRATION = json.loads(DEFAULT.with_name("detector-migration.json").read_text())
+SOURCE = _BUNDLED["repository"]
+FILES = {f["path"] for f in _BUNDLED["files"]}
 
 
 def validate_release(pin):
@@ -42,6 +45,35 @@ def validate_release(pin):
     return pin
 
 
+def hub_revision(revision):
+    return _MIGRATION["revisions"].get(revision, revision)
+
+
+def hub_release(pin):
+    """Resolve a saved local pin without moving its directory or invalidating resumable downloads."""
+    if not isinstance(pin, dict) or pin.get("repository") != _MIGRATION["repository"]:
+        return pin
+    from download_modelkit import validate_pin
+    validate_pin(pin)
+    files = [dict(f, path="config.json") if f["path"] == "model.json" else f for f in pin["files"]]
+    return dict(pin, repository=SOURCE, revision=hub_revision(pin["revision"]), files=files)
+
+
+def _saved_release(pin):
+    validate_release(hub_release(pin))
+    return pin
+
+
+def metadata_path(root, pin):
+    # Direct snapshots used for parity checks have no installation manifest.
+    if "files" not in pin and not (root / "config.json").is_file():
+        return root / "model.json"
+    # The local name is covered by the installation's original hash receipt.
+    if any(f["path"] == "model.json" for f in pin.get("files", ())):
+        return root / "model.json"
+    return root / "config.json"
+
+
 def selected(home, pending=True):
     from safe_files import read_json
 
@@ -49,7 +81,7 @@ def selected(home, pending=True):
         ["pending-detector.json", "active-detector.json"] if pending else ["active-detector.json"]
     ):
         try:
-            return validate_release(read_json(home / name, max_bytes=16384))
+            return _saved_release(read_json(home / name, max_bytes=16384))
         except FileNotFoundError:
             continue
     return validate_release(json.loads(DEFAULT.read_text()))
@@ -110,7 +142,7 @@ def archived_releases(home):
             value = read_json(path, max_bytes=65536)
             if (isinstance(value, dict) and value.get("home") == str(home)
                     and sha256_file(path) == stamp[1]):
-                yield validate_release(value["pin"])
+                yield _saved_release(value["pin"])
         except (FileNotFoundError, KeyError, TypeError, ValueError):
             continue
 
@@ -162,6 +194,18 @@ def check_metadata(meta, crf, pin):
         raise ValueError("Unsupported detector release metadata")
 
 
+def _cpu_options(ort, root):
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = min(8, os.cpu_count() or 1)
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        # Keep ORT's default weight prepacking and let idle CPU workers sleep between passes.
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    else:
+        opts.add_session_config_entry("session.disable_prepacking", "1")
+    opts.add_session_config_entry("session.model_external_initializers_file_folder_path", str(root.resolve()))
+    return opts
+
+
 class Detector:
     dtype_name = "fp32"
     device = "cpu"
@@ -185,7 +229,7 @@ class Detector:
         plain_tree(root)
         self.pin, self.lid = pin, lid
         self.fitted = pin["release"] in FITTED_RELEASES
-        self.meta = json.loads((root / "model.json").read_text())
+        self.meta = json.loads(metadata_path(root, pin).read_text())
         self.crf = json.loads((root / "crf.json").read_text())
         check_metadata(self.meta, self.crf, pin)
         self.max_length = self.meta["window"] + 2
@@ -202,10 +246,7 @@ class Detector:
         else:
             self.cls, self.sep = cfg["cls_token_id"], cfg["sep_token_id"]
             graph = compile_graph(root, cfg, self.meta)
-            opts = ort.SessionOptions()
-            opts.intra_op_num_threads = min(8, os.cpu_count() or 1)
-            opts.add_session_config_entry("session.disable_prepacking", "1")
-            opts.add_session_config_entry("session.model_external_initializers_file_folder_path", str(root.resolve()))
+            opts = _cpu_options(ort, root)
             self.session = ort.InferenceSession(graph, opts, providers=["CPUExecutionProvider"])
         self.passes = PassQueue()
         self.timings = threading.local()

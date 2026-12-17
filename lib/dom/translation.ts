@@ -35,6 +35,8 @@
 //     its public repository; nothing of it is used here); that element is skipped too.
 import { TRANSLATION_RELABELS_PAGE } from "../surface";
 
+import { hasAttr, matches } from "./element";
+
 const TRANSLATED_PAGE_CLASSES = ["translated-ltr", "translated-rtl"];
 /** On every element Edge's translator has rewritten. */
 const EDGE_TRANSLATED_ATTR = "_msttexthash";
@@ -98,5 +100,5 @@ const TRANSLATION_COPY_CLASS = "immersive-translate-target-wrapper";
 /** Is this element's text a translator extension's — written over the original, or a copy
  *  of the translation set beside it? */
 export function isTranslatedInPlace(el: Element): boolean {
-  return TRANSLATED_IN_PLACE_ATTRS.some((name) => el.hasAttribute(name)) || el.classList.contains(TRANSLATION_COPY_CLASS);
+  return TRANSLATED_IN_PLACE_ATTRS.some((name) => hasAttr(el, name)) || matches(el, "." + TRANSLATION_COPY_CLASS);
 }

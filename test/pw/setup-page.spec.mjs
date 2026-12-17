@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import release from "../../anagramd/detector-release.json" with {type: "json"};
 import { test, expect } from "./fixtures.mjs";
+import { EXTENSION_VERSION } from "../fake-native.mjs";
 import { scriptDevice, scriptEngine } from "../webengine/scripted-engine.mjs";
 import { DEVICES } from "./devices.mjs";
 import { DOWNLOAD_BYTES, NO_MODEL_HOSTS } from "../webengine/model-server.mjs";
@@ -32,6 +33,33 @@ async function openScripted(extension, path, state, options = {}, viewport = { w
 }
 
 test.describe("the setup page", () => {
+  test("setup and settings link to the source of the running version", async ({ extension }) => {
+    for (const path of ["onboarding.html", "options.html"]) {
+      const page = await openScripted(extension, path, "needed");
+      await expect(page.locator("#sourceCode")).toHaveAttribute("href", `https://github.com/CoderBak/anagram-plugin/tree/v${EXTENSION_VERSION}`);
+      await page.close();
+    }
+  });
+
+  test("setup and settings still loading during extension reload skip stale settings subscriptions", async ({ page, extension }) => {
+    // Reproduce the old tab losing its APIs before the module executes, without
+    // relying on a race between Chrome opening the tab and reloading the worker.
+    await page.addInitScript(() => {
+      for (const api of [globalThis.chrome, globalThis.browser]) {
+        if (!api) continue;
+        Reflect.deleteProperty(api, "runtime");
+        Reflect.deleteProperty(api, "storage");
+      }
+    });
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    for (const path of ["onboarding.html", "options.html"]) {
+      await page.goto(extension.url(path));
+      expect(await page.evaluate(() => !!chrome.runtime?.id)).toBe(false);
+      expect(errors, path).toEqual([]);
+    }
+  });
+
   test("a new reader can discover statistics before setup and choose whether to save", async ({ extension }) => {
     const setup = await openScripted(extension, "onboarding.html", "needed", {}, { width: 320, height: 640 });
     const link = setup.getByRole("link", { name: "Reading statistics" });
@@ -255,7 +283,6 @@ test.describe("the setup page", () => {
         numbers: [...document.querySelectorAll(".step .num")].map((n) => n.textContent.trim()),
         inWhere: ["site-access", "autoOpenPdfs"].map((id) => at("whereCard").contains(at(id))),
         openOptions: document.querySelectorAll("details.setup-options[open]").length,
-        done: [...document.querySelectorAll(".step")].map((s) => s.classList.contains("done")),
       };
     });
     expect(order.tops).toEqual([...order.tops].sort((a, b) => a - b));
@@ -264,8 +291,12 @@ test.describe("the setup page", () => {
     expect(order.numbers).toEqual(["1", "2", "3"]);
     expect(order.inWhere, "automatic website and PDF reading share the second step").toEqual([true, true]);
     expect(order.openOptions, "optional settings start collapsed").toBe(0);
-    // The test build may read every site; no engine is set up and nothing is pinned.
-    expect(order.done).toEqual([false, true, false]);
+    // The test build may read every site. Chrome decides if a newly loaded extension
+    // is pinned, and both checks complete independently of the engine choice.
+    const pinned = await page.evaluate(async () => (await chrome.action.getUserSettings()).isOnToolbar);
+    await expect.poll(() => page.locator(".step").evaluateAll(steps =>
+      steps.map(step => step.classList.contains("done")),
+    )).toEqual([false, true, pinned]);
     // One step open at a time, the first not done; a header opens or closes its own, which stays so.
     const open = () => page.evaluate(() => [...document.querySelectorAll(".step")].map((s) => s.classList.contains("open")));
     expect(await open()).toEqual([true, false, false]);
@@ -779,9 +810,9 @@ test.describe("the popup", () => {
     expect(textButton.x).toBeGreaterThanOrEqual(pdfButton.x + pdfButton.width);
     expect(await popup.locator(".btn:visible:not([data-variant])").count(), "the new entries are secondary: at most one filled button").toBeLessThanOrEqual(1);
 
-    const paste = context.waitForEvent("page", { predicate: (p) => /paste\.html$/.test(p.url()) });
+    const paste = context.waitForEvent("page");
     await popup.locator("#analyzeText").click();
-    expect((await paste).url()).toMatch(/paste\.html$/);
+    await expect(await paste).toHaveURL(extension.url("paste.html"));
 
     // The popup closes itself after a click (here: its tab), so the reader is asked from a fresh one.
     const again = await context.newPage();
@@ -790,9 +821,9 @@ test.describe("the popup", () => {
     await page.bringToFront();
     await again.reload({ waitUntil: "load" });
     await again.waitForFunction(() => !document.getElementById("action").disabled, null, { timeout: 10000 });
-    const reader = context.waitForEvent("page", { predicate: (p) => /reader\.html$/.test(p.url()) });
+    const reader = context.waitForEvent("page");
     await again.locator("#openReader").click();
-    expect((await reader).url()).toMatch(/reader\.html$/);
+    await expect(await reader).toHaveURL(extension.url("reader.html"));
   });
 
   test("on a page nothing can run on, the one action is the reader and it is not offered twice", async ({ extension }) => {

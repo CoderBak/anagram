@@ -11,9 +11,9 @@ const score = (u: Unit): { id: string } => ({ id: u.id });
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 describe("scheduler", () => {
-  it("holds one active and one waiting revision through 10,000 paragraph replacements", async () => {
-    const { document } = parseHTML("<html><body><article data-message-id='reply'></article></body></html>");
-    const message = document.querySelector("article")!;
+  it.each(["article", "div", "section", "live-copy"])("bounds 10,000 paragraph replacements inside an unmarked <%s>", async tag => {
+    const { document } = parseHTML(`<html><body><${tag}></${tag}></body></html>`);
+    const message = document.querySelector(tag)!;
     function revision(i: number): Unit {
       const p = document.createElement("p");
       p.textContent = String(i);
@@ -46,6 +46,37 @@ describe("scheduler", () => {
     expect(started).toEqual(["viewport/u0", "near/u10000"]);
     finish();
     await tick();
+    expect(s.pendingCount()).toBe(0);
+  });
+
+  it("keeps both passages when a formerly single-child wrapper gains a lead paragraph", async () => {
+    const { document } = parseHTML("<html><body><main><div><p>first</p></div><aside></aside></main></body></html>");
+    const box = document.querySelector("div")!;
+    const p = box.firstElementChild!;
+    const forText = (i: number, el: Element): Unit => ({
+      ...unit(i), parts: [{ container: el, nodes: [el.firstChild as Text] }], container: el,
+    });
+    const sent: string[] = [];
+    const s = createScheduler({
+      batchCharBudget: 800, maxInFlight: 1, render() {},
+      async send(units) { sent.push(...units.map(u => u.id)); return units.map(score); },
+    });
+    s.pause();
+    s.enqueue(forText(1, p), "near");
+    box.prepend(document.createTextNode("new lead"));
+    s.enqueue(forText(2, box), "viewport");
+    s.resume();
+    await vi.waitFor(() => expect(sent).toEqual(["u2", "u1"]), { timeout: 250, interval: 5 });
+  });
+
+  it("drops a stale middle span even when the first and last nodes are still mounted", () => {
+    const { document } = parseHTML("<html><body><p>before<em>removed</em>after</p></body></html>");
+    const p = document.querySelector("p")!;
+    const nodes = [p.firstChild, p.querySelector("em")!.firstChild, p.lastChild] as Text[];
+    p.querySelector("em")!.remove();
+    const s = createScheduler({ batchCharBudget: 800, maxInFlight: 1, render() {}, async send() { return []; } });
+    s.pause();
+    s.enqueue({ ...unit(1), parts: [{ container: p, nodes }] }, "viewport");
     expect(s.pendingCount()).toBe(0);
   });
 

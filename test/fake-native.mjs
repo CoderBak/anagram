@@ -227,6 +227,7 @@ async function serveNative(stateFile, logFile) {
       // The scoring below's own measure, which a space in front does not change.
       const texts = request.payload?.texts ?? [];
       if (s.tokenDelayMs) await new Promise(resolve => setTimeout(resolve, s.tokenDelayMs));
+      if (s.incompleteTokenCounts) return ok(request, { alone: [], following: [], window: 510 });
       return ok(request, { alone: texts.map((t) => fakeTokens(t)), following: texts.map((t) => fakeTokens(t)), window: 510 });
     }
     if (request.op === "score") {

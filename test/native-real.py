@@ -197,10 +197,21 @@ def main():
                          "My brother never rings on weeknights, so I turned the burner off and sat on the floor to listen. "
                          "He talked for twenty minutes about a dog he was thinking of adopting and never mentioned the "
                          "thing we both knew he had rung to say. Afterwards the rice was ruined and I ate it anyway.")
-                scored = client.request("score", {"v": "3.0", "blocks": [{"id": "human", "text": human},
-                    {"id": "zh", "text": "这是一个完全用中文写成的段落。模型只在英文数据上训练过，所以这段文字不应该被打分。"}]})
-                assert scored["ok"] and scored["data"]["results"][0]["bucket"] == 0, scored
-                assert scored["data"]["results"][1]["unsupported"] is True, scored
+                # The historical regression passage overlaps the warm-up. Exercise
+                # independent prose on either side of a language refusal as well.
+                passage = (Path(__file__).parent / "fixtures/detector-passage.txt").read_text(encoding="utf-8").strip()
+                blocks = [{"id": "first", "text": human},
+                          {"id": "zh", "text": "这是一个完全用中文写成的段落。模型只在英文数据上训练过，所以这段文字不应该被打分。"},
+                          {"id": "last", "text": passage}]
+                scored = client.request("score", {"v": "3.0", "blocks": blocks})
+                assert scored["ok"], scored
+                first, refused, last = scored["data"]["results"]
+                assert [r["id"] for r in (first, refused, last)] == [b["id"] for b in blocks]
+                assert first["bucket"] == 0 and refused["unsupported"] is True, scored
+                for row in (first, last):
+                    assert row["tokens"] > 0 and not any(row.get(k) for k in ("unsupported", "insufficient", "degraded")), row
+                    assert row["bucket"] in range(len(row["probs"])) and all(0 <= p <= 1 for p in row["probs"]), row
+                    assert abs(sum(row["probs"]) - 1) < 0.001, row
                 assert scored["data"]["model"]["ver"] == version
                 report["selected_id"], report["model_version"] = desired, version
                 client.accepted("engine.stop")
@@ -217,6 +228,11 @@ def main():
                 assert restored["runtime"]["active_id"] == desired, restored["runtime"]
                 assert restored["runtime"]["benchmark"]["results"] == report["benchmark"]["results"]
                 assert client.request("health")["data"]["model"]["ver"] == version
+                replay = client.request("score", {"v": "3.0", "blocks": [{"id": "again", "text": passage}]})
+                assert replay["ok"], replay
+                again, = replay["data"]["results"]
+                assert again["id"] == "again" and again["tokens"] == last["tokens"] and again["bucket"] == last["bucket"], again
+                assert all(abs(a - b) < 0.001 for a, b in zip(again["probs"], last["probs"], strict=True)), again
                 report["checks"] = ["framing", "responsive first status", "exclusive peer busy", "all local pinned files reused",
                                     "automatic FP32 selection", "explicit benchmark keeps selection", "explicit switch",
                                     "score + language gate", "engine stop/resume", "restart reuses selection", "no network"]

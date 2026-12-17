@@ -64,6 +64,21 @@ test.describe("Chrome's back/forward cache", () => {
   });
 });
 
+test("an existing marker on the page does not make a site's own elements disposable", async ({ page, pages }) => {
+  pages.serve({ "/markers.html": PAGE("Other components", `
+    <aside><span data-anagram="host">Page text</span><span data-anagram="host"></span>
+      <span data-anagram="host" id="widget"></span></aside>
+    <script>
+      const widget = document.getElementById("widget").attachShadow({ mode: "closed" });
+      widget.innerHTML = "<button>Open a different widget</button>";
+    </script>
+    <article><p>${PARA("READABLE")}</p></article>`) });
+  await page.goto(pages.url("/markers.html"));
+  await expect(page.locator('article [data-anagram="host"]')).toHaveCount(1);
+  await expect(page.locator('aside [data-anagram="host"]')).toHaveCount(3);
+  await expect(page.locator("aside")).toHaveText("Page text");
+});
+
 test("as shipped, a page sees that chips are there and nothing of what they say", async ({ page, pages }) => {
   pages.serve({ "/shipped.html": PAGE("shipped", ["SHIPPEDONE", "SHIPPEDTWO", "SHIPPEDTHREE"].map((tag) => `<p>${PARA(tag)}</p>`).join("\n")) });
   await page.goto(pages.url("/shipped.html"), { waitUntil: "load" });

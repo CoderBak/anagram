@@ -21,24 +21,31 @@
 // - Shadow roots the walk never went into are watched too: every root already on the page
 //   at start, every root in a subtree the page adds, and every root the page attaches
 //   later, which the page-world script announces (lib/dom/shadow.ts).
-// - Text that changes without changing shape — a like count, a relative time, a score —
-//   is QUIET: it is handed over apart from the dirt (see sameShape), because it can change
+// - Short text that changes without changing shape — a like count, a relative time, a score —
+//   is QUIET: it is handed over apart from the dirt (see quietChange), because it can change
 //   a unit that owns it and nothing else. A feed rewrites those every second on every post
 //   it shows, and each rewrite was a walk: on a page that keeps its posts, a walk costs as
 //   much as the page is long, so an hour on it cost more every minute than the last.
+import { attr, hasAttr, closest, domProperty, elementOf, matches, parentOf } from "../dom/element";
+import { flowClassOf } from "../dom/style";
 import { MARK_ATTR, type Unit } from "../types";
-import { NO_SCORE_TAGS } from "../dom/tags";
-import { countWords } from "../dom/text";
+import { NO_SCORE_TAGS, tagOf } from "../dom/tags";
+import { PARAGRAPH, SPEAKER_ATTRS } from "../dom/siblings";
+import { countWords, hasLetters, MIN_MERGE_WORDS } from "../dom/text";
 import { repairSplits } from "../dom/splits";
 import { eachShadowRoot, eachShadowRootInSlices, noteShadowHost, shadowAttachedEvent, shadowRootOf } from "../dom/shadow";
 import { finishInSlices } from "../slices";
 import { watchPageTheme } from "../render/theme";
+import { watchConcealed } from "./concealed";
 
 export interface Observers {
   observeUnit(unit: Unit): void;
+  watchSurface(el: Element): void;
+  /** A streaming paragraph is omitted even from a walk requested by a different edit. */
+  readonly editing: ReadonlySet<Element>;
   /** Watch mutations inside an open shadow root the walker descended into. Idempotent. */
   observeRoot(root: ShadowRoot): void;
-  watchReveal(el: Element): void;
+  watchReveal(el: Element, reason: "layout" | "paint"): void;
   /** Stop tracking one unit (scored, invalidated, or purged). */
   dropUnit(unit: Unit): void;
   /** Place a unit again as if it had just been found: its batch was abandoned, and the one
@@ -97,7 +104,31 @@ const MOST_HELD = 10_000;
 // the box it expands is the button's sibling — a scan root one level above the dirty
 // node covers both, so the post is scored the moment it opens.
 export const WATCHED_ATTRS = ["class", "style", "hidden", "open", "aria-hidden", "aria-expanded", "contenteditable"];
-const THEME_ATTRS = ["data-theme", "data-mode", "data-appearance", "data-dark-mode", "data-color-scheme", "data-color-mode", "data-bs-theme", "data-md-color-scheme"];
+const READING_ATTRS = [...WATCHED_ATTRS, "aria-busy", "lang", "role", "dir", ...SPEAKER_ATTRS, "itemscope", "itemprop", "typeof"];
+
+const NON_PROSE = `button,[role=button],[role=status],pre,[hidden],[aria-hidden="true"],[${MARK_ATTR}]`;
+const BUSY = '[aria-busy="true"]';
+
+/** Reuse the walker's block fallback without forcing layout on every token. */
+function editedBlock(el: Element): Element | null {
+  for (let at: Element | null = el; at; at = parentOf(at)) {
+    if (matches(at, PARAGRAPH)) return at;
+    if (matches(at, "body,html,main,[role=main]")) return null;
+    if (flowClassOf(at, null) === "block") return at;
+  }
+  return null;
+}
+
+/** A live region may have controls and progress indicators after its text.
+ * TreeWalker skips those subtrees and finds the last text in document order. */
+function lastPassage(region: Element): Element | null {
+  const tail = document.createTreeWalker(shadowRootOf(region) ?? region, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node => {
+    if (node instanceof Text) return hasLetters(node.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+    return NO_SCORE_TAGS.has(tagOf(node)) || matches(node as Element, NON_PROSE)
+      ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+  }).lastChild();
+  return tail?.parentElement ? editedBlock(tail.parentElement) : null;
+}
 
 function isSheet(node: Node): boolean {
   return node instanceof HTMLStyleElement || (node instanceof HTMLLinkElement && node.relList.contains("stylesheet"));
@@ -107,7 +138,10 @@ function isSheet(node: Node): boolean {
 type Zone = "viewport" | "near" | "far";
 
 export function createObservers(opts: {
+  stillInstalled?(): boolean;
   onThemeChange?(roots?: ReadonlySet<Element>): void;
+  /** An answer in flight can no longer describe this block. */
+  onTextEdit?(block: Element, replaced?: Node): void;
   /** Removing a boundary may make surviving paragraphs eligible for shared context. */
   tracksSiblings?(): boolean;
   onVisible(unit: Unit): void;
@@ -116,7 +150,7 @@ export function createObservers(opts: {
   onFar?(unit: Unit): void;
   /** Both observers have answered for some elements for the first time (Observers.placed). */
   onPlaced?(): void;
-  /** `quiet`: text that changed without changing shape — the text node that changed (for
+  /** `quiet`: short text that changed without changing shape — the text node that changed (for
    *  one the page replaced, the one that left) and the element it stood in. */
   /** Re-read what changed. A promise is a drain that walks in slices: it resolves to what it
    *  cost the main thread, in ms, and no other drain starts before it does. */
@@ -137,7 +171,7 @@ export function createObservers(opts: {
   const observedAt = new WeakMap<Element, number>();
 
   const dirty = new Set<Node>();
-  let reveals = new WeakSet<Promise<Animation>>();
+  let concealed: ReturnType<typeof watchConcealed> | undefined;
   const removed = new Set<Node>();
   const quiet = new Map<Text, Element>();
   const attrPending = new Set<Element>();
@@ -158,6 +192,8 @@ export function createObservers(opts: {
   /** Shadow roots the single MutationObserver also watches (it accepts many targets). */
   let observedRoots = new WeakSet<ShadowRoot>();
   const pendingRoots = new Set<ShadowRoot>();
+  let lastEdit = new WeakMap<Element, number>();
+  const writing = new Set<Element>();
   const MO_OPTIONS: MutationObserverInit = {
     childList: true,
     subtree: true,
@@ -165,25 +201,36 @@ export function createObservers(opts: {
     // repairSplits tells the page's own writes from the walker's cuts by the old value.
     characterDataOldValue: true,
     attributes: true,
-    attributeFilter: [...WATCHED_ATTRS, ...THEME_ATTRS, "lang", "role", "dir", "data-author", "data-speaker", "itemscope", "itemprop", "typeof"],
+    attributeFilter: READING_ATTRS,
   };
 
-  function watchReveal(el: Element): void {
-    // CSS and Web Animations can finish after the route and mutation scans. Only follow
-    // finite animations on containers the walker actually skipped, once per animation.
-    for (const animation of el.getAnimations?.() ?? []) {
-      if (animation.playState === "finished" || animation.playState === "idle" ||
-          !Number.isFinite(animation.effect?.getComputedTiming().endTime)) continue;
-      const finished = animation.finished;
-      if (reveals.has(finished)) continue;
-      reveals.add(finished);
-      const reconsider = () => {
-        if (!reveals.delete(finished) || !started || !el.isConnected || getComputedStyle(el).opacity === "0") return;
-        dirty.add(el);
-        scheduleDrain();
-      };
-      void finished.then(reconsider, reconsider);
+  // CSS may use any attribute to paint a passage. Observe the element itself
+  // on known paths, keeping the cheaper filter on the rest of the document.
+  function watchSurface(el: Element): void {
+    if (theme && el !== document.body && el !== document.documentElement)
+      mo.observe(el, { attributes: true });
+  }
+
+  function panelsChanged(elements: Element[]): void {
+    if (!started || wholePage || opts.stillInstalled?.() === false) return;
+    for (const el of elements) {
+      dirty.add(el);
+      if (overflowed()) break;
     }
+    scheduleDrain();
+  }
+
+  function watchReveal(el: Element, reason: "layout" | "paint"): void {
+    if (!started) return;
+    concealed ??= watchConcealed({
+      rootMargin: ROOT_MARGIN, delay: DRAIN_DEBOUNCE_MS, watchSurface, changed: panelsChanged,
+    });
+    concealed.observe(el, reason);
+  }
+
+  function refreshTheme(roots?: ReadonlySet<Element>): void {
+    concealed?.refresh(roots);
+    opts.onThemeChange?.(roots);
   }
 
   function flushAttrPending(): void {
@@ -200,18 +247,94 @@ export function createObservers(opts: {
 
   /** True if this node is (or lives inside) one of our own MARK_ATTR hosts. */
   function inSelfHost(node: Node): boolean {
-    const el: Element | null =
-      node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+    const el = elementOf(node);
     if (!el) return false;
-    if (el.hasAttribute(MARK_ATTR)) return true;
-    return el.closest(`[${MARK_ATTR}]`) !== null;
+    if (hasAttr(el, MARK_ATTR)) return true;
+    return closest(el, `[${MARK_ATTR}]`) !== null;
+  }
+
+  // A single edit follows the normal debounce. Repeated edits to the same
+  // block must settle independently, even when a different part of the page
+  // is due for a forced scan. Only the previous edit time follows a redraw.
+  function deferEdit(node: Node, replaced?: Node): boolean {
+    if (!opts.onTextEdit || !domProperty(node, "isConnected")) return false;
+    if (node instanceof Text ? !hasLetters(node.data) : !Node.prototype.hasChildNodes.call(node)) return false;
+    const el = elementOf(node);
+    if (!el || (el instanceof HTMLElement && domProperty(el, "isContentEditable"))) return false;
+    if (el === node && matches(el, BUSY)) {
+      // A newly inserted region may contain both finished and unfinished text.
+      const tail = lastPassage(el);
+      if (tail && tail !== el) {
+        deferEdit(tail);
+        return false;
+      }
+    }
+    const prior = node instanceof Element && replaced instanceof Element && node.localName === replaced.localName
+      ? replaced : undefined;
+    const block = editedBlock(el);
+    if (!block || closest(el, NON_PROSE)) return false;
+    if (writing.has(block)) {
+      lastEdit.set(block, Date.now());
+      return true;
+    }
+    // A status beside a group of paragraphs is not editing the group.
+    if (block !== node && !matches(block, PARAGRAPH) && Element.prototype.querySelector.call(block, PARAGRAPH)) return false;
+    const now = Date.now();
+    const previous = lastEdit.get(block) ?? (prior && lastEdit.get(prior));
+    lastEdit.set(block, now);
+    // A renderer may recreate the completed paragraphs beside the changing one.
+    if (prior && block === node && !writing.has(prior) && prior.textContent === block.textContent) return false;
+    opts.onTextEdit(block, replaced);
+    if ((previous === undefined || now - previous > DRAIN_MAX_WAIT_MS) && !busy(block)) return false;
+    if (writing.size >= MOST_HELD) return false;
+    writing.add(block);
+    return true;
+  }
+
+  // A live region can pause while fetching more text. Only hold its tail,
+  // and never let a forgotten busy flag block a settled paragraph forever.
+  function busy(block: Element): boolean {
+    let region = closest(block, BUSY);
+    if (!region) {
+      const root = Node.prototype.getRootNode.call(block);
+      if (root instanceof ShadowRoot && matches(root.host, BUSY)) region = root.host;
+    }
+    return !!region && (region === block || lastPassage(region) === block);
+  }
+
+  function holdBusyTails(root: Document | ShadowRoot): void {
+    if (!opts.onTextEdit) return;
+    for (const region of root.querySelectorAll(BUSY)) {
+      const tail = lastPassage(region);
+      if (tail) deferEdit(tail);
+    }
+    if (writing.size) scheduleDrain();
+  }
+
+  function settleEdits(): void {
+    const now = Date.now();
+    let wait = Infinity;
+    for (const block of writing) {
+      const age = now - lastEdit.get(block)!;
+      if (!block.isConnected) writing.delete(block);
+      else if (age >= 0 && age < DRAIN_MAX_WAIT_MS) wait = Math.min(wait, DRAIN_MAX_WAIT_MS - age);
+      else if (age >= 0 && age < DRAIN_MAX_SPACING_MS && busy(block)) {
+        // aria-busy is observed. Wake early on a change, otherwise only at expiry.
+        wait = Math.min(wait, DRAIN_MAX_SPACING_MS - age);
+      } else {
+        writing.delete(block);
+        dirty.add(block);
+      }
+    }
+    if (wait < Infinity) drainTimer = setTimeout(drain, wait);
   }
 
   function ingest(records: MutationRecord[]): void {
     // First put back any page node the walker cut and the page has since changed, so what
     // follows reads the page as its own script left it.
     repairSplits(records);
-    for (const rec of records) {
+    for (let index = 0; index < records.length; index++) {
+      const rec = records[index]!;
       // A childList record on the Document node means <html> itself came or went.
       if (rec.type === "childList" && rec.target.nodeType === Node.DOCUMENT_NODE) {
         if ([...rec.addedNodes].some((n) => n.nodeType === Node.ELEMENT_NODE)) {
@@ -232,20 +355,24 @@ export function createObservers(opts: {
         sheetChanged(parent);
         continue;
       }
-      if (rec.type !== "attributes" && parent instanceof HTMLElement && parent.isContentEditable &&
+      if (rec.type !== "attributes" && parent instanceof HTMLElement && domProperty(parent, "isContentEditable") &&
           (rec.type === "characterData" || ([...rec.addedNodes, ...rec.removedNodes].every(n => n.nodeType === Node.TEXT_NODE)))) continue;
       if (rec.type === "characterData") {
         if (inSelfHost(rec.target)) continue;
         const parent = rec.target.parentElement;
-        if (parent && sameShape(rec.oldValue ?? "", (rec.target as Text).data)) quiet.set(rec.target as Text, parent);
-        else dirty.add(rec.target);
+        const text = rec.target as Text;
+        if (text.data === rec.oldValue) continue;
+        // Do not segment a growing paragraph again for each token.
+        if (parent && writing.has(parent)) lastEdit.set(parent, Date.now());
+        else if (parent && quietChange(rec.oldValue ?? "", text.data)) quiet.set(text, parent);
+        else if (!deferEdit(text)) dirty.add(text);
         continue;
       }
       if (rec.type === "attributes") {
         const el = rec.target as Element;
         if (inSelfHost(el)) continue;
-        if (THEME_ATTRS.includes(rec.attributeName!)) {
-          theme?.changed(el);
+        if (!READING_ATTRS.includes(rec.attributeName!)) {
+          theme?.changed(el, true);
           continue; // a palette switch alone calls for no new text walk
         }
         // Palette changes are already coalesced per frame. Don't make a second
@@ -268,22 +395,11 @@ export function createObservers(opts: {
       }
       // childList. A text node swapped for another of the same shape (`el.textContent = n`
       // on a counter) is quiet: what left is what a unit could have owned.
-      if (textSwap(rec)) {
-        if (holding && !inSelfHost(rec.target)) rec.removedNodes.forEach((n) => quiet.set(n as Text, rec.target as Element));
+      if (!writing.has(rec.target as Element) && textSwap(rec)) {
+        if (holding && !inSelfHost(rec.target))
+          rec.removedNodes.forEach((n) => quiet.set(n as Text, rec.target as Element));
         continue;
       }
-      rec.addedNodes.forEach((n) => {
-        if (inSelfHost(n)) return;
-        if (n instanceof Element) {
-          if (isSheet(n)) sheetChanged(rec.target);
-          else if (removed.has(n)) theme?.changed(n); // moved to a new background
-        }
-        if (n.nodeType === Node.ELEMENT_NODE && NO_SCORE_TAGS.has(n.nodeName.toUpperCase())) return;
-        if (holding) dirty.add(n);
-        // A root attached before its host was added, which the walk of this subtree will
-        // not go into while it is empty — a closed panel, a widget that renders later.
-        if (n.nodeType === Node.ELEMENT_NODE) eachShadowRoot(n, observeRoot);
-      });
       if (holding) {
         rec.removedNodes.forEach((n) => {
           if (inSelfHost(n)) return;
@@ -293,12 +409,34 @@ export function createObservers(opts: {
             dirty.add(rec.previousSibling ?? rec.nextSibling ?? rec.target);
         });
       }
+      // Replacing a batch of siblings can produce one mutation, or an adjacent
+      // removal and insertion at the same place. Never carry scores by position.
+      const before = records[index - 1];
+      const previous = !rec.removedNodes.length && before?.target === rec.target &&
+        before.type === "childList" && !before.addedNodes.length &&
+        before.previousSibling === rec.previousSibling && before.nextSibling === rec.nextSibling
+        ? before.removedNodes : rec.removedNodes;
+      rec.addedNodes.forEach((n, i) => {
+        if (inSelfHost(n)) return;
+        if (n instanceof Element) {
+          if (isSheet(n)) sheetChanged(rec.target);
+          else if (removed.has(n)) theme?.changed(n); // moved to a new background
+        }
+        if (n.nodeType === Node.ELEMENT_NODE && NO_SCORE_TAGS.has(tagOf(n))) return;
+        // Markdown finalization can take out the chip and put the same text
+        // straight back. Restore that score without treating a move as typing.
+        const replaced = rec.addedNodes.length === previous.length ? previous[i] : undefined;
+        if (holding && (removed.has(n) || !deferEdit(n, replaced))) dirty.add(n);
+        // A root attached before its host was added, which the walk of this subtree will
+        // not go into while it is empty — a closed panel, a widget that renders later.
+        if (n.nodeType === Node.ELEMENT_NODE) eachShadowRoot(n, observeRoot);
+      });
     }
     overflowed();
   }
 
   function sheetChanged(target: Node): void {
-    const root = target.getRootNode();
+    const root = Node.prototype.getRootNode.call(target);
     theme?.changed(root instanceof ShadowRoot ? root.host : undefined);
   }
 
@@ -313,14 +451,17 @@ export function createObservers(opts: {
   }
 
   function scheduleDrain(): void {
-    if (!documentReplaced && !wholePage && !dirty.size && !removed.size && !quiet.size) return;
+    if (!documentReplaced && !wholePage && !dirty.size && !removed.size && !quiet.size) {
+      if (writing.size) drainTimer ??= setTimeout(drain, DRAIN_MAX_WAIT_MS);
+      return;
+    }
     const now = Date.now();
     // A second change while the post settles gets the usual trailing debounce.
     // Expensive recent walks still impose their measured minimum spacing.
     const only = dirty.size === 1 ? dirty.values().next().value : undefined;
     const post = drainTimer === null && !draining && now - lastDrainAt > DRAIN_MAX_WAIT_MS &&
       !documentReplaced && !wholePage && !removed.size && !quiet.size && only instanceof Element &&
-      (only.localName === "article" || only.getAttribute("role") === "article");
+      (only.localName === "article" || attr(only, "role") === "article");
     if (dirtySince === null) dirtySince = now;
     if (drainTimer !== null) clearTimeout(drainTimer);
     const spacing = Math.min(drainCost * DRAIN_COST_SPACING, DRAIN_MAX_SPACING_MS);
@@ -335,17 +476,20 @@ export function createObservers(opts: {
     if (draining) return;
     dirtySince = null;
     if (mo) ingest(mo.takeRecords());
+    if (removed.size || wholePage || documentReplaced) concealed?.prune();
     if (documentReplaced) {
       documentReplaced = false;
+      writing.clear();
       wholePage = false;
       dirty.clear();
       removed.clear();
       quiet.clear();
       theme?.stop();
-      if (opts.onThemeChange) theme = watchPageTheme(opts.onThemeChange);
+      if (opts.onThemeChange) theme = watchPageTheme(refreshTheme);
       opts.onDocumentReplaced?.();
       return;
     }
+    if (writing.size) settleEdits();
     if (wholePage) {
       wholePage = false;
       dirty.clear();
@@ -369,7 +513,7 @@ export function createObservers(opts: {
     draining = true;
     void pending.then((cost) => done(typeof cost === "number" ? cost : performance.now() - began), () => done(performance.now() - began)).finally(() => {
       draining = false;
-      if (wholePage || dirty.size > 0 || removed.size > 0 || quiet.size > 0) scheduleDrain();
+      scheduleDrain();
     });
   }
 
@@ -425,6 +569,7 @@ export function createObservers(opts: {
   });
 
   const mo = new MutationObserver((records) => {
+    if (opts.stillInstalled?.() === false) return;
     ingest(records);
     scheduleDrain();
   });
@@ -495,6 +640,7 @@ export function createObservers(opts: {
     if (started) {
       mo.observe(root, MO_OPTIONS);
       theme?.watchRoot(root);
+      holdBusyTails(root);
     }
     else pendingRoots.add(root);
   }
@@ -502,13 +648,16 @@ export function createObservers(opts: {
   function start(): void {
     if (started) return;
     started = true;
-    if (opts.onThemeChange) theme = watchPageTheme(opts.onThemeChange);
+    if (opts.onThemeChange) theme = watchPageTheme(refreshTheme);
     // The Document node, not <html>: document.open()/write() replaces <html>, and an
     // observer on the old element would never hear from the new tree.
     mo.observe(document, MO_OPTIONS);
+    // The reader can start while a live region is being populated.
+    holdBusyTails(document);
     for (const root of pendingRoots) {
       mo.observe(root, MO_OPTIONS);
       theme?.watchRoot(root);
+      holdBusyTails(root);
     }
     pendingRoots.clear();
     // …and every shadow root already on the page, walked into or not: every element of it, a
@@ -523,7 +672,8 @@ export function createObservers(opts: {
     started = false;
     theme?.stop();
     theme = undefined;
-    reveals = new WeakSet();
+    concealed?.stop();
+    concealed = undefined;
     const attached = shadowAttachedEvent();
     if (attached) document.removeEventListener(attached, onShadowAttached, true);
     ioNear.disconnect();
@@ -538,6 +688,8 @@ export function createObservers(opts: {
       attrTimer = null;
     }
     attrPending.clear();
+    writing.clear();
+    lastEdit = new WeakMap();
     dirty.clear();
     removed.clear();
     quiet.clear();
@@ -558,18 +710,15 @@ export function createObservers(opts: {
     return seen.get(el)?.known === 3 || performance.now() - (observedAt.get(el) ?? 0) > PLACE_WAIT_MS;
   }
 
-  return { observeUnit, observeRoot, watchReveal, dropUnit, reobserve, placed, start, stop };
+  return { observeUnit, observeRoot, watchSurface, watchReveal, dropUnit, reobserve, placed, start, stop, editing: writing };
 }
 
-/**
- * The same number of words before and after. Text that keeps its shape cannot take a
- * paragraph over the word floor or out from under it, so it cannot make a unit or unmake
- * one it is not part of; what it can change is the text of a unit that owns it, and the
- * orchestrator checks that. Anything that grows or shrinks — a chat message typed, a
- * paragraph streamed — is dirt as before.
- */
-function sameShape(before: string, after: string): boolean {
-  return countWords(before) === countWords(after);
+/** A counter that keeps its word count can only affect its existing owner.
+ * A paragraph rewritten at the same length can still be a work in progress. */
+function quietChange(before: string, after: string): boolean {
+  if (before === after) return true;
+  const words = countWords(after);
+  return words < MIN_MERGE_WORDS && words === countWords(before);
 }
 
 /** A childList record that only put text in place of text, of the same shape. */
@@ -585,5 +734,5 @@ function textSwap(rec: MutationRecord): boolean {
     if (n.nodeType !== Node.TEXT_NODE) return false;
     after += (n as Text).data;
   }
-  return sameShape(before, after);
+  return quietChange(before, after);
 }

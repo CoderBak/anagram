@@ -334,19 +334,17 @@ export async function still(page, hostSel = null) {
   await page.waitForTimeout(150);
 }
 
-/** Chips settled (none left in the "analyzing…" state) — the state a scan may read. */
+/** Missing, pending and unavailable chips cannot demonstrate accessibility
+ *  of the score UI. A timeout must fail the scan that asked for it. */
 export async function chipsSettled(page, min = 1) {
-  return page
-    .waitForFunction(
-      ({ sel, min }) => {
-        const pills = [...document.querySelectorAll(sel)]
-          .map((h) => h.shadowRoot?.querySelector(".pill"))
-          .filter(Boolean);
-        return pills.length >= min && !pills.some((p) => p.classList.contains("pending"));
-      },
-      { sel: BADGE_SEL, min },
-      { timeout: 25000 },
-    )
-    .then(() => true)
-    .catch(() => false);
+  await page.waitForFunction(
+    ({ sel, min }) => {
+      // The PDF layer and its placement wrappers share the extension marker.
+      // Only the shadow hosts of the actual controls contain a pill.
+      const pills = [...document.querySelectorAll(sel)].map(h => h.shadowRoot?.querySelector(".pill")).filter(Boolean);
+      return pills.length >= min && pills.every(p => p.matches(".scored"));
+    },
+    { sel: BADGE_SEL, min },
+    { timeout: 25000 },
+  );
 }

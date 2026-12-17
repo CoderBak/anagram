@@ -323,6 +323,11 @@ def install_streaming(model_dir: Path, pin: dict, *, selected_paths=None, cancel
     from urllib.parse import quote
 
     entries = selected_entries(pin, selected_paths)  # reject invalid scope before any mutation
+    remote = pin
+    if "release" in pin:
+        from detector import hub_release
+        remote = hub_release(pin)
+    remote_paths = {local["path"]: source["path"] for local, source in zip(pin["files"], remote["files"], strict=True)}
     selected = {entry["path"] for entry in entries}
     model_dir = Path(model_dir).absolute()
     if model_dir in (Path(model_dir.anchor), Path.home()) or is_link(model_dir.parent):
@@ -390,8 +395,8 @@ def install_streaming(model_dir: Path, pin: dict, *, selected_paths=None, cancel
                 needed = max(0, entry["size_bytes"] - staged_bytes) + 64 * 1024 * 1024
                 if shutil.disk_usage(model_dir.parent).free < needed:
                     raise ValueError("Not enough free disk space to stage " + name)
-                url = (f"https://huggingface.co/{pin['repository']}/resolve/{pin['revision']}/"
-                       + quote(name, safe="/"))
+                url = (f"https://huggingface.co/{remote['repository']}/resolve/{remote['revision']}/"
+                       + quote(remote_paths[name], safe="/"))
                 download_asset(url, target, entry, cancel=cancel, transfer=transfer, notice=notice,
                                fallbacks=[] if "release" in pin else [mirror_of(url)], route=route, on_fallback=on_fallback,
                                progress=lambda count, base=received, name=name: progress(base + count, total, name))

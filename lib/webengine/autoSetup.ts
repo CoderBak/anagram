@@ -1,4 +1,3 @@
-import {validRelease,type DetectorRelease} from "../detectorReleases";
 // lib/webengine/autoSetup.ts — the model's download, started by itself when the in-browser
 // engine is the one in use.
 //
@@ -15,6 +14,7 @@ import {validRelease,type DetectorRelease} from "../detectorReleases";
 // on carries on when the engine next starts, as it always has. Nor does it start while the
 // browser asks sites to save data, or when the storage estimate leaves too little room: the
 // setup page then offers Set up and says why (lib/ui/inBrowserEngine.ts).
+import { restoreRelease, validRelease, type DetectorRelease } from "../detectorReleases";
 import { roomShort } from "../backend/engineSetup";
 import type { NativeReply } from "../backend/nativeProtocol";
 import { pinnedFiles, type ModelTier } from "./pin";
@@ -58,30 +58,37 @@ export function blockedBy(env: { saveData?: boolean; quota?: number; usage?: num
   return roomShort(env, needed) !== null ? "no_room" : null;
 }
 
-/** The engine's saved state and the bytes of its files but that state, read without starting it:
- *  null state for a fresh install, "unreadable" for a file the engine would not trust either. */
-async function readSaved(): Promise<{ saved: SavedSetup | null; bytes: number; sizes: Record<string,number> } | "unreadable"> {
+/** Inventory the files independently of the state. Settings must still offer cleanup
+ *  when an interrupted write left the state file unreadable. */
+async function inventory() {
   let dir: FileSystemDirectoryHandle;
+  let state: FileSystemFileHandle | undefined;
+  const sizes: Record<string, number> = {};
   try {
     dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIRECTORY);
   } catch (error) {
-    return (error as { name?: string }).name === "NotFoundError" ? { saved: null, bytes: 0, sizes:{} } : "unreadable";
+    if ((error as { name?: string }).name === "NotFoundError") return { state, sizes };
+    throw error;
   }
-  try {
-    let bytes = 0, text: string | null = null;
-    const sizes: Record<string,number> = {};
-    for await (const [name, handle] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-      if (handle.kind !== "file") continue;
-      const file = await (handle as FileSystemFileHandle).getFile();
-      if (name === STATE_FILE) text = await file.text();
-      else { bytes += file.size; sizes[name]=file.size; }
-    }
-    if (text === null) return { saved: null, bytes, sizes };
-    const saved = JSON.parse(text) as unknown;
-    return saved && typeof saved === "object" ? { saved: saved as SavedSetup, bytes, sizes } : "unreadable";
-  } catch {
-    return "unreadable";
+  for await (const [name, handle] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+    if (handle.kind !== "file") continue;
+    const file = handle as FileSystemFileHandle;
+    if (name === STATE_FILE) state = file;
+    else sizes[name] = (await file.getFile()).size;
   }
+  return { state, sizes };
+}
+
+/** Missing state means a fresh install. Invalid state must block automatic setup. */
+async function readSaved() {
+  const { state, sizes } = await inventory();
+  if (!state) return { saved: null, sizes };
+  const value: unknown = JSON.parse(await (await state.getFile()).text());
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "unreadable";
+  const saved = value as SavedSetup;
+  if (saved.release !== undefined) saved.release = restoreRelease(saved.release);
+  if (saved.pending_release !== undefined) saved.pending_release = restoreRelease(saved.pending_release);
+  return { saved, sizes };
 }
 
 /** Remove the engine's directory, its model files and its state, as if it had never been set
@@ -95,8 +102,8 @@ export async function deleteEngineFiles(): Promise<void> {
 /** The bytes of the engine's model files and downloads, read without starting it; 0 when unreadable. */
 export async function storedModelBytes(): Promise<number> {
   try {
-    const read = await readSaved();
-    return read === "unreadable" ? 0 : read.bytes;
+    const { sizes } = await inventory();
+    return Object.values(sizes).reduce((total, size) => total + size, 0);
   } catch { return 0; }
 }
 
@@ -113,9 +120,10 @@ export async function startSetupByItself(request: (op: "models.download" | "mode
     // Asked for (the person picked the engine): whatever they chose before, and whatever the
     // browser says about saving data. Room is still room.
     const saved = read.saved?.pending_release ?? read.saved?.release;
-    const switchRelease = explicitRelease && release && validRelease(saved) && release.revision !== saved.revision;
+    const switchRelease = explicitRelease && release && saved && release.revision !== saved.revision;
     const selection = switchRelease ? release : saved ?? release;
-    const files = pinnedFiles(tier,validRelease(selection) ? selection : undefined);
+    if (selection && !validRelease(selection)) return "unreadable";
+    const files = pinnedFiles(tier, selection);
     if (!asked && read.saved?.verified?.["model.onnx"] && !selection) return "not_wanted";
     if (!asked && !wantsDownload(read.saved, files)) return "not_wanted";
     const needed = files.reduce((n,f) => {

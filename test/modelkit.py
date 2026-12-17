@@ -89,14 +89,20 @@ class ModelkitTests(unittest.TestCase):
         from safe_files import atomic_state_json, retire_state_json
         registration = module(SOURCE.parents[1] / "installer/native_registration.py")
         (self.root / ".anagram-home").touch()
-        default = pin_for({"nested/weights": b"package"})
-        write_files(self.root, {"app/detector-release.json": json.dumps(default).encode()})
-        files = {"app/detector-release.json": hashlib.sha256(json.dumps(default).encode()).hexdigest()}
+        default = dict(pin_for({"config.json": b"metadata", "nested/weights": b"package"}),
+                       repository="cal-data-audit/anagram-detector")
+        package = {"app/detector-release.json": json.dumps(default).encode(),
+                   "app/detector-migration.json": (SOURCE.parent / "detector-migration.json").read_bytes()}
+        write_files(self.root, package)
+        files = {path: hashlib.sha256(data).hexdigest() for path, data in package.items()}
         (self.root / "app" / registration.FILES).write_text(json.dumps(registration.file_receipt(self.root, files)))
-        selected = {**pin_for({"nested/weights": b"selected"}), "revision": "b"*40}
+        selected = dict(pin_for({"nested/weights": b"selected", "model.json": b"metadata"}), revision="b"*40,
+                        repository="CoderBak/anagram-detectors")
         pending = self.root / "pending-detector.json"
-        atomic_state_json(pending, selected)
-        retire_state_json(pending)
+        for version in (selected, dict(default, revision="c"*40),
+                        dict(selected, revision="d"*40, repository="other/repo")):
+            atomic_state_json(pending, version)
+            retire_state_json(pending)
         part = self.root / "models" / (".incoming-detector-" + selected["revision"]) / "nested" / "weights.part"
         part.parent.mkdir(parents=True)
         entry = selected["files"][0]
@@ -108,7 +114,9 @@ class ModelkitTests(unittest.TestCase):
         plan = registration.removal_files(self.root)
         self.assertEqual(plan[name], hashlib.sha256(b"selec").hexdigest())
         self.assertIn(name + ".resume", plan)
-        self.assertTrue(any(path.startswith("run/.anagram-detector-") for path in plan))
+        self.assertEqual(sum(path.startswith("run/.anagram-detector-") for path in plan), 2)
+        self.assertIn("models/detector-" + "c"*40 + "/nested/weights", plan)
+        self.assertNotIn("models/detector-" + "d"*40 + "/nested/weights", plan)
         self.assertEqual(plan[name.removesuffix(".part")], entry["sha256"])
         # The receipt was published before the last chunk. A stopped write
         # may have left the earlier complete chunk, or an unverified tail.

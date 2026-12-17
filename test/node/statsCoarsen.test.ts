@@ -46,6 +46,13 @@ describe("places", () => {
     expect(registrableDomain("alice.github.io")).toBe("alice.github.io");
     expect(registrableDomain("127.0.0.1")).toBe("127.0.0.1");
   });
+  it("keeps tenants separate through the www alias, private suffixes and exceptions", () => {
+    for (const site of ["www.github.io", "www.ck", "tenant.s3.amazonaws.com", "city.kawasaki.jp", "foo.wordpress.com"]) {
+      expect(placeLadder("https://" + site + "/")?.host).toBe(site);
+      expect(placeLadder("https://cdn." + site + "/")?.domain).toBe(site);
+      expect(registrableDomain(site.toUpperCase() + ".")).toBe(site);
+    }
+  });
   it("leave out of a path what names one item among many", () => {
     expect(pathPattern("/r/programming/comments/1abc2d/why_rust_is_hard/")).toBe("/r/programming/comments/:id/:slug/");
     expect(pathPattern("/questions/12345/how-do-i-exit-vim")).toBe("/questions/:id/:slug");

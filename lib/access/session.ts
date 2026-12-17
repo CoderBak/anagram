@@ -1,11 +1,11 @@
 // A document nonce plus a live port binds messages on browsers without documentId.
 import { browser } from "#imports";
 import { onPortDisconnect } from "../messaging/port";
-import { SESSION_HANDSHAKE_MS, SESSION_KEY, SESSION_PORT } from "./messages";
+import { SESSION_HANDSHAKE_MS, SESSION_KEY, SESSION_PORT, SESSION_REQUIRED } from "./messages";
 
 interface Connection {
-  session: string;
-  promise: Promise<string>;
+  readonly promise: Promise<string>;
+  reconnect(previous: Promise<string>): void;
   signal: AbortSignal;
   close(cancelled?: boolean): void;
   /** Post on the port now, if it is up (handshake done, not closed). */
@@ -43,7 +43,7 @@ function connection(): Connection {
   if (connected) return connected;
   const session = documentSessionId();
   const controller = new AbortController();
-  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  let handshake = Promise.withResolvers<string>();
   let port: ReturnType<typeof browser.runtime.connect> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let settled = false;
@@ -53,7 +53,19 @@ function connection(): Connection {
     else record.close(true);
   };
   const record: Connection = {
-    session, promise, signal: controller.signal,
+    signal: controller.signal,
+    get promise() { return handshake.promise; },
+    reconnect(previous) {
+      // A burst of scores and toolbar updates may all have reached the new worker
+      // before the first rejection came back. They share one replacement port.
+      if (handshake.promise !== previous || controller.signal.aborted) return;
+      const old = port;
+      port = undefined;
+      try { old?.disconnect(); } catch { /* the worker has already gone */ }
+      settled = false;
+      handshake = Promise.withResolvers<string>();
+      open();
+    },
     post(message) {
       if (!settled || controller.signal.aborted || !port) return false;
       try { port.postMessage({ ...message, session }); return true; } catch { return false; }
@@ -66,24 +78,32 @@ function connection(): Connection {
       clearTimeout(timer);
       if (typeof window !== "undefined") window.removeEventListener("pagehide", onPageHide);
       controller.abort(error);
-      if (!settled) { settled = true; reject(error); }
+      if (!settled) { settled = true; handshake.reject(error); }
       try { port?.disconnect(); } catch { /* already disconnected */ }
     },
   };
+  function open(): void {
+    try {
+      const active = browser.runtime.connect({ name: SESSION_PORT });
+      port = active;
+      timer = setTimeout(() => record.close(), SESSION_HANDSHAKE_MS);
+      onPortDisconnect(active, () => {
+        if (port !== active) return;
+        port = undefined;
+        record.close();
+      });
+      active.onMessage.addListener((message) => {
+        if (port !== active || settled || record.signal.aborted || message?.session !== session) return;
+        settled = true;
+        clearTimeout(timer);
+        handshake.resolve(session);
+      });
+      active.postMessage({ session });
+    } catch { record.close(); }
+  }
   connected = record;
-  try {
-    port = browser.runtime.connect({ name: SESSION_PORT });
-    timer = setTimeout(() => record.close(), SESSION_HANDSHAKE_MS);
-    onPortDisconnect(port, () => { port = undefined; record.close(); });
-    port.onMessage.addListener((message) => {
-      if (settled || record.signal.aborted || message?.session !== session) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(session);
-    });
-    if (typeof window !== "undefined") window.addEventListener("pagehide", onPageHide, { once: true });
-    port.postMessage({ session });
-  } catch { record.close(); }
+  if (typeof window !== "undefined") window.addEventListener("pagehide", onPageHide, { once: true });
+  open();
   return record;
 }
 
@@ -107,18 +127,33 @@ export function postDocumentMessage(message: object): boolean {
   return connected?.post(message) ?? false;
 }
 
+function needsHandshake(reply: unknown): boolean {
+  return typeof reply === "object" && reply !== null && "ok" in reply && reply.ok === false &&
+    "error" in reply && reply.error === SESSION_REQUIRED;
+}
+
 export async function sendDocumentMessage(message: object, signal?: AbortSignal): Promise<unknown> {
   signal?.throwIfAborted();
   const current = connection();
-  const session = await current.promise;
   const lifetime = signal ? AbortSignal.any([current.signal, signal]) : current.signal;
-  lifetime.throwIfAborted();
+  for (let attempt = 0; ; attempt++) {
+    const ready = current.promise;
+    const session = await ready;
+    lifetime.throwIfAborted();
+    const reply = await sendOnce({ ...message, session }, lifetime);
+    if (attempt || !needsHandshake(reply)) return reply;
+    lifetime.throwIfAborted();
+    current.reconnect(ready);
+  }
+}
+
+function sendOnce(message: object, lifetime: AbortSignal): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const stopped = () => reject(lifetime.reason);
     lifetime.addEventListener("abort", stopped, { once: true });
     const cleanup = () => lifetime.removeEventListener("abort", stopped);
     try {
-      Promise.resolve(browser.runtime.sendMessage({ ...message, session })).then(
+      Promise.resolve(browser.runtime.sendMessage(message)).then(
         (reply) => { cleanup(); if (!lifetime.aborted) resolve(reply); },
         (error: unknown) => { cleanup(); reject(lifetime.aborted ? lifetime.reason : error); },
       );

@@ -29,8 +29,8 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pseudoLocalizeString } from "pseudo-localization";
-import { EXT, artifact, launchExtension, requireBuild, serveHtml, uiLanguage, uiLanguageOf, waitForRegistration } from "./harness.mjs";
-import { TEST_PDF, pdfChips, readerRead } from "./pdf-fixture.mjs";
+import { EXT, artifact, launchExtension, popupOver, requireBuild, serveHtml, uiLanguage, uiLanguageOf, waitForRegistration } from "./harness.mjs";
+import { TEST_PDF, PDF_CHIP, readerRead } from "./pdf-fixture.mjs";
 import { deviceBuild } from "./test-build.mjs";
 import { DEVICES } from "./pw/devices.mjs";
 import { scriptDevice, scriptEngine } from "./webengine/scripted-engine.mjs";
@@ -279,6 +279,7 @@ async function check(page, lang, what, { scope, shot } = {}) {
 const PARA = (tag) =>
   `${tag} paragraph is long enough to be scored on its own because it carries well over seventy-five ordinary English words describing nothing in particular except the fact that a panel full of longer labels must still fit the window it opens in, which is what this page is for, and each of its paragraphs has to be read and chipped before the ball can offer a list of the flagged ones and a way to copy the report.`;
 const server = await serveHtml({
+  "/retry.html": `<!doctype html><html lang="en"><meta charset="utf-8"><body><main><p>${PARA("RETRYME")}</p></main></body></html>`,
   "/article.html": `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>article</title></head><body style="max-width:720px;margin:24px auto;font:15px/1.6 system-ui">
 ${["ITEM-16", "ITEM-111", "ITEM-149"].map((t) => `<p>${PARA(t)}</p>`).join("\n")}
 <iframe src="https://disqus.com/embed/comments/?f=pseudo" width="600" height="120"></iframe></body></html>`,
@@ -291,12 +292,12 @@ async function pages(context, extId, fixture, lang) {
   const url = (p) => `chrome-extension://${extId}/${p}`;
   const page = await context.newPage();
   const componentReady = () =>
-    page.waitForFunction(() => document.querySelector("#componentSettings .component-status")?.textContent?.endsWith(chrome.i18n.getMessage("componentReady")), null, { timeout: 15000 }).catch(() => {});
+    page.waitForFunction(() => document.querySelector("#componentSettings .component-status")?.textContent?.endsWith(chrome.i18n.getMessage("componentReady")), null, { timeout: 15000 });
 
   // The popup is a fixed 300 px wide, whatever the window (entrypoints/popup/index.html).
   await page.setViewportSize(POPUP);
   await page.goto(url("popup.html"), { waitUntil: "load" });
-  await page.waitForFunction(() => document.getElementById("status")?.textContent !== "…", null, { timeout: 10000 }).catch(() => {});
+  await page.waitForFunction(() => document.getElementById("status").textContent !== "…", null, { timeout: 10000 });
   await check(page, lang, "popup");
 
   for (const size of VIEWPORTS) {
@@ -307,7 +308,7 @@ async function pages(context, extId, fixture, lang) {
 
     // Opened by the toolbar menu's offer to allow a comment site (lib/access/commentFrames.ts).
     await page.goto(url("options.html#comments=disqus.com"), { waitUntil: "load" });
-    await page.locator("#comments:not([hidden])").waitFor({ timeout: 10000 }).catch(() => {});
+    await page.locator("#comments:not([hidden])").waitFor({ timeout: 10000 });
     await check(page, lang, "settings, a comment site to allow");
 
     await page.goto(url("onboarding.html"), { waitUntil: "load" });
@@ -329,7 +330,7 @@ async function pages(context, extId, fixture, lang) {
   for (const size of VIEWPORTS) {
     await page.setViewportSize(size);
     await page.goto(url("onboarding.html"), { waitUntil: "load" });
-    await page.locator("#install:not([hidden])").waitFor({ timeout: 15000 }).catch(() => {});
+    await page.locator("#install:not([hidden])").waitFor({ timeout: 15000 });
     await check(page, lang, "setup, no engine");
   }
   await fixture.resume();
@@ -339,11 +340,11 @@ async function pages(context, extId, fixture, lang) {
   for (const size of VIEWPORTS) {
     await page.setViewportSize(size);
     await page.goto(url("reader.html"), { waitUntil: "load" });
-    await page.locator("#drop:not([hidden])").waitFor({ timeout: 15000 }).catch(() => {});
+    await page.locator("#drop:not([hidden])").waitFor({ timeout: 15000 });
     await check(page, lang, "reader, empty", { scope: READER_OWN });
     await page.setInputFiles("#file", { name: "document.pdf", mimeType: "application/pdf", buffer: TEST_PDF });
-    await readerRead(page).catch(() => {});
-    await pdfChips(page);
+    await readerRead(page);
+    await page.locator(`${PDF_CHIP} .pill.scored`).first().waitFor({ state: "visible" });
     await check(page, lang, "reader, reading", { scope: READER_OWN });
   }
 
@@ -354,15 +355,33 @@ async function pages(context, extId, fixture, lang) {
     await page.setViewportSize(size);
     await page.goto(server.url("/article.html"), { waitUntil: "load" });
     await page.waitForFunction(
-      () => [...document.querySelectorAll('[data-anagram="host"]')].filter((h) => h.shadowRoot?.querySelector(".pill:not(.pending)")).length >= 3,
+      () => [...document.querySelectorAll('[data-anagram="host"]')].filter((h) => h.shadowRoot?.querySelector(".pill.scored")).length >= 3,
       null,
       { timeout: 20000 },
-    ).catch(() => {});
+    );
     await check(page, lang, "chips on a page", { scope: OURS });
-    await page.locator('[data-anagram="host"] .pill').first().click().catch(() => {});
-    await page.waitForFunction(() => [...document.querySelectorAll('[data-anagram="host"]')].some((h) => h.shadowRoot?.querySelector(".card.open")), null, { timeout: 10000 }).catch(() => {});
+    await page.locator('[data-anagram="host"] .pill.scored').first().click();
+    await page.locator('[data-anagram="host"] .card.open').waitFor({ state: "visible" });
     await check(page, lang, "a chip's card", { scope: OURS });
   }
+
+  // A longer wait replaces the numeric score with a label and adds a toolbar action.
+  fixture.setState({rules: [{contains: "RETRYME", result: {bucket: 0, score: 0, probs: [.25,.25,.25,.25], degraded: true}}]});
+  await page.goto(server.url("/retry.html"));
+  const retryMark = page.locator(".pill.band-unknown:not(.pending)");
+  await retryMark.waitFor({state: "visible"});
+  const popup = await popupOver(page, {setup: p => p.setViewportSize(POPUP)});
+  await popup.locator("button[data-focus=retry]").waitFor({state: "visible"});
+  await check(popup, lang, "menu while retrying");
+  await popup.close();
+  await page.bringToFront();
+  await retryMark.click();
+  for (const size of VIEWPORTS) {
+    await page.setViewportSize(size);
+    await page.locator(".card.open .head.retry .foot").waitFor({state: "visible"});
+    await check(page, lang, "a retry card", {scope: OURS});
+  }
+  fixture.setState({rules: []});
   await page.close();
 }
 
@@ -377,7 +396,7 @@ async function statsPages(context, sw, extId, lang) {
   for (const size of VIEWPORTS) {
     await page.setViewportSize(size);
     await page.goto(url("stats.html"), { waitUntil: "load" });
-    await page.locator("#offCard:not([hidden])").waitFor({ timeout: 10000 }).catch(() => {});
+    await page.locator("#offCard:not([hidden])").waitFor({ timeout: 10000 });
     await page.selectOption("#turnOnPreset", "research-options");
     await page.selectOption("#turnOnPreset", "fullText");
     await check(page, lang, "statistics, off");
@@ -389,32 +408,32 @@ async function statsPages(context, sw, extId, lang) {
   for (const size of VIEWPORTS) {
     await page.setViewportSize(size);
     await page.goto(url("stats.html"), { waitUntil: "load" });
-    await page.click('#ranges [data-range="7"]').catch(() => {});
-    await page.locator("#trendChart svg").waitFor({ timeout: 10000 }).catch(() => {});
+    await page.click('#ranges [data-range="7"]');
+    await page.locator("#trendChart svg").waitFor({ timeout: 10000 });
     await page.locator("#scoringDetails summary").click();
-    await page.click("#trendCard summary").catch(() => {});
-    await page.hover("#trendChart g.col:last-of-type rect.hit").catch(() => {});
-    await page.click("#siteTable tbody tr.pick").catch(() => {});
-    await page.click("#lens summary").catch(() => {});
+    await page.click("#trendCard summary");
+    await page.hover("#trendChart g.col:last-of-type rect.hit");
+    await page.click("#siteTable tbody tr.pick");
+    await page.click("#lens summary");
     await page.click("#visitsTab");
-    await page.click("#visitsTable button.linkish").catch(() => {});
-    await page.locator("#replay:not([hidden])").waitFor({ timeout: 5000 }).catch(() => {});
+    await page.click("#visitsTable button.linkish");
+    await page.locator("#replay:not([hidden])").waitFor({ timeout: 5000 });
     if (await page.locator("#visitTimeline summary").isVisible()) await page.click("#visitTimeline summary");
     await check(page, lang, "statistics, a week");
-    await page.click("#more summary").catch(() => {});
+    await page.click("#more summary");
     await check(page, lang, "statistics, more");
-    await page.click("#export").catch(() => {});
-    await page.locator("#exportDialog[open]").waitFor({ timeout: 5000 }).catch(() => {});
-    await page.click("#exportDimsBox summary").catch(() => {});
-    await page.locator("#exportPreview details").first().waitFor({ timeout: 5000 }).catch(() => {});
+    await page.click("#export");
+    await page.locator("#exportDialog[open]").waitFor({ timeout: 5000 });
+    await page.click("#exportDimsBox summary");
+    await page.locator("#exportPreview details").first().waitFor({ timeout: 5000 });
     await check(page, lang, "statistics, export");
     await page.goto(url("options.html#statistics"), { waitUntil: "load" });
-    await page.locator("#statsWarnings p").first().waitFor({ timeout: 5000 }).catch(() => {});
+    await page.locator("#statsWarnings p").first().waitFor({ timeout: 5000 });
     await check(page, lang, "settings, statistics");
   }
   await page.setViewportSize(POPUP);
   await page.goto(url("popup.html"), { waitUntil: "load" });
-  await page.locator("#statsToday:not([hidden])").waitFor({ timeout: 10000 }).catch(() => {});
+  await page.locator("#statsToday:not([hidden])").waitFor({ timeout: 10000 });
   await check(page, lang, "popup, today's statistics");
   await page.close();
 }
@@ -444,7 +463,7 @@ async function enginePages(context, extId, lang) {
       else record(`${lang}: setup page, ${what} at ${size.width} px`, false, "it never showed");
       if (device === "linux-cpu") {
         await page.evaluate(() => { chrome.permissions.request = async () => false; });
-        await page.click("#engine-pick-native").catch(() => {});
+        await page.click("#engine-pick-native");
         if (await up(page, ".engine-choice .engine-error")) await check(page, lang, "setup page, the local engine refused");
         else record(`${lang}: setup page, the local engine refused at ${size.width} px`, false, "the reason never showed");
       }
@@ -493,7 +512,7 @@ async function seedLeftover(context, extId) {
 async function inBrowserPages(context, extId, lang) {
   const url = (p) => `chrome-extension://${extId}/${p}`;
   const painted = (page) =>
-    page.waitForFunction(() => (document.querySelector("#componentSettings .component-status")?.textContent ?? "") !== "", null, { timeout: 15000 }).catch(() => {});
+    page.waitForFunction(() => (document.querySelector("#componentSettings .component-status")?.textContent ?? "") !== "", null, { timeout: 15000 });
   const scripted = async (path, state, size, options = {}) => {
     const page = await context.newPage();
     await scriptEngine(page, state, options);
@@ -511,8 +530,8 @@ async function inBrowserPages(context, extId, lang) {
       await page.evaluate(() => { const manage = document.getElementById("manage"); if (manage && !manage.hidden) manage.open = true; });
       await check(page, lang, `in-browser setup, ${state}`);
       if (state === "paused") {
-        await page.click("#engine-cancel").catch(() => {});
-        await page.waitForSelector("#componentSettings dialog[open]", { timeout: 5000 }).catch(() => {});
+        await page.click("#engine-cancel");
+        await page.waitForSelector("#componentSettings dialog[open]", { timeout: 5000 });
         await check(page, lang, "in-browser setup, cancel confirmation");
       }
       await page.close();
@@ -524,7 +543,7 @@ async function inBrowserPages(context, extId, lang) {
   }
   for (const state of ["needed", "downloading", "paused", "loading"]) {
     const popup = await scripted("popup.html", state, POPUP);
-    await popup.waitForFunction(() => !document.getElementById("action").disabled, null, { timeout: 10000 }).catch(() => {});
+    await popup.waitForFunction(() => !document.getElementById("action").disabled, null, { timeout: 10000 });
     await check(popup, lang, `in-browser popup, setup ${state}`);
     await popup.close();
   }

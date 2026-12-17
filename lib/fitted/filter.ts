@@ -1,5 +1,5 @@
 // Browser implementation of training_input.training_passages(raw, "rendered_prose")
-// from CoderBak/anagram-detectors 3c1c990, filter policy 0.4.0.
+// from cal-data-audit/anagram-detector 3cddedc, filter policy 0.4.0.
 import { decodeHTML } from "entities";
 import { Tokenizer } from "htmlparser2";
 import { blocks, contentHint, markdownEnv, type Block } from "./markdown";

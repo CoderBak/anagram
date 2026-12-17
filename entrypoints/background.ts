@@ -37,7 +37,7 @@ import { readerFrames } from "../lib/surfaces/frames";
 import { saveSiteSwitch } from "../lib/settings/siteSwitch";
 import { documentAuthority } from "../lib/access/authority";
 import { applyCacheMode, invalidateAndNotify } from "../lib/access/cacheControls";
-import { callerRole, parseWorkerMessage, permitsMessage, type AccessSender } from "../lib/access/messages";
+import { callerRole, parseWorkerMessage, permitsMessage, SESSION_REQUIRED, type AccessSender } from "../lib/access/messages";
 import { documentTarget, sendTabControl } from "../lib/messaging/tabControl";
 import type { ControlMessage } from "../lib/messaging/protocol";
 import { READER_PAGE, readerQuery, safePdfSource } from "../lib/pdf/source";
@@ -65,16 +65,14 @@ import { localDate } from "../lib/stats/model";
 import { registrableDomain } from "../lib/publicSuffixes";
 const EXTENSION_UPDATE_KEY = "extensionUpdatePending";
 
-/** Where a text was read, for the caches pages share (RequestOrigin.partition in
- *  lib/backend/router.ts): the tab's top-level site, the frame's own origin, and a private
- *  window apart from the rest — the way the browser partitions a page's own storage. */
-/** Where a document's text was read: its partition (RequestOrigin.partition), and the registered
- *  domain of the tab's page, which shares a site's part of the router's limits. */
+/** Keep the port in the cache partition. All ports on a site share its request limit. */
 async function placeOf(sender: Pick<AccessSender, "tab">, document: { origin: string; documentKey: string }, paste: boolean): Promise<{ partition: string; site?: string }> {
   if (paste) return { partition: `paste ${document.documentKey}` };
-  let top = "?";
-  try { const url = await topUrlOf(sender); if (url) top = new URL(url).host; } catch { /* no address: its own partition */ }
-  return { partition: `${sender.tab?.incognito ? "private" : "normal"} ${top} ${document.origin}`, site: top === "?" || top === "" ? undefined : registrableDomain(top) };
+  const top = URL.parse(await topUrlOf(sender) ?? "");
+  return {
+    partition: `${sender.tab?.incognito ? "private" : "normal"} ${top?.host ?? "?"} ${document.origin}`,
+    site: top?.hostname ? registrableDomain(top.hostname) : undefined,
+  };
 }
 
 /**
@@ -158,7 +156,7 @@ export default defineBackground(() => {
       const {protocol, hostname} = new URL(url);
       return (await browser.permissions.contains({origins: [`${protocol}//${hostname}/*`]}).catch(() => false)) && (await enabledForSite(hostname));
     },
-    inFront: async (tabId) => (await browser.tabs.get(tabId).catch(() => null))?.active === true,
+    tab: (tabId) => browser.tabs.get(tabId),
     known: () => getScoreClient().known(),
     running: webEngineRunning,
     ask: async () => (await getScoreClient().status(false)).active,
@@ -391,8 +389,12 @@ export default defineBackground(() => {
     if (msg.action === ACTIONS.READ_FRAME) return {ok:await readFrame(sender)};
     if (msg.action === ACTIONS.RESTORED_ACCESS) return {granted: await restoredAccess(sender)};
     const needsDocument=role === "content" || role === "reader" || role === "paste";
-    const document=needsDocument ? await documentAuthority.authorize(sender,"session" in msg ? msg.session : undefined) : null;
-    if (needsDocument && (!document || document.signal.aborted)) return {ok:false,error:"forbidden"};
+    const session = "session" in msg ? msg.session : undefined;
+    const document = needsDocument ? await documentAuthority.authorize(sender, session) : null;
+    if (needsDocument && (!document || document.signal.aborted)) {
+      const reconnect = !document && await documentAuthority.canReconnect(sender, session);
+      return { ok: false, error: reconnect ? SESSION_REQUIRED : "forbidden" };
+    }
     switch(msg.action) {
       case ACTIONS.ANALYZE_TAB:
         return {ok: await analyzePage(msg.tabId)};

@@ -5,14 +5,14 @@ import { createWarmup, type Navigation, type WarmupOptions } from "../../lib/bac
 type Active = "server" | "idle" | "loading" | "down";
 
 /** A background whose answers the test sets, counting what it asked the engine. */
-function background(over: Partial<{ engine: "native" | "inbrowser" | null; reads: boolean; inFront: boolean; known: Active; running: boolean; says: Active }> = {}) {
+function background(over: Partial<{ engine: "native" | "inbrowser" | null; reads: boolean; inFront: boolean; url: string; known: Active; running: boolean; says: Active }> = {}) {
   const facts = { engine: "inbrowser" as "native" | "inbrowser" | null, reads: true, inFront: true, known: "idle" as Active, running: true, says: "idle" as Active, ...over };
   const warmed: number[] = [];
   const asked: number[] = [];
   const options: WarmupOptions = {
     engine: async () => facts.engine,
     reads: async () => facts.reads,
-    inFront: async () => facts.inFront,
+    tab: async () => ({active: facts.inFront, url: facts.url}),
     known: () => facts.known,
     running: async () => facts.running,
     ask: async () => { asked.push(Date.now()); return facts.says; },
@@ -31,6 +31,16 @@ describe("warming the in-browser engine", () => {
       expect(b.asked).toEqual([]);
     }
     expect(await background().navigated({ ...page, url: "http://localhost:8080/a.html", documentLifecycle: undefined })).toBe(true);
+  });
+
+  it("skips speculative loading on a reload or discard restore, but warms for a new destination", async () => {
+    for (const known of ["down", "server", "idle"] as const) {
+      const b = background({known, url: page.url});
+      expect(await b.navigated(page)).toBe(false);
+      expect([b.asked.length, b.warmed.length]).toEqual([0, 0]);
+      expect(await b.navigated({...page, url: page.url + "?next"})).toBe(true);
+      expect(b.warmed).toHaveLength(1);
+    }
   });
 
   it("asks a running engine the background has not heard from since it woke, and warms it when idle", async () => {
@@ -73,7 +83,7 @@ describe("warming the in-browser engine", () => {
   });
 
   it("never throws", async () => {
-    const base = { reads: async () => true, inFront: async () => true, known: () => "idle" as const, running: async () => true, ask: async () => "idle" as const };
+    const base = { reads: async () => true, tab: async () => ({active: true}), known: () => "idle" as const, running: async () => true, ask: async () => "idle" as const };
     expect(await createWarmup({ ...base, engine: async () => { throw new Error("gone"); }, warm: async () => undefined })(page)).toBe(false);
     expect(await createWarmup({ ...base, engine: async () => "inbrowser", warm: async () => { throw new Error("port closed"); } })(page)).toBe(false);
   });

@@ -89,7 +89,9 @@ try {
     const bg = await browser.runtime.getBackgroundPage();
     bg.__senders = [];
     bg.browser.runtime.onMessage.addListener((message, sender) => {
-      if (message?.action === "scoreBatch") bg.__senders.push({ url: sender.url, tabUrl: sender.tab?.url ?? null });
+      if (message?.action === "scoreBatch") bg.__senders.push({
+        url: sender.url, tabUrl: sender.tab?.url ?? null, tabId: sender.tab?.id, frameId: sender.frameId,
+      });
     });
   });
 
@@ -105,22 +107,32 @@ try {
   );
   // Inside, where only an extension reaches: every chip says its verdict, drawn without
   // ever reading host.shadowRoot (rootOf in lib/render/badge.ts).
-  const inside = async () =>
-    driver.evaluate(async (url) => {
-      const tab = (await browser.tabs.query({})).find((t) => t.url === url);
-      const [chips] = await browser.tabs.executeScript(tab.id, {
-        code: `[...document.querySelectorAll('[data-anagram="host"]')].map((h) => { const r = h.openOrClosedShadowRoot; return { mode: r?.mode ?? null, pill: r?.querySelector(".pill")?.className ?? "", num: r?.querySelector(".num")?.textContent ?? "" }; })`,
-      });
-      return chips;
-    }, `${base("localhost")}/shipped.html`).catch((e) => [{ error: String(e).slice(0, 200) }]);
-  let chips = [];
-  for (const deadline = Date.now() + 20000; Date.now() < deadline; await ff.sleep(250)) {
-    chips = await inside();
-    if (chips.length === 3 && chips.every((c) => /\bscored\b/.test(c.pill))) break;
+  const hasScore = c => c.drawn && c.mode === "closed" && /\bscored\b/.test(c.pill) && /^(\.\d\d|1\.0)$/.test(c.num);
+  async function verdicts(path, count, since = 0) {
+    let chips = [];
+    for (const deadline = Date.now() + 20000; Date.now() < deadline; await ff.sleep(250)) {
+      chips = await driver.evaluate(async ({ url, since }) => {
+        const bg = await browser.runtime.getBackgroundPage();
+        const sender = bg.__senders.slice(since).find(s => s.url === url);
+        if (!sender) return [];
+        const [result] = await browser.tabs.executeScript(sender.tabId, {
+          frameId: sender.frameId,
+          code: `[...document.querySelectorAll('[data-anagram="host"]')].map(h => {
+            const r = h.openOrClosedShadowRoot;
+            return { drawn: h.getBoundingClientRect().width > 0, mode: r?.mode,
+              pill: r?.querySelector(".pill")?.className, num: r?.querySelector(".num")?.textContent };
+          })`,
+        });
+        return result;
+      }, { url: base("localhost") + path, since });
+      if (chips.length === count && chips.every(hasScore)) break;
+    }
+    return chips;
   }
+  const chips = await verdicts("/shipped.html", 3);
   record(
     "every closed chip says its verdict (seen through openOrClosedShadowRoot, as only an extension can)",
-    chips.length === 3 && chips.every((c) => c.mode === "closed" && /\bscored\b/.test(c.pill) && /^(\.\d\d|1\.0)$/.test(c.num)),
+    chips.length === 3 && chips.every(hasScore),
     JSON.stringify(chips),
   );
   const heard = await page.evaluate(() => window.__heard);
@@ -150,14 +162,11 @@ try {
   /** The frame at `top`'s chips, once its paragraph has a verdict. */
   const visit = async (host) => {
     const top = await browser.newPage();
+    const since = await driver.evaluate(async () => (await browser.runtime.getBackgroundPage()).__senders.length);
     await top.goto(`${base(host)}/top.html`, { waitUntil: "load" });
-    let scored = false;
-    for (const deadline = Date.now() + 20000; !scored && Date.now() < deadline; await ff.sleep(250)) {
-      const frame = top.frames().find((f) => f.url().includes("/inner.html"));
-      scored = !!(await frame?.evaluate(() => document.querySelector('[data-anagram="host"]')?.getBoundingClientRect().width > 0).catch(() => false));
-    }
+    const chips = await verdicts("/inner.html", 1, since);
     await top.close();
-    return scored;
+    return chips.length === 1 && chips.every(hasScore);
   };
   const mark = fixture.textMark();
   const first = await visit("127.0.0.1");

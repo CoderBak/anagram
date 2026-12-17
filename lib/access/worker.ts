@@ -33,6 +33,7 @@ const log = createLogger("access");
 
 /** Registration for the top bootstrap, and the full reader it requests when needed. */
 const SCRIPT_ID = "anagram-content";
+const BOOTSTRAP = "/content-scripts/top.js";
 const CONTENT_SCRIPT = "/content-scripts/content.js";
 /** Its page-world companion (entrypoints/shadow.content.ts), on the same sites: it only
  *  tells the content script when the page attaches a shadow root. */
@@ -85,7 +86,7 @@ function registrations(matches: string[]): Registration[][] {
       {
         id: SCRIPT_ID,
         matches,
-        js: ["/content-scripts/top.js"],
+        js: [BOOTSTRAP],
         allFrames: false,
         matchOriginAsFallback: true,
         runAt: "document_end",
@@ -219,14 +220,16 @@ function sameMatches(a: readonly string[], b: readonly string[]): boolean {
  * shows on the pages the user can see without them reloading anything. A tab that already
  * holds a script — one put there for a single action before the grant — refuses the second
  * injection (it would draw everything twice); the message is for that case, and is what
- * turns a one-off page into an ordinary one.
+ * turns a one-off page into an ordinary one. On an extension update, reapply
+ * just the bootstrap for existing grants. It will ask for a new reader when
+ * the document is visible, using the same checks as a fresh navigation.
  */
-async function injectGranted(added: string[]): Promise<void> {
+async function injectGranted(added?: string[]): Promise<void> {
   // Safari also announces an activeTab click through permissions.onAdded.
   // Only lasting grants appear in getAll(). Recheck after registration so
   // a site withdrawn in the meantime cannot start an automatic scan either.
   const granted = new Set(await grantedMatches().catch(() => []));
-  const origins = added.filter(origin => granted.has(origin));
+  const origins = added?.filter(origin => granted.has(origin)) ?? [...granted];
   if (origins.length === 0) return;
   const allowed = matcher([...granted]);
   // A book's frame is never a tab's own address: the reader's site is (lib/surfaces/frames.ts).
@@ -235,8 +238,9 @@ async function injectGranted(added: string[]): Promise<void> {
     tabs.map(async ({ id: tabId, discarded }) => {
       if (tabId == null || discarded) return;
       const injected = await browser.scripting
-        .executeScript({ target: { tabId, allFrames: true }, files: [CONTENT_SCRIPT] })
+        .executeScript({ target: { tabId, allFrames: true }, files: [added ? CONTENT_SCRIPT : BOOTSTRAP] })
         .catch(() => []);
+      if (!added) return;
       // The tab may still contain scripts on withdrawn sites. Wake only
       // the documents the browser let us inject into this time.
       if (injected.length) documentAuthority.injected(tabId);
@@ -264,16 +268,20 @@ async function injectGranted(added: string[]): Promise<void> {
   const all = await browser.tabs.query({}).catch(() => []);
   for (const tab of all) {
     if (tab.id == null || tab.discarded || skip.has(tab.id)) continue;
-    await updateEmbedded(tab.id, matches, ACTIONS.ACCESS_GRANTED);
+    await updateEmbedded(tab.id, matches, added ? ACTIONS.ACCESS_GRANTED : "restore");
   }
 }
 
 /** Limit a change of access to the affected documents inside another page. */
 async function updateEmbedded(tabId: number, matches: (url: string) => boolean,
-  action: typeof ACTIONS.ACCESS_GRANTED | typeof ACTIONS.TEARDOWN): Promise<void> {
+  action: typeof ACTIONS.ACCESS_GRANTED | typeof ACTIONS.TEARDOWN | "restore"): Promise<void> {
   const frames = await browser.webNavigation.getAllFrames({ tabId }).catch(() => null);
   for (const frame of frames ?? []) {
     if (frame.frameId === 0 || !matches(frame.url)) continue;
+    if (action === "restore") {
+      await injectDocument(tabId, frame, BOOTSTRAP);
+      continue;
+    }
     if (action === ACTIONS.ACCESS_GRANTED && !await injectDocument(tabId, frame)) continue;
     await browser.tabs.sendMessage(tabId, { action }, documentTarget(frame)).catch(() => undefined);
   }
@@ -321,7 +329,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  */
 function markOnDemand(): {session:string;url:string} {
   const world = window as unknown as Record<string, unknown>;
-  if (!world.__anagramContentScript && !world.__anagramFrame) world.__anagramOnDemand = true;
+  if (world.__anagramContentScript !== true && world.__anagramFrame !== true) world.__anagramOnDemand = true;
   if (typeof world.__anagramDocumentSession !== "string") world.__anagramDocumentSession = crypto.randomUUID();
   return {session:world.__anagramDocumentSession as string,url:location.href};
 }
@@ -340,11 +348,15 @@ export async function readFrame(sender: AccessSender): Promise<boolean> {
   return injectDocument(tabId, { frameId, documentId: sender.documentId });
 }
 
-function injectDocument(tabId: number, { frameId, documentId }: { frameId: number; documentId?: string }): Promise<boolean> {
+function injectDocument(
+  tabId: number,
+  { frameId, documentId }: { frameId: number; documentId?: string },
+  file: typeof CONTENT_SCRIPT | typeof BOOTSTRAP = CONTENT_SCRIPT,
+): Promise<boolean> {
   // Firefox names no documents: there, the frame.
   const target = documentId ? { tabId, documentIds: [documentId] } : { tabId, frameIds: [frameId] };
-  return browser.scripting.executeScript({ target, files: [CONTENT_SCRIPT] }).then(() => {
-    documentAuthority.injected(tabId);
+  return browser.scripting.executeScript({ target, files: [file] }).then(() => {
+    if (file === CONTENT_SCRIPT) documentAuthority.injected(tabId);
     return true;
   }, () => false);
 }
@@ -463,7 +475,9 @@ export function installAccess(): void {
   });
   // An update wipes dynamic registrations; a browser restart brings back the persisted
   // one, which is re-asserted anyway in case a grant changed while the browser was shut.
-  browser.runtime.onInstalled.addListener(() => void syncRegistration());
+  browser.runtime.onInstalled.addListener(({ reason }) => {
+    void syncRegistration().then(() => reason === "update" ? injectGranted() : undefined);
+  });
   browser.runtime.onStartup?.addListener(() => void syncRegistration());
   browser.tabs.onRemoved.addListener((tabId) => documentAuthority.forget(tabId));
   // A new document in the tab ends the sessions of the old one: when it commits, not when a

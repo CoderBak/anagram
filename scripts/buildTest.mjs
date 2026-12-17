@@ -1,13 +1,9 @@
 // scripts/buildTest.mjs — build the TEST variant of the extension into output-test/.
 //
-// The shipping build installs with access to no site and without Native Messaging, and a
-// permission prompt is native browser UI that no automation can click. The variant differs
-// in two ways: the two optional site patterns and nativeMessaging are REQUIRED instead (see
-// ANAGRAM_TEST_GRANT_ALL in wxt.config.ts), so the very same runtime registration runs and
-// finds everything granted, and the local engine is the one in use unless a suite chooses;
-// and its pages read a stand-in device from test-device.json when a suite puts one in a
-// copy of the build (lib/ui/deviceInputs.ts, test/test-build.mjs). The shipping build has no
-// such code. Everything else — the pages, the messages — is identical.
+// Test builds pregrant the two website patterns and Native Messaging. They expose
+// open badge roots for inspection and accept device and PDF test inputs. See
+// test/test-build.mjs for the fixtures and test/node/engines.test.ts for the
+// checks that keep those controls out of production.
 //
 //   node scripts/buildTest.mjs             # Chrome MV3  → output-test/chrome-mv3
 //   node scripts/buildTest.mjs --firefox   # Firefox MV2 → output-test/firefox-mv2
@@ -16,6 +12,7 @@
 // It is a node script rather than an env var in package.json because `VAR=1 cmd` is not a
 // command on Windows, and the suites run there too.
 import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { clearStamp, inputsHash, writeStamp } from "./buildStamp.mjs";
@@ -48,6 +45,9 @@ for (const target of targets) {
     shell: process.platform === "win32",
   });
   if (run.status !== 0) process.exit(run.status ?? 1);
+  // An empty override uses this machine's inputs. A missing file would cause
+  // a network error whenever Settings or onboarding reads them.
+  writeFileSync(join(OUT, dirOf(target), "test-device.json"), "{}");
 }
 // Stamped with what it was built from, unless that changed while it was built.
 if (inputsHash(ROOT) === inputs) for (const target of targets) writeStamp(OUT, dirOf(target), inputs);

@@ -21,8 +21,7 @@ if (!kitArg || !referencePath) {
 }
 const tokenizerPath = statSync(kitArg).isDirectory() ? join(kitArg, "tokenizer.json") : kitArg;
 if (!existsSync(tokenizerPath) || !existsSync(referencePath)) {
-  console.log("SKIP  text check — tokenizer.json or the reference file is missing");
-  process.exit(0);
+  throw new Error("text check — tokenizer.json or the reference file is missing");
 }
 
 const bundle = join(tmpdir(), `anagram-text-check-${process.pid}.mjs`);
@@ -52,6 +51,7 @@ for (const line of readFileSync(referencePath, "utf8").split("\n")) {
   if (following !== row.following) problems.push(`following ${following} vs ${row.following}`);
   if (problems.length) failures.push(`${JSON.stringify(row.text.slice(0, 80))}: ${problems.join(", ")}`);
 }
+if (!n) throw new Error("Empty tokenizer reference");
 for (const failure of failures.slice(0, 20)) console.log("MISMATCH  " + failure);
 if (failures.length) {
   console.log(`FAIL  text check — ${failures.length} of ${n} texts differ`);

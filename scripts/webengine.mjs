@@ -22,7 +22,7 @@
 //     MIT licence is the document-worker pin's copy (the same text at
 //     every tag) and the notices of the libraries its WebAssembly links are ONNX Runtime's
 //     ThirdPartyNotices.txt at the installed version's tag, kept in scripts/licences/.
-//   · the SHA-256 module used for streaming verification, built from hash-wasm.
+//   · streaming SHA-256 verification with hash-wasm and the noble-hashes fallback.
 //   · the engine's worker (worker.min.mjs), bundled by esbuild from lib/webengine/worker.ts
 //     the way the diagnostics chunk is. It is our own code with our own JSON data and must
 //     take nothing from node_modules: the runtime is imported at run time by URL, and a
@@ -90,9 +90,12 @@ export async function vendorWebEngine(root) {
   copyFileSync(join(root, "vendor", "document-worker", "LICENSE.onnxruntime-web"), join(out, "LICENSE.onnxruntime-web"));
   copyFileSync(notices, join(out, "ThirdPartyNotices.onnxruntime-web.txt"));
   copyFileSync(await packagedLid(root), join(out, LID.name));
-  await build({
-    stdin: { contents: 'export { createSHA256 } from "hash-wasm"', resolveDir: root },
-    bundle: true, minify: true, format: "esm", outfile: join(out, "sha256.min.mjs"),
+  const hashes = await build({
+    stdin: { contents: `
+      export { createSHA256 } from "hash-wasm";
+      export { Sha256, sha256Hex } from "./lib/webengine/sha256.ts";
+    `, resolveDir: root },
+    bundle: true, minify: true, format: "esm", outfile: join(out, "sha256.min.mjs"), metafile: true,
   });
   const filterFile = "filter.min.mjs";
   const filter = await build({
@@ -108,6 +111,10 @@ export async function vendorWebEngine(root) {
     }}],
   });
   const packages = bundledPackages();
+  for (const file of Object.keys(hashes.metafile.inputs)) {
+    const pkg = packageOfModule(file);
+    if (pkg && !packages.has(pkg)) throw new Error(`Missing hashing notice for ${pkg}`);
+  }
   for (const output of Object.values(filter.metafile.outputs)) for (const [file, input] of Object.entries(output.inputs)) {
     const pkg = packageOfModule(file);
     if (input.bytesInOutput && pkg && packages.get(pkg)?.chunk!==filterFile)
@@ -116,7 +123,7 @@ export async function vendorWebEngine(root) {
   const { metafile } = await build({
     plugins: [{ name: "packaged-hash", setup(builder) {
       builder.onResolve({ filter: /\/fitted\/filter$/ }, () => ({path:"./filter.min.mjs", external:true}));
-      builder.onResolve({ filter: /^hash-wasm$/ }, () => ({ path: "./sha256.min.mjs", external: true }));
+      builder.onResolve({ filter: /^(hash-wasm|\.\/sha256)$/ }, () => ({ path: "./sha256.min.mjs", external: true }));
     } }],
     entryPoints: [join(root, "lib", "webengine", "worker.ts")],
     bundle: true,

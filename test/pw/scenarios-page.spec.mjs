@@ -224,12 +224,14 @@ const homesRead = (page, posts) =>
       () =>
         page.evaluate((sel) => {
           const hosts = [...document.querySelectorAll(sel)];
-          const read = new Set(hosts.filter((h) => h.shadowRoot?.querySelector(".pill:not(.pending)")).map((h) => h.closest("[data-home]")?.getAttribute("data-home")));
-          return { homes: [...document.querySelectorAll("[data-home]")].filter((el) => !read.has(el.getAttribute("data-home"))).map((el) => el.id), pending: hosts.length - hosts.filter((h) => h.shadowRoot?.querySelector(".pill:not(.pending)")).length };
+          const scored = hosts.filter(h => h.shadowRoot?.querySelector(".pill.scored"));
+          const read = new Set(scored.map(h => h.closest("[data-home]")?.getAttribute("data-home")));
+          const homes = [...document.querySelectorAll("[data-home]")].filter(el => !read.has(el.getAttribute("data-home")));
+          return { homes: homes.map(el => el.id), unscored: hosts.length - scored.length };
         }, BADGE_SEL),
       { message: `all ${posts} posts and the essay are read` },
     )
-    .toEqual({ homes: [], pending: 0 });
+    .toEqual({ homes: [], unscored: 0 });
 
 test("a page built step by step ends up with the chips one fresh scan of its final DOM gives", async ({ context, page, pages, storage }) => {
   pages.serve({ "/incremental.html": INC_PAGE });
@@ -388,24 +390,51 @@ test.describe("Switching conversations", () => {
     await expect.poll(async () => (await state()).scored).toBe(1);
   });
 
-  test("replacing the URL after the new turns mount resumes their interrupted token count", async ({ page, pages, nativeHost }) => {
-    pages.serve({ "/c/draft": PAGE("Chats", `<main><article><p>${PARA("FIRST-THREAD")}</p></article></main>`) });
-    await page.goto(pages.url("/c/draft"));
-    await chipsSettle(page, 1, "article");
-    nativeHost.setState({tokenDelayMs: 1500});
-    await page.evaluate(text => {
-      const turn = document.createElement("section");
-      turn.id = "reply";
-      turn.innerHTML = "<p></p><p></p>";
-      turn.firstChild.textContent = "REPLY-THREAD " + text;
-      turn.lastChild.textContent = text;
-      document.querySelector("main").append(turn);
-    }, PARA("WORDS").split(" ").slice(0, 45).join(" "));
-    await expect.poll(() => nativeHost.requests().some(r => r.op === "tokens" &&
-      r.payload.texts.some(text => text.includes("REPLY-THREAD")))).toBe(true);
-    await page.evaluate(() => history.replaceState({}, "", "/c/saved"));
-    await chipsSettle(page, 1, "#reply");
-  });
+  for (const { change, waiting, clear } of [
+    { change: "replacing the URL while counting" },
+    { change: "replacing the URL between attempts", waiting: true },
+    { change: "clearing the cache while counting", clear: true },
+  ]) {
+    test(`${change} still groups the new text and preserves the first score`, async ({ page, pages, nativeHost, extension, storage }) => {
+      const settings = clear ? await extension.context.newPage() : null;
+      if (settings) {
+        await settings.goto(extension.url("options.html"));
+        await page.bringToFront();
+      }
+      const drains = waiting ? await debugLines(page, storage, /dirty scan:/) : [];
+      pages.serve({ "/draft": PAGE("Notes", `<main><article><p>${PARA("FIRST-THREAD")}</p></article></main>`) });
+      await page.goto(pages.url("/draft"));
+      await chipsSettle(page, 1, "article");
+      const known = await settledChips(page, "article").elementHandle();
+      const mark = nativeHost.textMark();
+      const before = drains.length;
+      nativeHost.setState(waiting ? { incompleteTokenCounts: true } : { tokenDelayMs: 1500 });
+      await page.evaluate(text => {
+        const turn = document.createElement("section");
+        turn.innerHTML = "<p></p><p></p>";
+        turn.firstChild.textContent = "REPLY-THREAD " + text;
+        turn.lastChild.textContent = "SECOND-THREAD " + text;
+        document.querySelector("main").append(turn);
+      }, PARA("WORDS").split(" ").slice(0, 38).join(" "));
+      const counts = () => nativeHost.requests().filter(r => r.op === "tokens" &&
+        r.payload.texts.some(text => text.includes("REPLY-THREAD"))).length;
+      await expect.poll(counts).toBeGreaterThan(0);
+      // Let the failed walk finish. An in-flight walk and a retry waiting on
+      // its timer were handled differently when the site rewrote the URL.
+      if (waiting) await expect.poll(() => drains.length).toBeGreaterThan(before);
+      nativeHost.setState({ incompleteTokenCounts: false, tokenDelayMs: 0 });
+      if (settings) {
+        expect(await settings.evaluate(() => chrome.runtime.sendMessage({ action: "clearCache" }))).toEqual({ ok: true });
+      } else {
+        await page.evaluate(() => history.replaceState({}, "", "/saved"));
+      }
+      await chipsSettle(page, 1, "section");
+      const scored = nativeHost.textsSince(mark);
+      expect(scored.some(text => text.includes("REPLY-THREAD") && text.includes("SECOND-THREAD"))).toBe(true);
+      expect(scored.some(text => text.includes("FIRST-THREAD"))).toBe(false);
+      expect(await known.evaluate(el => el.isConnected)).toBe(true);
+    });
+  }
 
   test("a conversation revealed after the route scan gets annotations", async ({ page, pages }) => {
     pages.serve({ "/c/before": PAGE("Chats", `<style>@keyframes show-turns { from {opacity:0} to {opacity:1} }
@@ -423,6 +452,60 @@ test.describe("Switching conversations", () => {
     await expect(page.locator("main article")).toHaveCSS("opacity", "1");
     await chipsSettle(page, 1, "main");
   });
+});
+
+// A DOM mutation is only one way to reveal text. Each fixture changes a
+// single signal, so an unrelated redraw can't make a missing observer pass.
+for (const [trigger, before, attribute, reveal] of [
+  ["a checkbox", '<style>input:not(:checked) ~ section {visibility:hidden}</style><input type="checkbox">', "",
+    page => page.locator("input").check()],
+  ["a media query", "<style>@media(min-width:760px){section{display:none}}</style>", "",
+    page => page.setViewportSize({ width: 680, height: 880 })],
+  ["a popover", "", "popover=manual", page => page.locator("section").evaluate(el => el.showPopover())],
+  ["a CSS rule deletion", '<style id="rule">section {opacity:0}</style>', "",
+    page => page.locator("#rule").evaluate(el => el.sheet.deleteRule(0))],
+]) {
+  test(`a panel revealed by ${trigger} gets a score without a manual rescan`, async ({ page, pages, nativeHost }) => {
+    const passage = PARA("DISCLOSED");
+    pages.serve({ "/panels": PAGE("More to read", `<main><p id="intro">${PARA("INTRO")}</p>
+      ${before}<section ${attribute}><p>${passage}</p></section></main>`) });
+    await page.goto(pages.url("/panels"));
+    await expect(settledChips(page, "#intro")).toHaveCount(1);
+    expect(nativeHost.textsSince()).not.toContain(passage);
+    await reveal(page);
+    await expect(settledChips(page, "section")).toHaveCount(1);
+    expect(nativeHost.textsSince()).toContain(passage);
+  });
+}
+
+test("edits below a closed panel wait until it opens, also on the second visit", async ({ page, pages, nativeHost, tell }) => {
+  const panels = ["display:none", "visibility:hidden", "opacity:0", "content-visibility:hidden", ""];
+  pages.serve({ "/draft": PAGE("Preview", `<style>${panels.map((style, i) =>
+    `#panel-${i}:not([data-expanded]) {${style}}`).join("\n")}</style><main><p id="intro">${PARA("INTRO")}</p>
+    ${panels.map((style, i) => {
+      const tag = style ? "section" : "details";
+      return `<${tag} id="panel-${i}">${style ? "" : "<summary>Preview</summary>"}<article><div><div>
+        <p class="draft">${PARA("ORIGINAL-" + i)}</p></div></div></article></${tag}>`;
+    }).join("")}</main>`) });
+  await page.goto(pages.url("/draft"));
+  await expect(settledChips(page, "#intro")).toHaveCount(1);
+  const show = visible => page.locator("section,details").evaluateAll((nodes, value) => {
+    for (const node of nodes) {
+      if (node instanceof HTMLDetailsElement) node.open = value;
+      else node.toggleAttribute("data-expanded", value);
+    }
+  }, visible);
+  for (const round of [1, 2]) {
+    const edits = panels.map((_, i) => PARA(`PREVIEW-${round}-${i}`));
+    await page.locator(".draft").evaluateAll((nodes, text) => nodes.forEach((node, i) => node.textContent = text[i]), edits);
+    await page.waitForTimeout(ABSENCE_MS);
+    expect(nativeHost.textsSince().filter(text => text.includes("ORIGINAL-") || text.includes(`PREVIEW-${round}-`))).toEqual([]);
+    await show(true);
+    await expect(settledChips(page, ".draft")).toHaveCount(edits.length);
+    expect(nativeHost.textsSince()).toEqual(expect.arrayContaining(edits));
+    await show(false);
+    await expect.poll(async () => (await tell(page, { action: "getTabState" }))?.scored).toBe(1);
+  }
 });
 
 // ---- the insertion gate: nothing enters a tree that has still to hydrate ------------------
@@ -556,7 +639,7 @@ test("an in-flight verdict waits until a fast nested scroll settles to change th
   await expect(page.locator("main .pill.scored")).toHaveCount(1);
 });
 
-test("temporary failures stay pending through both retries and only a lasting failure becomes Unavailable", async ({ page, pages, nativeHost, tell }) => {
+test("temporary failures stay pending through both quick retries and a lasting failure backs off", async ({ page, pages, nativeHost, tell }) => {
   const failure = { bucket: 0, probs: [0.25, 0.25, 0.25, 0.25], score: 0, degraded: true };
   const temporary = { contains: "TRANSIENT", result: failure };
   const twice = { contains: "TWICE", result: failure };
@@ -590,7 +673,7 @@ test("temporary failures stay pending through both retries and only a lasting fa
   expect(await report()).toMatchObject({scored: 2, unavailable: 0, report: {counts: {read: 2, pending: 2, unavailable: 0}}});
   await expect(page.locator("#TWICE .pill.scored")).toHaveCount(1);
   expect(await chip.evaluate(el => el.isConnected && el.classList.contains("scored"))).toBe(true);
-  await expect(page.locator("#LASTING .pill:not(.pending) .num")).toHaveText("Unavailable");
+  await expect(page.locator("#LASTING .pill:not(.pending) .num")).toHaveText("Will retry");
   expect(await report()).toMatchObject({scored: 4, unavailable: 1, report: {counts: {read: 3, pending: 0, unavailable: 1}}});
   await page.waitForTimeout(ABSENCE_MS);
   expect(await page.evaluate(() => [...window.failed])).toEqual(["LASTING"]);
