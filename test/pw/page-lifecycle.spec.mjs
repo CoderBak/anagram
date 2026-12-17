@@ -688,7 +688,10 @@ test.describe("Score labels on a fresh profile", () => {
     ] });
     pages.serve({ "/labels": PAGE("Labels", paragraph("original") + paragraph("generated")) });
     await page.goto(pages.url("/labels"));
-    await expect.poll(async () => (await tell(page, { action: "getTabState", reportOffset: 0 })).report.counts.read).toBe(2);
+    await expect.poll(async () => {
+      const tab = await tell(page, { action: "getTabState", reportOffset: 0 });
+      return tab?.report.counts;
+    }).toMatchObject({ read: 2, pending: 0, unavailable: 0 });
     await expect(page.locator("#generated .pill.scored")).toHaveCount(1);
     await expect(page.locator("#original " + BADGE_SEL)).toHaveCount(0);
     expect(await storage.get(["displayMode"])).toEqual({});
