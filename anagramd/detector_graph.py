@@ -58,8 +58,9 @@ def external(path, name):
         )
 
 
-def compile_graph(root, cfg, meta):
-    graph = json.loads(Path(__file__).with_name("detector-graph.json").read_text())
+def check_config(cfg, meta):
+    """The ModernBERT configurations this graph (and mps_detector's port of it) supports.
+    Returns each layer's attention kind."""
     hidden, heads, width = cfg["hidden_size"], cfg["num_attention_heads"], meta["window"] + 2
     dim = hidden // heads
     kinds = cfg.get("layer_types")
@@ -81,6 +82,14 @@ def compile_graph(root, cfg, meta):
         or kinds[0] != "full_attention"
     ):
         raise ValueError("Unsupported detector configuration")
+    return kinds
+
+
+def compile_graph(root, cfg, meta):
+    graph = json.loads(Path(__file__).with_name("detector-graph.json").read_text())
+    hidden, heads, width = cfg["hidden_size"], cfg["num_attention_heads"], meta["window"] + 2
+    dim = hidden // heads
+    kinds = check_config(cfg, meta)
     parts = [field(2, "anagram-detector/1")]
     prev = ""
     stages = (

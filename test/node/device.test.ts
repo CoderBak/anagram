@@ -50,11 +50,17 @@ describe("the rule, row by row", () => {
     expect(decide(firefox({ navigatorPlatform: "MacIntel", gpu: null, webgl: { vendor: "Apple", renderer: "Apple GPU" } }))).toMatchObject({ offer: "choice", machine: "apple-silicon" });
   });
 
-  it("runs an Intel Mac in the browser without a choice: install.sh has no Intel runtime", () => {
-    expect(decide(chrome(INTEL_MAC))).toMatchObject({ offer: "auto-inbrowser", reason: "intel-mac", machine: "intel-mac", native: false });
+  it("always offers an Intel Mac the local engine, which scores on its Metal GPU", () => {
+    expect(decide(chrome(INTEL_MAC))).toMatchObject({ offer: "choice", reason: "intel-mac", machine: "intel-mac", native: true, path: "webgpu" });
     // Metal names its vendor Apple on an Intel Mac too: that is not an Apple GPU.
-    expect(decide(chrome({ ...INTEL_MAC, architecture: undefined, gpu: null }))).toMatchObject({ offer: "auto-inbrowser", machine: "intel-mac", path: "cpu" });
-    expect(decide(firefox({ navigatorPlatform: "MacIntel", gpu: null, webgl: { vendor: "Intel", renderer: "Intel(R) HD Graphics, or similar" } }))).toMatchObject({ offer: "auto-inbrowser", machine: "intel-mac", native: false });
+    expect(decide(chrome({ ...INTEL_MAC, architecture: undefined, gpu: null }))).toMatchObject({ offer: "choice", reason: "cpu", machine: "intel-mac", path: "cpu", native: true });
+    expect(decide(firefox({ navigatorPlatform: "MacIntel", gpu: null, webgl: { vendor: "Intel", renderer: "Intel(R) HD Graphics, or similar" } }))).toMatchObject({ offer: "choice", machine: "intel-mac", native: true });
+  });
+
+  it("offers Safari on an Intel Mac without a usable WebGPU adapter the local engine alone", () => {
+    const safari = { ...INTEL_MAC, browser: "safari" as const, webRuntime: true, nativeBridge: true, gpu: null };
+    expect(decide(safari)).toMatchObject({ offer: "terminal-only", reason: "webgpu", machine: "intel-mac", native: true });
+    expect(decide({ ...safari, nativeBridge: false })).toMatchObject({ offer: "cannot-run", reason: "webgpu", native: false });
   });
 
   it("prefers hardware WebGPU on Linux and offers native CPU when only WebGL is available", () => {

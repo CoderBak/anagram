@@ -262,7 +262,11 @@ if [ "$CLEANUP_ONLY" -eq 0 ]; then case "$OS/$ARCH" in
     MACOS_MAJOR="$(sw_vers -productVersion | cut -d. -f1)"
     [ "$MACOS_MAJOR" -ge 14 ] || die "the locked MLX and ONNX Runtime packages require macOS 14 or newer"
     UV_TARGET="aarch64-apple-darwin"; UV_SHA="1a7adf8dadae3b55853115d13a8bf564d219597ad13824b93b213706933863e5" ;;
-  Darwin/x86_64) die "the locked model runtimes do not provide Intel macOS wheels; use macOS 14+ on Apple Silicon or Linux glibc 2.28+" ;;
+  Darwin/x86_64)
+    # Intel Macs lock ONNX Runtime 1.23.2 (macOS 13 wheel) and PyTorch 2.2.2 for Metal; see anagramd/mps_detector.py.
+    MACOS_MAJOR="$(sw_vers -productVersion | cut -d. -f1)"
+    [ "$MACOS_MAJOR" -ge 13 ] || die "the locked ONNX Runtime package for Intel Macs requires macOS 13 or newer"
+    UV_TARGET="x86_64-apple-darwin"; UV_SHA="00a61e3db99b53c927a7e6c4ccdccb898aa3253d07928822211e9dc570a25661" ;;
   Linux/x86_64|Linux/aarch64)
     if ldd --version 2>&1 | grep -qi musl || [ -e /lib/ld-musl-x86_64.so.1 ] || [ -e /lib/ld-musl-aarch64.so.1 ]; then
       die "the locked model runtimes require glibc 2.28+; musl Linux is not supported"
@@ -275,7 +279,7 @@ if [ "$CLEANUP_ONLY" -eq 0 ]; then case "$OS/$ARCH" in
       x86_64/gnu)   UV_TARGET="x86_64-unknown-linux-gnu";   UV_SHA="588f3e360f69ce02b6982aa99f2240e803933a6b7e176ac01617830adf955add" ;;
       aarch64/gnu)  UV_TARGET="aarch64-unknown-linux-gnu";  UV_SHA="0f03c6648df1c159557f4222c0f37250f84733fb88d6fc3c16770e17c177a8c9" ;;
     esac ;;
-  *) die "unsupported platform: $OS $ARCH (macOS 14+ Apple Silicon or glibc Linux x86_64/arm64)" ;;
+  *) die "unsupported platform: $OS $ARCH (macOS 14+ Apple Silicon, macOS 13+ Intel or glibc Linux x86_64/arm64)" ;;
 esac; fi
 # Where PyPI, GitHub or the Python builds are slow or blocked (mainland China, a company
 # network), people point pip and uv at a mirror; the installer takes the same one. The

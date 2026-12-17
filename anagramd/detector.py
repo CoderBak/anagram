@@ -218,7 +218,7 @@ class Detector:
     def last_wait_ms(self):
         return getattr(self.timings, "wait", 0.0)
 
-    def __init__(self, root, pin, lid):
+    def __init__(self, root, pin, lid, device="cpu"):
         import numpy as np
         from runtime_controller import import_onnxruntime
         ort = import_onnxruntime()
@@ -233,16 +233,24 @@ class Detector:
         self.crf = json.loads((root / "crf.json").read_text())
         check_metadata(self.meta, self.crf, pin)
         self.max_length = self.meta["window"] + 2
-        self.version = pin["revision"] + ("-ort-cpu-fit040-weighted" if self.fitted else "-ort-cpu-crf3")
+        self.device = device
+        runtime = "torch-mps" if device == "mps" else "ort-cpu"
+        self.version = pin["revision"] + (f"-{runtime}-fit040-weighted" if self.fitted else f"-{runtime}-crf3")
         self.tokenizer = Tokenizer.from_file(str(root / "tokenizer/tokenizer.json"))
         cfg = json.loads((root / "backbone/config.json").read_text())
         architecture = self.meta.get("architecture", "modernbert")
         if cfg["model_type"] != architecture:
             raise ValueError("Detector architecture does not match its backbone")
         self.qwen = architecture == "qwen3_5_text"
+        if self.qwen and device != "cpu":
+            raise ValueError("This detector runs on the CPU only")
         if self.qwen:
             from qwen_detector import QwenDetectorSession
             self.session = QwenDetectorSession(root, cfg, self.meta["window"], ort)
+        elif device == "mps":
+            self.cls, self.sep = cfg["cls_token_id"], cfg["sep_token_id"]
+            from mps_detector import MpsDetectorSession
+            self.session = MpsDetectorSession(root, cfg, self.meta)
         else:
             self.cls, self.sep = cfg["cls_token_id"], cfg["sep_token_id"]
             graph = compile_graph(root, cfg, self.meta)
@@ -403,15 +411,15 @@ class Detector:
             lid=self.lid.name,
             min_words=self.meta["min_words"],
             max_tokens=self.max_length,
-            device="cpu",
+            device=self.device,
             dtype="fp32",
         )
 
     def synchronize(self):
-        pass
+        getattr(self.session, "synchronize", lambda: None)()
 
     def accelerator_bytes(self):
-        return None
+        return getattr(self.session, "accelerator_bytes", lambda: None)()
 
     def close(self):
         self.session = None
@@ -422,9 +430,17 @@ def controller(root, home, pin, lid_path):
     from runtime_controller import Candidate, RuntimeController
 
     gate = LanguageId(lid_path)
-    candidate = Candidate("onnx:cpu:fp32", "CPU · ONNX Runtime", "cpu", "onnx", "fp32")
-    return RuntimeController(
-        home / "runtime.json",
-        lambda: ([candidate], pin["revision"] + "-crf3"),
-        lambda _: Detector(root, pin, gate),
-    )
+
+    def discover():
+        cpu = Candidate("onnx:cpu:fp32", "CPU · ONNX Runtime", "cpu", "onnx", "fp32")
+        candidates = [cpu]
+        # Metal through PyTorch: installed on Intel Macs only, where it is the fastest runtime.
+        if platform.system() == "Darwin" and platform.machine() == "x86_64":
+            from mps_detector import mps_unavailable_reason
+            reason = mps_unavailable_reason()
+            candidates.append(Candidate("torch:mps:fp32", "GPU · PyTorch Metal", "mps", "torch", "fp32",
+                                        available=reason is None, reason=reason))
+        return candidates, pin["revision"] + "-crf3-" + "-".join(c.id for c in candidates if c.available)
+
+    return RuntimeController(home / "runtime.json", discover,
+                             lambda candidate: Detector(root, pin, gate, device=candidate.device))
