@@ -29,9 +29,9 @@ describe("Safari setup", () => {
       .toMatchObject({ offer: "terminal-only", native: true, path: null });
   });
 
-  it("does not offer the native installer on Intel Macs or other platforms", () => {
+  it("offers the native installer on Intel Macs, beside the browser engine, and not on other platforms", () => {
     expect(decide({ ...mac, nativeBridge: true, architecture: "x86", gpu: { vendor: "intel", fits: true } }))
-      .toMatchObject({ offer: "auto-inbrowser", native: false });
+      .toMatchObject({ offer: "choice", reason: "intel-mac", native: true });
     expect(decide({ ...mac, nativeBridge: true, navigatorPlatform: "iPhone" }))
       .toMatchObject({ offer: "cannot-run", native: false });
   });
